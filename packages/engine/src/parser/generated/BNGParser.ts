@@ -5,16 +5,11 @@
 import { ATN } from "antlr4ts/atn/ATN";
 import { ATNDeserializer } from "antlr4ts/atn/ATNDeserializer";
 import { FailedPredicateException } from "antlr4ts/FailedPredicateException";
-import { NotNull } from "antlr4ts/Decorators";
 import { NoViableAltException } from "antlr4ts/NoViableAltException";
-import { Override } from "antlr4ts/Decorators";
 import { Parser } from "antlr4ts/Parser";
 import { ParserRuleContext } from "antlr4ts/ParserRuleContext";
 import { ParserATNSimulator } from "antlr4ts/atn/ParserATNSimulator";
-import { ParseTreeListener } from "antlr4ts/tree/ParseTreeListener";
-import { ParseTreeVisitor } from "antlr4ts/tree/ParseTreeVisitor";
 import { RecognitionException } from "antlr4ts/RecognitionException";
-import { RuleContext } from "antlr4ts/RuleContext";
 //import { RuleVersion } from "antlr4ts/RuleVersion";
 import { TerminalNode } from "antlr4ts/tree/TerminalNode";
 import { Token } from "antlr4ts/Token";
@@ -553,7 +548,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.MODEL);
 				this.state = 206;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -770,7 +764,6 @@ export class BNGParser extends Parser {
 
 			this.state = 261;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -830,7 +823,6 @@ export class BNGParser extends Parser {
 
 			this.state = 275;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -1014,7 +1006,6 @@ export class BNGParser extends Parser {
 
 			this.state = 326;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -1074,7 +1065,6 @@ export class BNGParser extends Parser {
 
 			this.state = 340;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -1251,7 +1241,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.PARAMETERS);
 			this.state = 363;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -1273,7 +1262,6 @@ export class BNGParser extends Parser {
 				this.parameter_def();
 				this.state = 369;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -1452,7 +1440,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.TYPES);
 				this.state = 409;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -1474,7 +1461,6 @@ export class BNGParser extends Parser {
 					this.molecule_type_def();
 					this.state = 415;
 					this._errHandler.sync(this);
-					_la = this._input.LA(1);
 					do {
 						{
 						{
@@ -1524,7 +1510,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.MOLECULE_TYPES);
 				this.state = 436;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -1546,7 +1531,6 @@ export class BNGParser extends Parser {
 					this.molecule_type_def();
 					this.state = 442;
 					this._errHandler.sync(this);
-					_la = this._input.LA(1);
 					do {
 						{
 						{
@@ -2128,7 +2112,6 @@ export class BNGParser extends Parser {
 			}
 			this.state = 536;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -2148,7 +2131,6 @@ export class BNGParser extends Parser {
 				{
 				this.state = 541;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -2162,7 +2144,6 @@ export class BNGParser extends Parser {
 				} while ((((_la) & ~0x1F) === 0 && ((1 << _la) & ((1 << BNGParser.MODEL) | (1 << BNGParser.PARAMETERS) | (1 << BNGParser.COMPARTMENTS) | (1 << BNGParser.MOLECULE) | (1 << BNGParser.MOLECULES) | (1 << BNGParser.COUNTER) | (1 << BNGParser.SEED) | (1 << BNGParser.SPECIES) | (1 << BNGParser.OBSERVABLES) | (1 << BNGParser.FUNCTIONS) | (1 << BNGParser.REACTION) | (1 << BNGParser.REACTIONS) | (1 << BNGParser.RULES) | (1 << BNGParser.GROUPS) | (1 << BNGParser.POPULATION) | (1 << BNGParser.ENERGY) | (1 << BNGParser.PATTERNS))) !== 0) || ((((_la - 190)) & ~0x1F) === 0 && ((1 << (_la - 190)) & ((1 << (BNGParser.INT - 190)) | (1 << (BNGParser.STRING - 190)) | (1 << (BNGParser.DOLLAR - 190)) | (1 << (BNGParser.AT - 190)))) !== 0) || _la === BNGParser.MOLECULE_TAG_TOKEN);
 				this.state = 546;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -3139,7 +3120,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.OBSERVABLES);
 			this.state = 722;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -3161,7 +3141,6 @@ export class BNGParser extends Parser {
 				this.observable_def();
 				this.state = 728;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -3434,7 +3413,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.RULES);
 				this.state = 781;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -3456,7 +3434,6 @@ export class BNGParser extends Parser {
 					this.reaction_rule_def();
 					this.state = 787;
 					this._errHandler.sync(this);
-					_la = this._input.LA(1);
 					do {
 						{
 						{
@@ -3506,7 +3483,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.REACTION_RULES);
 				this.state = 808;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -3528,7 +3504,6 @@ export class BNGParser extends Parser {
 					this.reaction_rule_def();
 					this.state = 814;
 					this._errHandler.sync(this);
-					_la = this._input.LA(1);
 					do {
 						{
 						{
@@ -3576,7 +3551,6 @@ export class BNGParser extends Parser {
 				this.match(BNGParser.REACTIONS);
 				this.state = 834;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -3598,7 +3572,6 @@ export class BNGParser extends Parser {
 					this.reaction_rule_def();
 					this.state = 840;
 					this._errHandler.sync(this);
-					_la = this._input.LA(1);
 					do {
 						{
 						{
@@ -4343,7 +4316,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.FUNCTIONS);
 			this.state = 989;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -4365,7 +4337,6 @@ export class BNGParser extends Parser {
 				this.function_def();
 				this.state = 995;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -4545,7 +4516,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.COMPARTMENTS);
 			this.state = 1040;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -4567,7 +4537,6 @@ export class BNGParser extends Parser {
 				this.compartment_def();
 				this.state = 1046;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -4687,7 +4656,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.PATTERNS);
 			this.state = 1077;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -4709,7 +4677,6 @@ export class BNGParser extends Parser {
 				this.energy_pattern_def();
 				this.state = 1083;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -4818,7 +4785,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.MAPS);
 			this.state = 1112;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -4840,7 +4806,6 @@ export class BNGParser extends Parser {
 				this.population_map_def();
 				this.state = 1118;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -4966,7 +4931,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.TYPES);
 			this.state = 1153;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -4988,7 +4952,6 @@ export class BNGParser extends Parser {
 				this.population_type_def();
 				this.state = 1159;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
@@ -5092,7 +5055,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.PROTOCOL);
 			this.state = 1184;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -5210,7 +5172,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.ACTIONS);
 			this.state = 1210;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -5284,7 +5245,6 @@ export class BNGParser extends Parser {
 			this.match(BNGParser.ACTIONS);
 			this.state = 1231;
 			this._errHandler.sync(this);
-			_la = this._input.LA(1);
 			do {
 				{
 				{
@@ -5737,7 +5697,6 @@ export class BNGParser extends Parser {
 				{
 				this.state = 1323;
 				this._errHandler.sync(this);
-				_la = this._input.LA(1);
 				do {
 					{
 					{
