@@ -11,12 +11,13 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { resolveBNG2Paths } from '../tools/bng2-paths';
 
 const resolvedBng = resolveBNG2Paths();
 const BNG2_PL = process.env.BNG2_PATH || resolvedBng.bng2pl || 'BNG2.pl';
 const BNG2_PATH = resolvedBng.bngRoot || path.dirname(BNG2_PL);
+const PERL2_DIR = resolvedBng.perl5lib || path.join(BNG2_PATH, 'Perl2');
 const GDAT_DIR = path.resolve(process.env.BNG_OUTPUT_DIR || 'bng_test_output');
 const NET_DIR = path.resolve(process.env.BNG_OUTPUT_DIR || 'bng_test_output');
 const WORK_DIR = path.resolve('artifacts/bng2_workdir');
@@ -123,8 +124,7 @@ for (const entry of needGdat) {
   const baseName = bnglName.replace('.bngl', '');
 
   try {
-    const cmd = `perl -I "${PERL2_DIR}" "${BNG2_PL}" "${bnglName}"`;
-    execSync(cmd, {
+    execFileSync('perl', ['-I', PERL2_DIR, BNG2_PL, bnglName], {
       cwd: bnglDir,
       timeout: timeoutMs,
       stdio: 'pipe',

@@ -10,7 +10,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 import { resolveBNG2Paths } from '../../tools/bng2-paths.js';
@@ -38,7 +38,7 @@ function runBNG2(modelPath, modelName) {
   fs.copyFileSync(modelPath, bnglFile);
   
   try {
-    execSync(`perl "${BNG2_PATH}" "${bnglFile}"`, {
+    execFileSync('perl', [BNG2_PATH, bnglFile], {
       cwd: TEST_DIR,
       timeout: 120000,
       stdio: ['pipe', 'pipe', 'pipe']

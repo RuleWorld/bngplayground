@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parseBNGL } from '../services/parseBNGL';
 import { BNGXMLWriter } from '@bngplayground/engine';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { resolveBNG2Paths } from '../../tools/bng2-paths';
 
 function resolveRuleHubRoot(): string {
@@ -33,9 +33,9 @@ async function run() {
     try {
         const nfsimPath = process.env.NFSIM_PATH || resolveBNG2Paths().nfsim || 'NFsim';
         const gdatPath = path.resolve('temp_parity_polymer', 'polymer_web.gdat');
-        const cmd = `"${nfsimPath}" -xml "${xmlPath}" -v -t 0.01 -osteps 10 -o "${gdatPath}"`;
-        console.log(`Executing: ${cmd}`);
-        const out = execSync(cmd, { encoding: 'utf8' });
+        const nfsimArgs = ['-xml', xmlPath, '-v', '-t', '0.01', '-osteps', '10', '-o', gdatPath];
+        console.log(`Executing: ${nfsimPath} ${nfsimArgs.join(' ')}`);
+        const out = execFileSync(nfsimPath, nfsimArgs, { encoding: 'utf8' });
         console.log('NFsim stdout:', out);
         console.log(`Web simulator NFsim output saved to: ${gdatPath}`);
     } catch (e) {

@@ -71,7 +71,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.11.3",
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/compat": "^2.1.0",
     "@eslint/js": "^10.0.1",
     "@google/jules-sdk": "0.2.0",
@@ -96,7 +96,7 @@
     "antlr4ts-cli": "^0.5.0-alpha.4",
     "assert": "^2.1.0",
     "autoprefixer": "^10.5.5",
-    "baseline-browser-mapping": "^2.11.28",
+    "baseline-browser-mapping": "^2.11.42",
     "chai": "^6.2.2",
     "eslint": "^10.15.0",
     "eslint-plugin-react": "^7.37.5",
@@ -119,6 +119,7 @@
   },
   "overrides": {
     "argparse": "^2.0.1",
+    "cross-spawn": "^7.1.2",
     "dompurify": "^3.4.17",
     "undici": "^7.30.2",
     "hono": "^4.13.18",

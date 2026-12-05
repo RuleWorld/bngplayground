@@ -87,7 +87,7 @@ export interface HeatmapDatum {
 }
 
 export interface ToolResultLike {
-  structuredContent?: Record<string, unknown>;
+  structuredContent?: unknown;
   content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
 }
