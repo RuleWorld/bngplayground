@@ -30,7 +30,9 @@ export default tseslint.config(
       "**/cvode_loader.js",
       "**/cvode_loader.cjs",
       "**/igraph_loader.js",
-      "**/nauty_loader.js"
+      "**/nauty_loader.js",
+      "**/libbng_loader.js",
+      "**/spatial_loader.js"
     ]
   },
   js.configs.recommended,

@@ -23,7 +23,7 @@ export interface NetFileParseResult {
 function parseCommaSeparated(str: string, filterEmpty: boolean = true): string[] {
   const result: string[] = [];
   let start = 0;
-  let end = 0;
+  let end: number;
   while ((end = str.indexOf(',', start)) !== -1) {
     const part = str.substring(start, end).trim();
     if (part || !filterEmpty) result.push(part);

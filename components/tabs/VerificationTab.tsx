@@ -136,11 +136,12 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 case '==':
                     passes = Math.abs(currentValue - targetValue) <= tolerance * Math.max(1, Math.abs(targetValue));
                     break;
-                case 'constant':
+                case 'constant': {
                     // For constant, compare to initial value with tolerance
                     const initialValue = values[0];
                     passes = Math.abs(currentValue - initialValue) <= tolerance * Math.max(1, Math.abs(initialValue));
                     break;
+                }
             }
 
             if (!passes) {

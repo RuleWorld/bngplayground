@@ -668,7 +668,7 @@ export class PLASimulator {
     const headers = ['time', ...model.observables.map(o => o.name)];
 
     let t = 0;
-    let nextOutput = 0;
+    let nextOutput: number;
     let outputIndex = 0;
 
     // Record initial state

@@ -239,6 +239,7 @@ export async function handleSimulate(
         console.error('[Worker] Network auto-generation failed:', genError);
         throw new Error(
           `Network generation failed: ${genError instanceof Error ? genError.message : String(genError)}`,
+          { cause: genError },
         );
       }
     }

@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+
 import numpy as np
 import scipy.linalg as la
 
@@ -41,7 +42,7 @@ def write_and_run_bng(code, outdir, filename="model.bngl"):
     # Run BNG2.pl
     cmd = ["perl", BNG2_PATH, "--outdir", outdir, bngl_file]
     result = subprocess.run(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        cmd, capture_output=True, check=False, text=True
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -321,7 +322,7 @@ def analyze_entropy_python(firing_events, n_reactions, t_end=400, bin_width=1.0)
 def main():
     print("================================================================")
     # 1. Compute ODE FIM in Python
-    FIM, eigenvalues, cond_num, vifs = compute_fim_python()
+    _FIM, eigenvalues, cond_num, vifs = compute_fim_python()
 
     print("\n[PYTHON] FIM Eigenvalues:")
     for i, val in enumerate(eigenvalues):

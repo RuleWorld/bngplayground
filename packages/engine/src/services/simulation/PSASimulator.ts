@@ -308,7 +308,7 @@ export class PSASimulator {
       while (f === 0) f = this.rng.next() * aTot;
 
       let aSum = 0;
-      let irxn = 0;
+      let irxn: number;
       for (irxn = 0; irxn < na; irxn++) {
         aSum += reactions[propOrder[irxn]].propensity;
         if (f <= aSum) break;

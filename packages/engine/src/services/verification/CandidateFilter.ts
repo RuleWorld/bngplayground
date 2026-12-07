@@ -155,7 +155,7 @@ function validateAgainstMoleculeTypes(candidate: CandidateRule, molMap: MolMap):
       const state = compMatch[2];
 
       // Check component exists
-      if (!molMap[molName].components.hasOwnProperty(compName)) return false;
+      if (!Object.prototype.hasOwnProperty.call(molMap[molName].components, compName)) return false;
 
       // Check state exists (if specified)
       if (state) {

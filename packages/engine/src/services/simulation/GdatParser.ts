@@ -53,7 +53,7 @@ export function parseGdat(gdat: string): GdatData {
     headerLineIndex = firstCommentIndex;
   }
 
-  let headerTokens: string[] = [];
+  let headerTokens: string[];
   let dataStartIndex = 0;
   let rawHeaderLine: string | undefined;
 

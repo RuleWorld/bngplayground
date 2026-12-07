@@ -7,7 +7,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
 const MODELS_TO_GENERATE = [
   'Kesseler_2013.bngl',
@@ -57,10 +57,9 @@ for (const modelFile of MODELS_TO_GENERATE) {
 
     // Run BNG2
     console.log(`  Running BNG2 for ${modelFile}...`);
-    const cmd = `perl "${BNG2_EXECUTABLE}" "${modelPath}"`;
     
     try {
-      execSync(cmd, { 
+      execFileSync('perl', [BNG2_EXECUTABLE, modelPath], {
         cwd: tempDir,
         stdio: 'pipe',
         timeout: 120000 // 2 minute timeout per model
