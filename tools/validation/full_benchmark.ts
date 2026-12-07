@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { parseBNGL } from '../services/parseBNGL.ts';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { resolveBNG2Paths } from '../bng2-paths';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -69,7 +69,7 @@ function runBNG2ForTiming(modelPath: string, modelName: string, tempDir: string)
     
     const start = performance.now();
     // Run from BNG2 directory so it can find its Perl modules
-    execSync(`perl BNG2.pl "${tempBnglPath}"`, {
+    execFileSync('perl', ['BNG2.pl', tempBnglPath], {
       cwd: bng2Dir,
       timeout: 120000,
       stdio: 'ignore'

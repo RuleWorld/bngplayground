@@ -327,7 +327,7 @@ function buildDirectVariableStoichiometryModel(inputModel: BNGLModel): BNGLModel
     const products = reverse ? rule.reactants : rule.products;
     if (![...reactants, ...products].every((pattern) => speciesNames.has(pattern))) return undefined;
     let rateConstant = 0;
-    let isFunctionalRate = false;
+    let isFunctionalRate: boolean;
     try {
       rateConstant = BNGLParser.evaluateExpression(rateExpression, parameterMap, observableNames);
       isFunctionalRate = !Number.isFinite(rateConstant);
@@ -3641,7 +3641,8 @@ export async function simulate(
               } catch (e: unknown) {
                 if (strictFunctionalRates) {
                   throw new Error(
-                    `[Worker] Functional rate evaluation for '${rxn.rateExpression}' failed: ${e instanceof Error ? e.message : String(e)}`
+                    `[Worker] Functional rate evaluation for '${rxn.rateExpression}' failed: ${e instanceof Error ? e.message : String(e)}`,
+                    { cause: e },
                   );
                 }
                 console.error("[Worker] Functional rate evaluation for '%s' failed:", rxn.rateExpression, e instanceof Error ? e.message : String(e));

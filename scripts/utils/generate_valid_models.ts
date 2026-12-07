@@ -1,7 +1,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
 const REPO_ROOT = path.resolve(process.cwd(), 'bionetgen_repo');
 const BNG2_PATH = path.resolve(process.cwd(), 'bionetgen_repo/bionetgen/bng2/BNG2.pl');
@@ -40,7 +40,7 @@ function main() {
     files.forEach((file, index) => {
         try {
             // Run BNG2.pl --check
-            execSync(`perl "${BNG2_PATH}" --check "${file}"`, { stdio: 'ignore' });
+            execFileSync('perl', [BNG2_PATH, '--check', file], { stdio: 'ignore' });
             validModels.push(path.relative(process.cwd(), file).split(path.sep).join('/'));
             process.stdout.write('.');
         } catch (e) {
