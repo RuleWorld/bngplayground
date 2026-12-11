@@ -669,13 +669,9 @@ export class BNGXMLWriter {
             const numberOfBonds = this.getNumberOfBonds(comp, isPattern);
             const attrs = [
               `id="${componentId}"`,
-              `name="${escapeXml(comp.name)}"`
+              `name="${escapeXml(comp.name)}"`,
+              `numberOfBonds="${numberOfBonds}"`
             ];
-            if (numberOfBonds !== '?') {
-              attrs.push(`numberOfBonds="${numberOfBonds}"`);
-            } else if (!isPattern) {
-              attrs.push(`numberOfBonds="0"`);
-            }
             if (comp.state) attrs.push(`state="${escapeXml(comp.state)}"`);
 
             return `<Component ${attrs.join(' ')} />`;
@@ -1084,7 +1080,7 @@ export class BNGXMLWriter {
   ): string {
     if (comp.edges.size > 0) return String(comp.edges.size);
     if (comp.wildcard === '+') return '+';
-    // For wildcard '?' patterns, omit numberOfBonds (caller skips '?').
+    // For wildcard '?' patterns, emit '?' matching BNG2 XML and NFsim conventions.
     if (isPattern && comp.wildcard === '?') return '?';
     // Otherwise emit explicit zero, matching BNG2 XML conventions.
     return '0';
