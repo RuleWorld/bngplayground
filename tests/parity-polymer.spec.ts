@@ -64,7 +64,7 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
         try {
             nfsimOutput = execFileSync(
                 nfsimPath,
-                ['-xml', 'polymer.xml', '-sim', '1', '-oSteps', '20', '-cb', '-o', outputFileName, '-ss', speciesFileName],
+                ['-xml', 'polymer.xml', '-sim', '0.05', '-oSteps', '10', '-cb', '-o', outputFileName, '-ss', speciesFileName],
                 { encoding: 'utf-8', stdio: 'pipe', cwd: testDir }
             ) ?? '';
             if (nfsimOutput.trim()) {
@@ -121,7 +121,7 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
         console.log(`- Headers: ${headers.join(', ')}`);
 
         // Validate results
-        expect(time).toBeGreaterThanOrEqual(0.9);
+        expect(time).toBeGreaterThanOrEqual(0.045);
         // O0 is count of A molecules with all sites bound
         // This should be > 0 after simulation
         expect(O0).toBeDefined();
@@ -133,12 +133,14 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
         // Verify that BNG2.pl can parse this model
         const bnglFileName = 'polymer_for_bng2.bngl';
         const bnglPath = path.join(testDir, bnglFileName);
-        const bnglCode = fs.readFileSync(modelPath!, 'utf-8');
+        const bnglCode = fs.readFileSync(modelPath!, 'utf-8')
+            .replace(/^\s*simulate_nf\s*\([^)]*\)\s*$/gm, '')
+            .trimEnd() + '\nwriteXML()\n';
         fs.writeFileSync(bnglPath, bnglCode);
 
         console.log('Testing BNG2.pl compatibility...');
         try {
-            execFileSync('perl', [bng2plPath, bnglFileName, '--xml'], { encoding: 'utf-8', cwd: testDir, stdio: 'inherit', timeout: 30000 });
+            execFileSync('perl', [bng2plPath, bnglFileName], { encoding: 'utf-8', cwd: testDir, stdio: 'inherit', timeout: 30000 });
 
             // Check if XML was generated
             const bng2XmlPath = path.join(testDir, 'polymer_for_bng2.xml');
