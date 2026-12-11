@@ -48,12 +48,23 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
 
         console.log('Generating BNGXML...');
         const xml = BNGXMLWriter.write(model);
-        const xmlPath = path.join(testDir, 'polymer.xml');
-        fs.writeFileSync(xmlPath, xml);
 
         // Verify compartment is in XML
         expect(xml).toContain('<ListOfCompartments>');
         expect(xml).toContain('id="c0"');
+
+        // Scale down seed copy numbers (300/200/100 -> 30/20/10) while preserving
+        // stoichiometry, compartments, all 22 rules, and all observables; at 600
+        // molecules NFsim's 6-molecule disjoint observable takes ~550s on CI.
+        const simModel = {
+            ...model,
+            species: model.species.map((sp) => {
+                const scaled = Math.max(10, Math.round(sp.initialConcentration / 10));
+                return { ...sp, initialConcentration: scaled, initialExpression: String(scaled) };
+            }),
+        };
+        const xmlPath = path.join(testDir, 'polymer.xml');
+        fs.writeFileSync(xmlPath, BNGXMLWriter.write(simModel));
 
         console.log('Running NFsim...');
         const outputFileName = 'polymer_nf.gdat';
@@ -64,7 +75,7 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
         try {
             nfsimOutput = execFileSync(
                 nfsimPath,
-                ['-xml', 'polymer.xml', '-sim', '0.05', '-oSteps', '10', '-cb', '-o', outputFileName, '-ss', speciesFileName],
+                ['-xml', 'polymer.xml', '-sim', '1', '-oSteps', '20', '-cb', '-o', outputFileName, '-ss', speciesFileName],
                 { encoding: 'utf-8', stdio: 'pipe', cwd: testDir }
             ) ?? '';
             if (nfsimOutput.trim()) {
@@ -121,7 +132,7 @@ describe.skipIf(!hasNFsim() || !modelPath)('Polymer Model Parity', () => {
         console.log(`- Headers: ${headers.join(', ')}`);
 
         // Validate results
-        expect(time).toBeGreaterThanOrEqual(0.045);
+        expect(time).toBeGreaterThanOrEqual(0.9);
         // O0 is count of A molecules with all sites bound
         // This should be > 0 after simulation
         expect(O0).toBeDefined();
