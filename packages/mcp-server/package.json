@@ -64,7 +64,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.3.1",
-    "@modelcontextprotocol/conformance": "0.2.0-alpha.11",
+    "@modelcontextprotocol/conformance": "0.2.0-alpha.12",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@types/node": "^26.2.0",
     "ts-node": "^10.9.2",
