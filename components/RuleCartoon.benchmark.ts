@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest';
+import { describe, test } from 'vitest';
 import { annotateRule } from './RuleCartoon';
 import type { VisualizationRule } from '../types/visualization';
 
@@ -29,11 +29,13 @@ describe('annotateRule performance', () => {
   const smallRule = generateRule(2, 5, 5);
   const largeRule = generateRule(5, 50, 10);
 
-  bench('annotateRule - small', () => {
-    annotateRule(smallRule);
-  });
+  test('annotateRule', ({ bench }) => {
+    bench('annotateRule - small', () => {
+      annotateRule(smallRule);
+    });
 
-  bench('annotateRule - large', () => {
-    annotateRule(largeRule);
+    bench('annotateRule - large', () => {
+      annotateRule(largeRule);
+    });
   });
 });

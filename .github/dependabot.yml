@@ -13,6 +13,10 @@ updates:
         patterns:
           - "^typescript$"
           - "^@types/"
+      vitest-deps:
+        patterns:
+          - "^vitest$"
+          - "^@vitest/"
     ignore:
       - dependency-name: "expr-eval"
         versions:
