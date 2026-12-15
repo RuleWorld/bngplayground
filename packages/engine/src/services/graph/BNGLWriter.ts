@@ -45,11 +45,14 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
   }
   output += '\n';
 
-  // Parameters block
+  // Parameters block (preserve authored dependency order and symbolic expressions)
   if (Object.keys(model.parameters).length > 0) {
     output += 'begin parameters\n';
-    for (const [name, value] of Object.entries(model.parameters).sort((a, b) => a[0].localeCompare(b[0]))) {
-      output += `  ${name} ${formatNumber(value)}\n`;
+    const paramExprs = model.paramExpressions || {};
+    for (const [name, value] of Object.entries(model.parameters)) {
+      const expr = Object.prototype.hasOwnProperty.call(paramExprs, name) ? paramExprs[name] : undefined;
+      const rhs = typeof expr === 'string' && expr.trim().length > 0 ? expr.trim() : formatNumber(value);
+      output += `  ${name} ${rhs}\n`;
     }
     output += 'end parameters\n\n';
   }
@@ -87,11 +90,18 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
   if (model.species && model.species.length > 0) {
     output += 'begin species\n';
     for (const sp of model.species) {
-      let line = `  ${sp.name} ${formatNumber(sp.initialConcentration)}`;
+      let spName = sp.name;
       if (sp.isConstant) {
-        line += ' $ # Constant';
+        if (/^@[^:]+::?/.test(spName)) {
+          spName = spName.replace(/^(@[^:]+::?)(?!\$)/, '$1$');
+        } else if (!spName.startsWith('$')) {
+          spName = `$${spName}`;
+        }
       }
-      output += line + '\n';
+      const initStr = typeof sp.initialExpression === 'string' && sp.initialExpression.trim().length > 0
+        ? sp.initialExpression.trim()
+        : formatNumber(sp.initialConcentration);
+      output += `  ${spName} ${initStr}\n`;
     }
     output += 'end species\n\n';
   }
@@ -130,7 +140,7 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
       }
 
       // Reactants
-      line += rule.reactants.join(' + ');
+      line += rule.reactants.length > 0 ? rule.reactants.join(' + ') : '0';
 
       // Arrow
       if (rule.isBidirectional && rule.reverseRate) {
@@ -140,7 +150,7 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
       }
 
       // Products
-      line += rule.products.join(' + ');
+      line += rule.products.length > 0 ? rule.products.join(' + ') : '0';
 
       // Rate(s)
       line += ` ${rule.rate}`;
@@ -213,9 +223,9 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
         line += `${rxn.name}: `;
       }
 
-      line += rxn.reactants.join(' + ');
+      line += rxn.reactants.length > 0 ? rxn.reactants.join(' + ') : '0';
       line += ' -> ';
-      line += rxn.products.join(' + ');
+      line += rxn.products.length > 0 ? rxn.products.join(' + ') : '0';
       line += ` ${rxn.rate}`;
 
       output += line + '\n';
@@ -265,13 +275,24 @@ function formatNumber(value: number): string {
 }
 
 /**
- * Format action arguments for BNGL output
+ * Format action arguments for BNGL output (wrapped in {...} when non-empty).
  */
 function formatActionArgs(args: Record<string, any>): string {
+  if (!args) return '';
   const pairs: string[] = [];
   for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'string') {
-      pairs.push(`${key}=>"${value}"`);
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      pairs.push(`${key}=>[${value.map((v) => (typeof v === 'number' ? formatNumber(v) : String(v))).join(',')}]`);
+    } else if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+        pairs.push(`${key}=>${trimmed}`);
+      } else if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        pairs.push(`${key}=>${trimmed}`);
+      } else {
+        pairs.push(`${key}=>"${trimmed}"`);
+      }
     } else if (typeof value === 'number') {
       pairs.push(`${key}=>${formatNumber(value)}`);
     } else if (typeof value === 'boolean') {
@@ -280,7 +301,7 @@ function formatActionArgs(args: Record<string, any>): string {
       pairs.push(`${key}=>"${String(value)}"`);
     }
   }
-  return pairs.join(', ');
+  return pairs.length > 0 ? `{${pairs.join(', ')}}` : '';
 }
 
 /**

@@ -1,4 +1,4 @@
-import { SBMLWriter, generateExpandedNetwork } from '@bngplayground/engine';
+import { SBMLWriter, generateExpandedNetwork, loadEvaluator } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { exportSbmlArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
@@ -7,6 +7,7 @@ import { structureError } from '../services/errors.js';
 export async function handleExportSbml(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('export_sbml', exportSbmlArgsSchema, args);
+        await loadEvaluator();
         const model = parseModelOrThrow(parsedArgs.code);
         
         // Attempt expansion to provide a full reaction network SBML
