@@ -571,6 +571,11 @@ if (typeof ctx.addEventListener === 'function') {
           // Determine if this is an NFsim simulation
           const phases = model.simulationPhases || [];
 
+          // Check for mixed-method workflows (phases with different methods)
+          const hasMixedMethods = phases.length > 1 &&
+            phases.some(p => p.method !== phases[0].method);
+          const requestedExplicitMethod = !!(options.method && options.method !== 'default');
+
           // Resolve effective method from 'default' (Auto) to explicit 'ode'/'ssa'/'nf'
           // Priority: 
           // 1. Explicit override from options.method (if not 'default')
@@ -578,7 +583,7 @@ if (typeof ctx.addEventListener === 'function') {
           // 3. Fallback to 'ode'
           let effectiveMethod: 'ode' | 'ssa' | 'nf' | 'pla' | 'psa' = 'ode';
 
-          if (options.method && options.method !== 'default') {
+          if (requestedExplicitMethod) {
             effectiveMethod = options.method as 'ode' | 'ssa' | 'nf' | 'pla' | 'psa';
           } else if (phases.length > 0) {
             const m = phases[0].method;
@@ -587,8 +592,12 @@ if (typeof ctx.addEventListener === 'function') {
             }
           }
 
-          // Update options with resolved method so declared simulators don't have to guess 'default'
-          options.method = effectiveMethod;
+          // For mixed-method workflows invoked with 'default', preserve 'default' so
+          // SimulationLoop dispatches each phase using its own authored method instead
+          // of forcing every phase onto phases[0].method.
+          if (!(hasMixedMethods && !requestedExplicitMethod)) {
+            options.method = effectiveMethod;
+          }
 
           activeSimulationJobId = id;
           activeSimulationMethod = effectiveMethod;
@@ -596,11 +605,7 @@ if (typeof ctx.addEventListener === 'function') {
           // Merge model action defaults only when the UI did not explicitly override them.
           options = mergeSimulationOptionsWithModelActionDefaults(options, model, effectiveMethod);
 
-          const isNF = effectiveMethod === 'nf';
-
-          // Check for mixed-method workflows (phases with different methods)
-          const hasMixedMethods = phases.length > 1 &&
-            phases.some(p => p.method !== phases[0].method);
+          const isNF = effectiveMethod === 'nf' && !hasMixedMethods;
 
           // Pure NFsim keeps compact source. Other methods reuse worker-owned
           // topology when overrides do not change volume scaling. Seed amounts
@@ -694,6 +699,12 @@ if (typeof ctx.addEventListener === 'function') {
 
               if (!model) throw new Error('Model missing for NFsim simulation');
               if (!options) throw new Error('Options missing for NFsim simulation');
+              if (phases.some((p) => p.stop_if)) {
+                throw new Error('NFsim does not support stop_if conditions.');
+              }
+              if (phases.some((p) => p.sample_times && p.sample_times.length > 0)) {
+                throw new Error('NFsim does not support nonuniform sample_times.');
+              }
 
               // Validate model suitability
               const validation = validateModelForNFsim(model);
