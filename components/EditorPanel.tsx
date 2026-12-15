@@ -376,7 +376,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               modelUri={activeWorkspaceTab?.id}
               language={activeWorkspaceTab?.language ?? 'bngl'}
               readOnly={Boolean(activeWorkspaceTab?.readOnly)}
-              value={code}
+              value={activeWorkspaceTab ? activeWorkspaceTab.content : code}
               onChange={(value) => onCodeChange(value || '')}
               markers={editorMarkers}
               selection={selection}

@@ -613,10 +613,15 @@ useEffect(() => {
     });
   }
 
-  model.pushEditOperations([], [{
-    range: model.getFullModelRange(),
-    text: value,
-  }], () => null);
+  isSwitchingModelRef.current = true;
+  try {
+    model.pushEditOperations([], [{
+      range: model.getFullModelRange(),
+      text: value,
+    }], () => null);
+  } finally {
+    isSwitchingModelRef.current = false;
+  }
 
   const after = editor.getValue();
   lastSyncedValueRef.current = after;
