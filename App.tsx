@@ -848,6 +848,39 @@ function App() {
     setStatus({ type: 'success', message: 'Project ZIP exported.' });
   }, [workspace.manager, workspace.snapshot.workspace]);
 
+  const handleOpenFromUrl = useCallback(async (rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Only http(s) URLs are supported.');
+      }
+      const res = await fetch(parsed.toString());
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching URL`);
+      }
+      const text = await res.text();
+      const fileName = parsed.pathname.split('/').pop() || 'remote_model.bngl';
+      workspace.manager.openScratchTab({
+        title: fileName,
+        content: text,
+      });
+      setStatus({ type: 'success', message: `Loaded "${fileName}" from URL.` });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setStatus({ type: 'error', message: `Could not open URL: ${message}` });
+    }
+  }, [workspace.manager]);
+
+  const handleRenameActiveDocument = useCallback((newTitle: string) => {
+    const active = workspace.manager.getActiveTab();
+    if (active && !active.isScratch && active.path) {
+      const finalName = newTitle.includes('.') ? newTitle : `${newTitle}.bngl`;
+      void workspace.manager.renameEntry(active.path, finalName);
+      return;
+    }
+    setLoadedModelName(newTitle.replace(/\.bngl$/i, ''));
+  }, [workspace.manager]);
+
   const applyCatalogModel = useCallback(async (example: CatalogExample, options?: {
     statusMessage?: string;
   }) => {
@@ -1278,6 +1311,9 @@ function App() {
         onToggleExplorer={() => setIsExplorerOpen((prev) => !prev)}
         workspaceName={workspace.snapshot.workspace?.name ?? null}
         hasPendingReconnect={Boolean(workspace.snapshot.pendingReconnect)}
+        activeDocumentTitle={workspace.activeTab?.title ?? loadedModelName}
+        activeDocumentDirty={workspace.activeTab?.saveState === 'dirty'}
+        onRenameActiveDocument={handleRenameActiveDocument}
       />
 
 
@@ -1318,6 +1354,8 @@ function App() {
                   }}
                   onApplyRecoveryDraft={(draft) => workspace.manager.applyRecoveryDraft(draft)}
                   onDismissRecoveryDraft={(draft) => workspace.manager.dismissRecoveryDraft(draft)}
+                  onOpenFromUrl={handleOpenFromUrl}
+                  onUpdateSettings={(partial) => workspace.manager.updateSettings(partial)}
                 />
               </div>
             )}

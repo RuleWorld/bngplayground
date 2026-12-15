@@ -46,6 +46,11 @@ export interface WorkspaceNotice {
   message: string;
 }
 
+export interface WorkspaceSettings {
+  autoSaveEnabled: boolean;
+  notifyOnSave: boolean;
+}
+
 export interface WorkspaceSnapshot {
   workspace: {
     id: string;
@@ -61,6 +66,7 @@ export interface WorkspaceSnapshot {
   activeTabId: string | null;
   recoveryDrafts: RecoveryDraft[];
   isLoadingTree: boolean;
+  settings: WorkspaceSettings;
 }
 
 type Listener = (snapshot: WorkspaceSnapshot) => void;
@@ -82,6 +88,10 @@ export class WorkspaceManager {
   private activeTabId: string | null = null;
   private recoveryDrafts: RecoveryDraft[] = [];
   private isLoadingTree = false;
+  private settings: WorkspaceSettings = {
+    autoSaveEnabled: true,
+    notifyOnSave: false,
+  };
 
   private listeners = new Set<Listener>();
   private noticeListeners = new Set<NoticeListener>();
@@ -123,6 +133,9 @@ export class WorkspaceManager {
             saveError: null,
             conflict: null,
           }));
+          if (this.settings.notifyOnSave) {
+            this.emitNotice({ type: 'info', message: `Auto-saved ${getBaseName(path)}` });
+          }
         },
         onConflict: (conflict) => {
           this.handleConflictDetected(conflict);
@@ -195,9 +208,22 @@ export class WorkspaceManager {
         activeTabId: this.activeTabId,
         recoveryDrafts: this.recoveryDrafts,
         isLoadingTree: this.isLoadingTree,
+        settings: this.settings,
       };
     }
     return this.snapshotCache;
+  }
+
+  updateSettings(partial: Partial<WorkspaceSettings>): void {
+    this.settings = { ...this.settings, ...partial };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('bng-workspace-settings', JSON.stringify(this.settings));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    this.emit();
   }
 
   getActiveTab(): OpenTab | null {
@@ -216,6 +242,20 @@ export class WorkspaceManager {
 
   /** Load recent workspaces from IndexedDB on startup. Does not call requestPermission(). */
   async initialize(): Promise<void> {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('bng-workspace-settings');
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<WorkspaceSettings>;
+          this.settings = {
+            autoSaveEnabled: parsed.autoSaveEnabled ?? true,
+            notifyOnSave: parsed.notifyOnSave ?? false,
+          };
+        }
+      }
+    } catch {
+      // ignore malformed settings
+    }
     this.recentWorkspaces = await listRecentWorkspaces();
     const mostRecent = this.recentWorkspaces[0];
     if (mostRecent && mostRecent.kind === 'local-directory' && mostRecent.handle) {
@@ -617,7 +657,7 @@ export class WorkspaceManager {
     );
     this.emit();
 
-    if (isDirty && !tab.conflict) {
+    if (isDirty && !tab.conflict && this.settings.autoSaveEnabled) {
       this.autoSave.schedule(tab.path, newContent);
     }
   }

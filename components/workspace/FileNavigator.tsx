@@ -5,7 +5,10 @@ import type {
   RecoveryDraft,
   WorkspaceNode,
 } from '../../services/workspace/types';
-import type { WorkspaceSnapshot } from '../../services/workspace/workspaceManager';
+import type {
+  WorkspaceSettings,
+  WorkspaceSnapshot,
+} from '../../services/workspace/workspaceManager';
 import { Button } from '../ui/Button';
 import { XIcon } from '../icons/XIcon';
 
@@ -31,6 +34,8 @@ interface FileNavigatorProps {
   onImportZip: (file: File) => Promise<void>;
   onApplyRecoveryDraft: (draft: RecoveryDraft) => Promise<void>;
   onDismissRecoveryDraft: (draft: RecoveryDraft) => Promise<void>;
+  onOpenFromUrl: (url: string) => Promise<void>;
+  onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
 }
 
 function getFileBadge(name: string): { label: string; colorClass: string } {
@@ -56,21 +61,25 @@ function getFileBadge(name: string): { label: string; colorClass: string } {
   }
 }
 
-function filterTree(nodes: WorkspaceNode[], query: string): WorkspaceNode[] {
-  if (!query.trim()) return nodes;
-  const q = query.toLowerCase();
+function filterTree(nodes: WorkspaceNode[], query: string, bnglOnly: boolean): WorkspaceNode[] {
+  const q = query.trim().toLowerCase();
+  if (!q && !bnglOnly) return nodes;
   const out: WorkspaceNode[] = [];
   for (const node of nodes) {
     if (node.kind === 'directory') {
-      const filteredChildren = node.children ? filterTree(node.children, query) : [];
-      if (node.name.toLowerCase().includes(q) || filteredChildren.length > 0) {
+      const filteredChildren = node.children ? filterTree(node.children, query, bnglOnly) : [];
+      if ((!q && bnglOnly) || (q && node.name.toLowerCase().includes(q)) || filteredChildren.length > 0) {
         out.push({
           ...node,
           children: node.children ? filteredChildren : undefined,
         });
       }
-    } else if (node.name.toLowerCase().includes(q) || node.path.toLowerCase().includes(q)) {
-      out.push(node);
+    } else {
+      const matchesExt = !bnglOnly || node.name.toLowerCase().endsWith('.bngl');
+      const matchesQuery = !q || node.name.toLowerCase().includes(q) || node.path.toLowerCase().includes(q);
+      if (matchesExt && matchesQuery) {
+        out.push(node);
+      }
     }
   }
   return out;
@@ -98,8 +107,14 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   onImportZip,
   onApplyRecoveryDraft,
   onDismissRecoveryDraft,
+  onOpenFromUrl,
+  onUpdateSettings,
 }) => {
   const [filterText, setFilterText] = useState('');
+  const [bnglOnly, setBnglOnly] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [urlInput, setUrlInput] = useState('');
+  const [isOpeningUrl, setIsOpeningUrl] = useState(false);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [seedWithCurrentModel, setSeedWithCurrentModel] = useState(true);
@@ -131,7 +146,23 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   }, [snapshot.openTabs, snapshot.activeTabId]);
 
   const expandedSet = useMemo(() => new Set(snapshot.expandedDirs), [snapshot.expandedDirs]);
-  const visibleTree = useMemo(() => filterTree(snapshot.tree, filterText), [snapshot.tree, filterText]);
+  const visibleTree = useMemo(
+    () => filterTree(snapshot.tree, filterText, bnglOnly),
+    [snapshot.tree, filterText, bnglOnly]
+  );
+
+  const handleSubmitOpenUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    setIsOpeningUrl(true);
+    try {
+      await onOpenFromUrl(trimmed);
+      setUrlInput('');
+    } finally {
+      setIsOpeningUrl(false);
+    }
+  };
 
   const handleSubmitNewProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -451,12 +482,35 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
             )}
           </div>
 
+          {/* Open from URL (yEd Live-inspired: e.g. raw GitHub BNGL link) */}
+          <form onSubmit={handleSubmitOpenUrl} className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Open From URL
+            </label>
+            <div className="flex gap-1">
+              <input
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="https://raw.githubusercontent.com/…/model.bngl"
+                className="flex-1 min-w-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+              />
+              <Button type="submit" variant="subtle" disabled={isOpeningUrl || !urlInput.trim()} className="h-7 px-2 text-xs shrink-0">
+                {isOpeningUrl ? '…' : 'Open'}
+              </Button>
+            </div>
+          </form>
+
           {/* Recent Workspaces */}
-          {snapshot.recentWorkspaces.length > 0 && (
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Recent Projects
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Recent Projects
+            </div>
+            {snapshot.recentWorkspaces.length === 0 ? (
+              <div className="rounded border border-dashed border-slate-200 dark:border-slate-700 px-2.5 py-3 text-center text-[11px] text-slate-400">
+                No recently opened projects yet.
               </div>
+            ) : (
               <div className="space-y-1">
                 {snapshot.recentWorkspaces.map((entry) => (
                   <div
@@ -486,8 +540,8 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -560,15 +614,64 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
             )}
           </div>
 
-          {/* Filter Input */}
-          <div className="px-2 py-1.5 border-b border-slate-100 dark:border-slate-800">
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter files…"
-              className="w-full rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
-            />
+          {/* Filter Input + .bngl toggle + Settings toggle */}
+          <div className="px-2 py-1.5 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Filter files…"
+                className="flex-1 min-w-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                title="Show .bngl files only"
+                aria-pressed={bnglOnly}
+                onClick={() => setBnglOnly((prev) => !prev)}
+                className={`rounded border px-1.5 py-1 text-[10px] font-bold shrink-0 ${
+                  bnglOnly
+                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                .bngl
+              </button>
+              <button
+                type="button"
+                title="Workspace & Autosave Settings"
+                aria-pressed={showSettings}
+                onClick={() => setShowSettings((prev) => !prev)}
+                className={`rounded border px-1.5 py-1 text-[10px] shrink-0 ${
+                  showSettings
+                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                ⚙
+              </button>
+            </div>
+
+            {showSettings && (
+              <div className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-2 space-y-1.5 text-[11px]">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-slate-700 dark:text-slate-200">Auto-save edits</span>
+                  <input
+                    type="checkbox"
+                    checked={snapshot.settings.autoSaveEnabled}
+                    onChange={(e) => onUpdateSettings({ autoSaveEnabled: e.target.checked })}
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-slate-700 dark:text-slate-200">Save toast notifications</span>
+                  <input
+                    type="checkbox"
+                    checked={snapshot.settings.notifyOnSave}
+                    onChange={(e) => onUpdateSettings({ notifyOnSave: e.target.checked })}
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Recovery Drafts Banner */}

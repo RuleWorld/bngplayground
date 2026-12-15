@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTheme } from '../hooks/useTheme';
 import { MoonIcon } from './icons/MoonIcon';
 import { SunIcon } from './icons/SunIcon';
@@ -20,6 +20,9 @@ interface HeaderProps {
   onToggleExplorer?: () => void;
   workspaceName?: string | null;
   hasPendingReconnect?: boolean;
+  activeDocumentTitle?: string | null;
+  activeDocumentDirty?: boolean;
+  onRenameActiveDocument?: (newTitle: string) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -34,8 +37,30 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleExplorer,
   workspaceName,
   hasPendingReconnect,
+  activeDocumentTitle,
+  activeDocumentDirty,
+  onRenameActiveDocument,
 }) => {
   const [theme, toggleTheme] = useTheme();
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+
+  const displayTitle = activeDocumentTitle || modelName || 'Untitled.bngl';
+
+  useEffect(() => {
+    document.title = `${activeDocumentDirty ? '● ' : ''}${displayTitle} — BNG Playground`;
+  }, [displayTitle, activeDocumentDirty]);
+
+  const commitTitleRename = () => {
+    setIsEditingTitle(false);
+    const trimmed = draftTitle.trim();
+    if (!trimmed || trimmed === displayTitle) return;
+    if (onRenameActiveDocument) {
+      onRenameActiveDocument(trimmed);
+    } else if (onModelNameChange) {
+      onModelNameChange(trimmed.replace(/\.bngl$/i, ''));
+    }
+  };
 
   return (
     <>
@@ -105,6 +130,39 @@ export const Header: React.FC<HeaderProps> = ({
                     )}
                   </button>
                 )}
+
+                {/* Inline editable document title (yEd Live-inspired) */}
+                <div className="hidden xl:flex items-center gap-1.5 border-l border-slate-200 dark:border-slate-700 pl-3">
+                  {isEditingTitle ? (
+                    <input
+                      autoFocus
+                      aria-label="Rename document"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      onBlur={commitTitleRename}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitTitleRename();
+                        if (e.key === 'Escape') setIsEditingTitle(false);
+                      }}
+                      className="w-44 rounded border border-teal-500 bg-white dark:bg-slate-900 px-2 py-0.5 text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftTitle(displayTitle);
+                        setIsEditingTitle(true);
+                      }}
+                      title="Click to rename active model"
+                      className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 max-w-[200px]"
+                    >
+                      {activeDocumentDirty && (
+                        <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="Unsaved changes" />
+                      )}
+                      <span className="truncate">{displayTitle}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
