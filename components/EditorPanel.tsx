@@ -65,6 +65,9 @@ function formatBNGLMini(code: string): string {
   return out.join('\n').trim() + '\n';
 }
 import MonacoEditor from './MonacoEditor';
+import { EditorTabBar } from './workspace/EditorTabBar';
+import { ConflictBanner } from './workspace/ConflictBanner';
+import type { OpenTab } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
 import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
 
@@ -101,6 +104,17 @@ interface EditorPanelProps {
   isCollapsed?: boolean;
   onExpand?: () => void;
   onRunQuick?: () => void;
+  // Workspace IDE integration
+  workspaceTabs?: OpenTab[];
+  activeWorkspaceTab?: OpenTab | null;
+  hasWritableWorkspace?: boolean;
+  onSelectWorkspaceTab?: (tabId: string) => void;
+  onCloseWorkspaceTab?: (tabId: string) => void;
+  onSaveWorkspaceNow?: (tabId?: string) => void;
+  onSaveScratchToProject?: (tabId: string, targetPath: string) => void;
+  onUnlockReadOnlyTab?: (tabId: string) => void;
+  onResolveConflictKeepMine?: (tabId: string) => void;
+  onResolveConflictReloadFromDisk?: (tabId: string) => void;
 }
 
 export const EditorPanel: React.FC<EditorPanelProps> = ({
@@ -131,6 +145,16 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   isCollapsed,
   onExpand,
   onRunQuick,
+  workspaceTabs,
+  activeWorkspaceTab,
+  hasWritableWorkspace,
+  onSelectWorkspaceTab,
+  onCloseWorkspaceTab,
+  onSaveWorkspaceNow,
+  onSaveScratchToProject,
+  onUnlockReadOnlyTab,
+  onResolveConflictKeepMine,
+  onResolveConflictReloadFromDisk,
 }) => {
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   // removed first-time-open example gallery state
@@ -312,24 +336,62 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         )}
 
 
-        <div role="region" aria-label="Code editor" className="relative flex-1 min-h-[24rem] overflow-hidden">
-          <MonacoEditor
-            key={editorResetKey ?? 0}
-            language="bngl"
-            value={code}
-            onChange={(value) => onCodeChange(value || '')}
-            markers={editorMarkers}
-            selection={selection}
-            lastResized={lastResized}
-            onRun={async () => {
-              // Ctrl+Enter: parse first, then simulate with model-default options
-              const parsedModel = await onParse();
-              if (parsedModel) {
-                const opts = getSimulationOptionsFromParsedModel(parsedModel, 'default');
-                onSimulate(opts);
-              }
-            }}
+        {/* Workspace Tab Bar (shown when workspace tabs exist) */}
+        {workspaceTabs && workspaceTabs.length > 0 && onSelectWorkspaceTab && onCloseWorkspaceTab && (
+          <EditorTabBar
+            tabs={workspaceTabs}
+            activeTabId={activeWorkspaceTab?.id ?? null}
+            hasWritableWorkspace={Boolean(hasWritableWorkspace)}
+            onSelectTab={onSelectWorkspaceTab}
+            onCloseTab={onCloseWorkspaceTab}
+            onSaveNow={(tabId) => onSaveWorkspaceNow?.(tabId)}
+            onSaveScratchToProject={(tabId, targetPath) => onSaveScratchToProject?.(tabId, targetPath)}
+            onUnlockReadOnly={(tabId) => onUnlockReadOnlyTab?.(tabId)}
           />
+        )}
+
+        {/* Conflict Banner when external disk edits collide with unsaved local changes */}
+        {activeWorkspaceTab?.conflict && (
+          <ConflictBanner
+            conflict={activeWorkspaceTab.conflict}
+            fileName={activeWorkspaceTab.title}
+            onKeepMine={() => onResolveConflictKeepMine?.(activeWorkspaceTab.id)}
+            onReloadFromDisk={() => onResolveConflictReloadFromDisk?.(activeWorkspaceTab.id)}
+          />
+        )}
+
+        <div role="region" aria-label="Code editor" className="relative flex-1 min-h-[24rem] overflow-hidden">
+          {activeWorkspaceTab?.tooLarge ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-6 text-center text-sm text-slate-600 dark:text-slate-300">
+              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                File too large for text editor ({((activeWorkspaceTab.sizeBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB)
+              </div>
+              <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                Files over 5 MB are skipped automatically to keep the editor responsive.
+              </p>
+            </div>
+          ) : (
+            <MonacoEditor
+              key={activeWorkspaceTab ? 'workspace-monaco' : (editorResetKey ?? 0)}
+              modelUri={activeWorkspaceTab?.id}
+              language={activeWorkspaceTab?.language ?? 'bngl'}
+              readOnly={Boolean(activeWorkspaceTab?.readOnly)}
+              value={code}
+              onChange={(value) => onCodeChange(value || '')}
+              markers={editorMarkers}
+              selection={selection}
+              lastResized={lastResized}
+              onSave={() => onSaveWorkspaceNow?.(activeWorkspaceTab?.id)}
+              onRun={async () => {
+                // Ctrl+Enter: parse first, then simulate with model-default options
+                const parsedModel = await onParse();
+                if (parsedModel) {
+                  const opts = getSimulationOptionsFromParsedModel(parsedModel, 'default');
+                  onSimulate(opts);
+                }
+              }}
+            />
+          )}
         </div>
 
         {/* Collapsible Validation Detail handled by gutter mainly, strictly critical errors can persist if needed */}

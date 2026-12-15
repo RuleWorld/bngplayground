@@ -6,8 +6,11 @@ import { EditorMarker } from '../types';
 interface MonacoEditorProps {
   value: string;
   onChange: (value: string) => void;
+  /** Unique identifier for the current file/tab; enables per-file undo history & view state */
+  modelUri?: string;
   language?: string;
   theme?: 'light' | 'dark';
+  readOnly?: boolean;
   markers?: EditorMarker[];
   selection?: {
     startLineNumber: number;
@@ -18,6 +21,8 @@ interface MonacoEditorProps {
   lastResized?: number;
   /** Callback fired when the user presses Ctrl+Enter to run simulation */
   onRun?: () => void;
+  /** Callback fired when the user presses Ctrl/Cmd+S to flush save immediately */
+  onSave?: () => void;
 }
 
 declare const window: any;
@@ -61,12 +66,15 @@ function loadMonaco() {
 export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   value,
   onChange,
+  modelUri,
   language = 'bngl',
   theme = 'light',
+  readOnly = false,
   markers = [],
   selection,
   lastResized,
   onRun,
+  onSave,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const monacoRef = useRef<any>(null);
@@ -74,8 +82,15 @@ export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   const onChangeRef = useRef(onChange);
   const markersRef = useRef<EditorMarker[]>(markers);
   const valueRef = useRef<string>(value);
+  const languageRef = useRef<string>(language);
+  const modelUriRef = useRef<string | undefined>(modelUri);
+  const activeUriRef = useRef<string | undefined>(modelUri);
+  const readOnlyRef = useRef<boolean>(readOnly);
   const onRunRef = useRef(onRun);
+  const onSaveRef = useRef(onSave);
   const lastSyncedValueRef = useRef<string>(value);
+  const viewStatesRef = useRef<Map<string, any>>(new Map());
+  const isSwitchingModelRef = useRef<boolean>(false);
 
   const [effectiveTheme, setEffectiveTheme] = React.useState<'light' | 'dark'>(theme);
 
@@ -114,6 +129,26 @@ export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   useEffect(() => {
     onRunRef.current = onRun;
   }, [onRun]);
+
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    modelUriRef.current = modelUri;
+  }, [modelUri]);
+
+  useEffect(() => {
+    readOnlyRef.current = readOnly;
+    const editor = editorInstanceRef.current;
+    if (editor && typeof editor.updateOptions === 'function') {
+      editor.updateOptions({ readOnly: Boolean(readOnly) });
+    }
+  }, [readOnly]);
 
 // Effect 4: Handle selection/reveal request
 useEffect(() => {
@@ -296,12 +331,33 @@ useEffect(() => {
         });
       }
 
+      const canUseMultiModel = Boolean(
+        modelUriRef.current &&
+        monaco.Uri &&
+        typeof monaco.Uri.parse === 'function' &&
+        typeof monaco.editor.createModel === 'function' &&
+        typeof monaco.editor.getModel === 'function'
+      );
+
+      let initialModel: any = null;
+      if (canUseMultiModel) {
+        const initialUriKey = modelUriRef.current!;
+        const initialUri = monaco.Uri.parse(`inmemory://bngplayground/${encodeURIComponent(initialUriKey)}`);
+        initialModel = monaco.editor.getModel(initialUri);
+        if (!initialModel) {
+          initialModel = monaco.editor.createModel(valueRef.current, languageRef.current, initialUri);
+        } else if (initialModel.getValue() !== valueRef.current) {
+          initialModel.setValue(valueRef.current);
+        }
+        activeUriRef.current = initialUriKey;
+      }
+
       editor = monaco.editor.create(editorRef.current, {
-        // Important: use the latest value. `value` may have changed while Monaco was loading
-        // (e.g., shared-link load on startup), and this effect only runs once.
-        value: valueRef.current,
-        language,
+        ...(initialModel
+          ? { model: initialModel }
+          : { value: valueRef.current, language: languageRef.current }),
         theme: document.documentElement.classList.contains('dark') ? 'bngl-dark' : 'bngl-light',
+        readOnly: Boolean(readOnlyRef.current),
         automaticLayout: true,
         minimap: { enabled: false },
         wordWrap: 'on',
@@ -346,6 +402,18 @@ useEffect(() => {
         ],
         run: () => {
           if (onRunRef.current) onRunRef.current();
+        },
+      });
+
+      // Keyboard shortcut: Ctrl/Cmd+S → Immediate save flush
+      editor.addAction({
+        id: 'bngl-save-file',
+        label: 'Save File',
+        keybindings: [
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+        ],
+        run: () => {
+          if (onSaveRef.current) onSaveRef.current();
         },
       });
 
@@ -398,6 +466,7 @@ useEffect(() => {
       editorInstanceRef.current = editor;
 
       contentListener = editor.onDidChangeModelContent(() => {
+        if (isSwitchingModelRef.current) return;
         if (DEBUG_MONACO_SYNC) {
           const current = editor.getValue();
           console.log('[MonacoEditor] onDidChangeModelContent', {
@@ -448,6 +517,56 @@ useEffect(() => {
     monaco.editor.setModelLanguage(model, language);
   }
 }, [language]);
+
+// Effect 1d: Switch Monaco ITextModel when modelUri changes (preserves per-file undo & viewState)
+useEffect(() => {
+  const monaco = monacoRef.current;
+  const editor = editorInstanceRef.current;
+  if (!monaco || !editor || !modelUri) return;
+  if (
+    !monaco.Uri ||
+    typeof monaco.Uri.parse !== 'function' ||
+    typeof monaco.editor.createModel !== 'function' ||
+    typeof monaco.editor.getModel !== 'function' ||
+    typeof editor.setModel !== 'function'
+  ) {
+    return;
+  }
+
+  const nextUriKey = modelUri;
+  if (activeUriRef.current === nextUriKey) return;
+
+  if (activeUriRef.current && typeof editor.saveViewState === 'function') {
+    const prevView = editor.saveViewState();
+    if (prevView) {
+      viewStatesRef.current.set(activeUriRef.current, prevView);
+    }
+  }
+
+  const parsedUri = monaco.Uri.parse(`inmemory://bngplayground/${encodeURIComponent(nextUriKey)}`);
+  let targetModel = monaco.editor.getModel(parsedUri);
+  isSwitchingModelRef.current = true;
+  try {
+    if (!targetModel) {
+      targetModel = monaco.editor.createModel(valueRef.current, languageRef.current, parsedUri);
+    } else {
+      monaco.editor.setModelLanguage(targetModel, languageRef.current);
+      if (targetModel.getValue() !== valueRef.current) {
+        targetModel.setValue(valueRef.current);
+      }
+    }
+    editor.setModel(targetModel);
+    activeUriRef.current = nextUriKey;
+    lastSyncedValueRef.current = targetModel.getValue();
+
+    const savedView = viewStatesRef.current.get(nextUriKey);
+    if (savedView && typeof editor.restoreViewState === 'function') {
+      editor.restoreViewState(savedView);
+    }
+  } finally {
+    isSwitchingModelRef.current = false;
+  }
+}, [modelUri]);
 
 // Effect 2: Sync external value changes
 useEffect(() => {

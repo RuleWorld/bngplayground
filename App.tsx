@@ -22,6 +22,9 @@ import { resolveAutoMethod, getSimulationOptionsFromParsedModel, updatePreparedM
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from '@bngplayground/engine';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
+import { useWorkspace } from './src/hooks/useWorkspace';
+import { FileNavigator } from './components/workspace/FileNavigator';
+import { isBnglFile } from './services/workspace/types';
 
 const normalizeCode = (value: string) => value.replace(/\r\n/g, '\n').trim();
 const SBML_IMPORT_TIMEOUT_MS = 45_000;
@@ -73,6 +76,35 @@ function App() {
   // Split Panel resizing state
   const [splitPosition, setSplitPosition] = useState(50); // percentage of screen
   const isResizingRef = useRef(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  // IDE Workspace / File Navigator state (collapsed by default on first visit)
+  const [isExplorerOpen, setIsExplorerOpen] = useState(false);
+  const handleWorkspaceNotice = useCallback((notice: Status) => {
+    setStatus(notice);
+  }, []);
+  const workspace = useWorkspace({ onNotice: handleWorkspaceNotice });
+  const prevActiveTabIdRef = useRef<string | null>(null);
+  const prevActiveTabContentRef = useRef<string | null>(null);
+
+  // Auto-open Explorer when a workspace becomes active
+  useEffect(() => {
+    if (workspace.snapshot.workspace) {
+      setIsExplorerOpen(true);
+    }
+  }, [workspace.snapshot.workspace]);
+
+  // Global Cmd/Ctrl+B shortcut to toggle File Navigator
+  useEffect(() => {
+    const handleToggleShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setIsExplorerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleToggleShortcut);
+    return () => window.removeEventListener('keydown', handleToggleShortcut);
+  }, []);
 
   const [isSimulating, setIsSimulating] = useState(false);
   const [currentMethod, setCurrentMethod] = useState<'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim'>('ode');
@@ -203,7 +235,10 @@ function App() {
     }
 
     mouseMoveRAF.current = requestAnimationFrame(() => {
-        const percentage = (e.clientX / window.innerWidth) * 100;
+        const rect = splitContainerRef.current?.getBoundingClientRect();
+        const percentage = rect && rect.width > 0
+          ? ((e.clientX - rect.left) / rect.width) * 100
+          : (e.clientX / window.innerWidth) * 100;
         if (percentage < 8) setSplitPosition(5); // Collapse
         else if (percentage < MIN_SPLIT_POSITION) setSplitPosition(MIN_SPLIT_POSITION); // Enforce min width
         else if (percentage > MAX_SPLIT_POSITION) setSplitPosition(MAX_SPLIT_POSITION);
@@ -630,6 +665,8 @@ function App() {
     // Update UI code immediately
     setCode(newCode);
     codeRef.current = newCode;
+    // Propagate edit to active workspace tab (debounced serialized auto-save)
+    workspace.manager.updateActiveContent(newCode);
 
     // Quick check: if there's no parsed model, don't attempt fast param update
     if (!model) {
@@ -762,6 +799,54 @@ function App() {
   useEffect(() => {
     codeRef.current = code;
   }, [code]);
+
+  // Synchronize active workspace tab switches and external disk reloads into the editor
+  useEffect(() => {
+    const tab = workspace.activeTab;
+    if (!tab) {
+      prevActiveTabIdRef.current = null;
+      prevActiveTabContentRef.current = null;
+      return;
+    }
+
+    const switchedTab = prevActiveTabIdRef.current !== tab.id;
+    const externallyReloaded =
+      !switchedTab &&
+      prevActiveTabContentRef.current !== tab.content &&
+      tab.content !== codeRef.current;
+
+    prevActiveTabIdRef.current = tab.id;
+    prevActiveTabContentRef.current = tab.content;
+
+    if (switchedTab || externallyReloaded) {
+      setCode(tab.content);
+      codeRef.current = tab.content;
+      setLoadedModelName(tab.title.replace(/\.bngl$/i, ''));
+      setLoadedModelId(tab.isScratch ? (tab.scratchModelId ?? null) : null);
+
+      if (isBnglFile(tab.path) && !tab.tooLarge && tab.content.trim().length > 0) {
+        void handleParse(tab.content);
+      } else if (switchedTab) {
+        setModel(null);
+        setResults(null);
+        setCompletedModelSource(null);
+        setValidationWarnings([]);
+        setEditorMarkers([]);
+      }
+    }
+  }, [workspace.activeTab, handleParse]);
+
+  const handleExportWorkspaceZip = useCallback(async () => {
+    const blob = await workspace.manager.exportProjectZip();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(workspace.snapshot.workspace?.name || 'bng-project').replace(/\s+/g, '_')}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus({ type: 'success', message: 'Project ZIP exported.' });
+  }, [workspace.manager, workspace.snapshot.workspace]);
 
   const applyCatalogModel = useCallback(async (example: CatalogExample, options?: {
     statusMessage?: string;
@@ -949,6 +1034,19 @@ function App() {
       previousLoadedModelName: loadedModelName,
       nextEditorResetKey: editorResetKey + 1,
     });
+    // Safety: if a bound workspace file is active, detach into a Scratch tab so
+    // loading an example, BioModels import, or shared link never overwrites the file on disk.
+    const activeTab = workspace.manager.getActiveTab();
+    if (activeTab && !activeTab.isScratch) {
+      workspace.manager.openScratchTab({
+        title: loadedModelName ? `${loadedModelName}.bngl` : 'Untitled.bngl',
+        content: newCode,
+        modelId: loadedModelId,
+      });
+    } else if (activeTab && activeTab.isScratch) {
+      workspace.manager.updateTabContent(activeTab.id, newCode);
+    }
+
     setCode(newCode);
     setModel(null);
     setResults(null);
@@ -1176,16 +1274,55 @@ function App() {
         onModelNameChange={setLoadedModelName}
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
+        isExplorerOpen={isExplorerOpen}
+        onToggleExplorer={() => setIsExplorerOpen((prev) => !prev)}
+        workspaceName={workspace.snapshot.workspace?.name ?? null}
+        hasPendingReconnect={Boolean(workspace.snapshot.pendingReconnect)}
       />
 
 
       <main role="main" aria-label="Main content" className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
-        <div className="container mx-auto flex min-h-full flex-col gap-6 p-4 sm:p-6 lg:p-8">
+        <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-4' : 'container mx-auto p-4 sm:p-6 lg:p-8'} flex min-h-full flex-col gap-6`}>
           <div aria-live="polite" role="status" className="fixed top-20 right-8 z-50 w-full max-w-sm">
             {status && <StatusMessage status={status} onClose={handleStatusClose} />}
           </div>
 
-          <div className="flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row gap-0 items-stretch" style={{ height: PANEL_MAX_HEIGHT }}>
+          <div className="flex flex-1 min-h-0 min-w-0 flex-row items-stretch gap-3" style={{ height: PANEL_MAX_HEIGHT }}>
+            {isExplorerOpen && (
+              <div className="h-full shrink-0 rounded-lg overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700">
+                <FileNavigator
+                  snapshot={workspace.snapshot}
+                  capabilities={workspace.capabilities}
+                  currentEditorCode={code}
+                  currentModelName={loadedModelName}
+                  onCloseSidebar={() => setIsExplorerOpen(false)}
+                  onOpenLocalFolder={workspace.openLocalFolder}
+                  onCreateBrowserProject={workspace.createBrowserProject}
+                  onReconnectWorkspace={(entry) => workspace.manager.reconnectWorkspace(entry)}
+                  onRemoveRecent={(entry, del) => workspace.manager.removeRecent(entry, del)}
+                  onCloseWorkspace={() => workspace.manager.closeWorkspace()}
+                  onRefreshTree={() => workspace.manager.refreshTree()}
+                  onToggleDirectory={(dir) => workspace.manager.toggleDirectory(dir)}
+                  onOpenFile={async (filePath) => {
+                    await workspace.manager.openFile(filePath, { activate: true });
+                  }}
+                  onCreateFile={async (parentDir, fileName) => {
+                    await workspace.manager.createFile(parentDir, fileName);
+                  }}
+                  onCreateFolder={(parentDir, folderName) => workspace.manager.createFolder(parentDir, folderName)}
+                  onRenameEntry={(oldPath, newName) => workspace.manager.renameEntry(oldPath, newName)}
+                  onDeleteEntry={(entryPath) => workspace.manager.deleteEntry(entryPath)}
+                  onExportZip={handleExportWorkspaceZip}
+                  onImportZip={async (file) => {
+                    await workspace.manager.importZipIntoOPFS(file);
+                  }}
+                  onApplyRecoveryDraft={(draft) => workspace.manager.applyRecoveryDraft(draft)}
+                  onDismissRecoveryDraft={(draft) => workspace.manager.dismissRecoveryDraft(draft)}
+                />
+              </div>
+            )}
+
+          <div ref={splitContainerRef} className="flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row gap-0 items-stretch" style={{ height: PANEL_MAX_HEIGHT }}>
             {/* Left Panel: Editor */}
             <div role="region" aria-label="Editor region"
               className={`flex min-h-0 min-w-0 flex-col overflow-hidden transition-[flex] duration-200 ${splitPosition <= 5 ? 'flex-none w-14' : ''}`} 
@@ -1228,6 +1365,30 @@ function App() {
                       onExportBNGL={handleExportBNGL}
                        onExportNET={handleExportNET}
                        onExportODE={handleExportODE}
+                       workspaceTabs={workspace.snapshot.openTabs}
+                       activeWorkspaceTab={workspace.activeTab}
+                       hasWritableWorkspace={Boolean(workspace.snapshot.workspace && !workspace.snapshot.workspace.readOnly)}
+                       onSelectWorkspaceTab={(tabId) => {
+                         void workspace.manager.switchToTab(tabId);
+                       }}
+                       onCloseWorkspaceTab={(tabId) => {
+                         void workspace.manager.closeTab(tabId);
+                       }}
+                       onSaveWorkspaceNow={(tabId) => {
+                         void workspace.manager.saveNow(tabId);
+                       }}
+                       onSaveScratchToProject={(tabId, targetPath) => {
+                         void workspace.manager.saveScratchToWorkspace(tabId, targetPath);
+                       }}
+                       onUnlockReadOnlyTab={(tabId) => {
+                         workspace.manager.unlockTabForEditing(tabId);
+                       }}
+                       onResolveConflictKeepMine={(tabId) => {
+                         void workspace.manager.resolveConflictKeepMine(tabId);
+                       }}
+                       onResolveConflictReloadFromDisk={(tabId) => {
+                         void workspace.manager.resolveConflictReloadFromDisk(tabId);
+                       }}
                     />
                   </ErrorBoundary>
                 ) : (
@@ -1307,6 +1468,7 @@ function App() {
                 />
               </ErrorBoundary>
             </div>
+          </div>
           </div>
           <SimulationModal
             isGenerating={isSimulating}

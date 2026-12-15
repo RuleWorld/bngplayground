@@ -16,6 +16,10 @@ interface HeaderProps {
   onModelNameChange?: (name: string | null) => void;
   viewMode: 'code' | 'design';
   onViewModeChange: (mode: 'code' | 'design') => void;
+  isExplorerOpen?: boolean;
+  onToggleExplorer?: () => void;
+  workspaceName?: string | null;
+  hasPendingReconnect?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -26,6 +30,10 @@ export const Header: React.FC<HeaderProps> = ({
   onModelNameChange,
   viewMode,
   onViewModeChange,
+  isExplorerOpen,
+  onToggleExplorer,
+  workspaceName,
+  hasPendingReconnect,
 }) => {
   const [theme, toggleTheme] = useTheme();
 
@@ -74,6 +82,29 @@ export const Header: React.FC<HeaderProps> = ({
                     Designer Mode
                   </button>
                 </div>
+
+                {onToggleExplorer && (
+                  <button
+                    type="button"
+                    onClick={onToggleExplorer}
+                    aria-pressed={Boolean(isExplorerOpen)}
+                    title="Toggle Project Explorer (Cmd/Ctrl+B)"
+                    className={`relative inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-sm font-medium transition-colors ${
+                      isExplorerOpen
+                        ? 'border-teal-500/60 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                    }`}
+                  >
+                    <span className="text-xs" aria-hidden="true">📁</span>
+                    <span className="max-w-[140px] truncate">{workspaceName || 'Explorer'}</span>
+                    {hasPendingReconnect && !workspaceName && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-teal-500"
+                        title="Previous project ready to reconnect"
+                      />
+                    )}
+                  </button>
+                )}
               </div>
             </div>
 
