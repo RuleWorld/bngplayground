@@ -420,8 +420,8 @@ function App() {
     } finally {
       if (simulateAbortRef.current === controller) {
         simulateAbortRef.current = null;
+        setIsSimulating(false);
       }
-      setIsSimulating(false);
       const action = coordinator.endFullRun(fullRunToken);
       // A slider edit deferred behind this run still needs to be applied.
       if (action === 'restart-parameter') {
@@ -511,7 +511,8 @@ function App() {
     // Deferred: a run already owns the screen and will replay this edit.
     if (!token) return;
 
-    setIsSimulating(true);
+    // Re-solving with an already-generated network runs in the background
+    // without opening the blocking SimulationModal overlay.
     setStatus({ type: 'info', message: 'Updating simulation for parameter change...' });
     const controller = new AbortController();
     paramSolveAbortRef.current = controller;
@@ -540,7 +541,6 @@ function App() {
         paramSolveAbortRef.current = null;
       }
       const action = coordinator.finishParameterSolve();
-      setIsSimulating(false);
       // An edit that arrived while this solve was unwinding still needs a run.
       if (action === 'restart-parameter') {
         runParamSolveRef.current();
