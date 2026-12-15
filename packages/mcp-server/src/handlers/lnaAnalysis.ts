@@ -71,7 +71,7 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
 
         if (mode === 'steady_state') {
             const result = computeLNASteadyState({
-                model,
+                model: expanded,
                 reactions,
                 species: expanded.species,
                 volume,
@@ -109,7 +109,7 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
 
         // mode: time_course
         const result = computeLNATimeCourse({
-            model,
+            model: expanded,
             reactions,
             species: expanded.species,
             volume,
