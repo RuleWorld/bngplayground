@@ -842,6 +842,36 @@ export class JITCompiler {
      * Generates an optimized function for evaluating SSA propensities for mass-action models.
      * Generates a single function taking (state: Float64Array, propensities: Float64Array) => number.
      */
+    /**
+     * Build a JS multiplicative expression for SSA reactant propensities using
+     * falling factorials for repeated species (e.g. A + A -> x*(x-1), since
+     * symmetry factor 1/m! is already folded into propensityFactor).
+     */
+    private buildSSAReactantProductExpr(reactants: number[] | Int32Array): string {
+        if (reactants.length === 0) return '';
+        const counts = new Map<number, number>();
+        for (let j = 0; j < reactants.length; j++) {
+            const idx = reactants[j];
+            if (typeof idx !== 'number' || !Number.isFinite(idx) || idx < 0 || Math.floor(idx) !== idx) {
+                throw new Error(`Invalid reactant index: ${idx}`);
+            }
+            counts.set(idx, (counts.get(idx) ?? 0) + 1);
+        }
+        let expr = '';
+        for (const [idx, count] of counts) {
+            if (count === 1) {
+                expr += ` * (state[${idx}] > 0 ? state[${idx}] : 0)`;
+            } else {
+                const factors: string[] = [`state[${idx}]`];
+                for (let m = 1; m < count; m++) {
+                    factors.push(`(state[${idx}] - ${m})`);
+                }
+                expr += ` * (state[${idx}] >= ${count} ? (${factors.join(' * ')}) : 0)`;
+            }
+        }
+        return expr;
+    }
+
     public compileSSAPropensities(
         reactions: Array<{
             reactants: number[] | Int32Array;
@@ -883,14 +913,7 @@ export class JITCompiler {
                     a /= Math.pow(volume, n - 1);
                 }
 
-                let expr = String(a);
-                for (let j = 0; j < n; j++) {
-                    const idx = rxn.reactants[j];
-                    if (typeof idx !== 'number' || !Number.isFinite(idx) || idx < 0 || Math.floor(idx) !== idx) {
-                        throw new Error(`Invalid reactant index: ${idx}`);
-                    }
-                    expr += ` * state[${idx}]`;
-                }
+                const expr = String(a) + this.buildSSAReactantProductExpr(rxn.reactants);
 
                 source += `propensities[${i}] = ${expr};\n`;
                 source += `aTotal += propensities[${i}];\n`;
@@ -1008,11 +1031,7 @@ export class JITCompiler {
                     rateExpr = `(${rateExpr}) / Math.pow(${volume}, ${n - 1})`;
                 }
 
-                for (let j = 0; j < n; j++) {
-                    const idx = rxn.reactants[j];
-                    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) return null;
-                    rateExpr += ` * state[${idx}]`;
-                }
+                rateExpr += this.buildSSAReactantProductExpr(rxn.reactants);
 
                 source += `propensities[${i}] = ${rateExpr};\n`;
                 source += `aTotal += propensities[${i}];\n`;
@@ -1107,15 +1126,8 @@ export class JITCompiler {
                     const reactants = rxn.reactants;
                     const k = kEff[jrxn];
 
-                    // Build propensity expression: kEff * state[r0] * state[r1] * ...
-                    let expr = String(k);
-                    for (let j = 0; j < reactants.length; j++) {
-                        const idx = reactants[j];
-                        if (typeof idx !== 'number' || !Number.isFinite(idx) || idx < 0 || Math.floor(idx) !== idx) {
-                            throw new Error(`Invalid reactant index: ${idx}`);
-                        }
-                        expr += ` * state[${idx}]`;
-                    }
+                    // Build propensity expression using falling factorials for repeated species
+                    const expr = String(k) + this.buildSSAReactantProductExpr(reactants);
 
                     source += `  var a${jrxn} = ${expr};\n`;
                     source += `  var d${jrxn} = a${jrxn} - propensities[${jrxn}];\n`;
@@ -1172,7 +1184,8 @@ export class JITCompiler {
         }>,
         reactionReactingVolumes: Float64Array,
         rxnUpdateRxn: Int32Array[],
-        useFenwick: boolean
+        useFenwick: boolean,
+        constantSpeciesMask?: Uint8Array | boolean[]
     ): ((firedRxnIdx: number, state: Float64Array, propensities: Float64Array,
         fenwickAdd: (idx: number, delta: number) => void) => number) | null {
         if (!getFeatureFlags().enableJitFastPath) {
@@ -1214,7 +1227,13 @@ export class JITCompiler {
             // key (no hashing -> no collision risk). It captures everything the
             // generated code depends on: the selection mode, each reaction's
             // reactants/products/kEff, and the dependency lists.
-            const sigParts: string[] = [`f=${useFenwick ? 1 : 0}`, `n=${numReactions}`];
+            const constIndices: number[] = [];
+            if (constantSpeciesMask) {
+                for (let s = 0; s < constantSpeciesMask.length; s++) {
+                    if (constantSpeciesMask[s]) constIndices.push(s);
+                }
+            }
+            const sigParts: string[] = [`f=${useFenwick ? 1 : 0}`, `n=${numReactions}`, `c=${constIndices.join(',')}`];
             for (let i = 0; i < numReactions; i++) {
                 sigParts.push(
                     Array.from(reactions[i].reactants).join(',') + '>' +
@@ -1251,10 +1270,13 @@ export class JITCompiler {
                     netDelta.set(idx, (netDelta.get(idx) ?? 0) + 1);
                 }
                 for (const [idx, d] of netDelta) {
-                    if (d === 0) continue; // catalyst: no net change
+                    if (d === 0 || constantSpeciesMask?.[idx]) continue; // catalyst or fixed species: no net change
                     if (d === 1) source += `  state[${idx}]++;\n`;
                     else if (d === -1) source += `  state[${idx}]--;\n`;
                     else source += `  state[${idx}] += ${d};\n`;
+                    if (d < 0) {
+                        source += `  if (state[${idx}] < 0) throw new Error('SSA invariant violation: negative population for species ${idx}');\n`;
+                    }
                 }
 
                 // (2)-(4) Recompute dependent propensities from fresh state.
@@ -1262,12 +1284,7 @@ export class JITCompiler {
                 for (let d = 0; d < deps.length; d++) {
                     const jrxn = deps[d];
                     const jReactants = reactions[jrxn].reactants;
-                    let expr = kEff[jrxn].toString();
-                    for (let j = 0; j < jReactants.length; j++) {
-                        const idx = jReactants[j];
-                        if (!validIdx(idx)) throw new Error(`Invalid reactant index: ${idx}`);
-                        expr += ` * state[${idx}]`;
-                    }
+                    const expr = kEff[jrxn].toString() + this.buildSSAReactantProductExpr(jReactants);
                     source += `  var a${jrxn} = ${expr};\n`;
                     source += `  var d${jrxn} = a${jrxn} - propensities[${jrxn}];\n`;
                     source += `  propensities[${jrxn}] = a${jrxn};\n`;

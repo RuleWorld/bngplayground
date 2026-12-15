@@ -157,6 +157,10 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
         includeExpandedNetwork: false,
       });
 
+      if (simResult.truncated) {
+        return Infinity;
+      }
+
       let sse = 0;
       const dataRows = simResult.data;
       
@@ -312,6 +316,8 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
               includeExpandedNetwork: false,
             });
 
+            if (simResult.truncated) return Infinity;
+
             let sse = 0;
             const dataRows = simResult.data;
             const interpRows = timePoints.map(t => interpolateRow(dataRows, t));
@@ -429,23 +435,26 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
       includeExpandedNetwork: false,
     });
 
-    const finalInterpRows = timePoints.map(t => interpolateRow(finalSim.data, t));
+    if (finalSim.truncated) {
+      finalSse = Infinity;
+    } else {
+      const finalInterpRows = timePoints.map(t => interpolateRow(finalSim.data, t));
 
-    for (const obs of sharedObs) {
-      bestPredictions.set(obs,
-        finalInterpRows.map(row => row?.[obs] ?? 0)
-      );
-    }
-
-    let sse = 0;
-    for (const obs of sharedObs) {
-      const pred = bestPredictions.get(obs)!;
-      const obsData = observed[obs];
-      for (let i = 0; i < pred.length; i++) {
-        const diff = pred[i] - obsData[i];
-        sse += diff * diff;
+      for (const obs of sharedObs) {
+        bestPredictions.set(obs,
+          finalInterpRows.map(row => row?.[obs] ?? 0)
+        );
       }
-    }
+
+      let sse = 0;
+      for (const obs of sharedObs) {
+        const pred = bestPredictions.get(obs)!;
+        const obsData = observed[obs];
+        for (let i = 0; i < pred.length; i++) {
+          const diff = pred[i] - obsData[i];
+          sse += diff * diff;
+        }
+      }
 
     if (constraints.length > 0) {
       const obsMap = new Map<string, number[]>();
@@ -479,6 +488,7 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
     }
 
     finalSse = sse;
+    }
   } catch {
     /* keep nmResult.value */
   }
