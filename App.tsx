@@ -1325,7 +1325,14 @@ function App() {
 
           <div className="flex flex-1 min-h-0 min-w-0 flex-row items-stretch gap-3" style={{ height: PANEL_MAX_HEIGHT }}>
             {isExplorerOpen && (
-              <div className="h-full shrink-0 rounded-lg overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700">
+              <div
+                className="shrink-0 rounded-lg overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700"
+                style={{
+                  height: PANEL_MAX_HEIGHT,
+                  minHeight: PANEL_MAX_HEIGHT,
+                  maxHeight: PANEL_MAX_HEIGHT,
+                }}
+              >
                 <FileNavigator
                   snapshot={workspace.snapshot}
                   capabilities={workspace.capabilities}
