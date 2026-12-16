@@ -2,13 +2,9 @@ import {
   generatePKModel,
   generateDosingSchedule,
   dosingToSimulationPhases,
-  computePKMetrics,
-  nonCompartmentalAnalysis,
   generatePopulation,
   populationSimulation,
   summarizePopulationParameters,
-  simulate,
-  loadEvaluator,
 } from '@bngplayground/engine';
 import type { PKModelType, StandardDosingConfig } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
@@ -16,8 +12,6 @@ import {
   createToolResult,
   parseArgs,
   parseModelOrThrow,
-  expandModel,
-  applyPreparedModelOverrides,
 } from '../services/engine.js';
 import { pkpdArgsSchema } from '../schemas/index.js';
 import { structureError } from '../services/errors.js';
@@ -80,7 +74,6 @@ function normalizeRoute(route?: string): StandardDosingConfig['route'] {
 export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
   try {
     const parsedArgs = parseArgs('pkpd', pkpdArgsSchema, args);
-    await loadEvaluator();
 
     switch (parsedArgs.action) {
       case 'generate_model': {
@@ -106,12 +99,12 @@ export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
       case 'simulate_dosing': {
         if (!parsedArgs.code) throw new Error('code is required for simulate_dosing');
         const model = parseModelOrThrow(parsedArgs.code);
-        const expanded = await expandModel(model);
 
         const route = normalizeRoute(parsedArgs.route);
+        const dose = parsedArgs.dose || 100;
         const regimen = generateDosingSchedule({
           route,
-          dose: parsedArgs.dose || 100,
+          dose,
           interval: parsedArgs.dosing_interval,
           nDoses: parsedArgs.n_doses || 1,
         });
@@ -121,22 +114,67 @@ export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
           : 48;
 
         const { phases, concentrationChanges } = dosingToSimulationPhases(regimen, tEnd, 500, 'ode');
-        expanded.simulationPhases = phases;
-        expanded.concentrationChanges = concentrationChanges;
+        const targetSpecies = (
+          route === 'oral'
+            ? model.species.find((s) => /gut|depot|absorption/i.test(s.name))?.name
+            : model.species.find((s) => /central|plasma|drug/i.test(s.name))?.name
+        ) ?? model.species[0]?.name ?? 'Drug()';
 
-        const results = await simulate(0, expanded, {
-          method: 'ode',
-          t_end: tEnd,
-          n_steps: 500,
-        }, { checkCancelled: () => {}, postMessage: () => {} });
+        const strippedSource = parsedArgs.code
+          .replace(/begin\s+actions[\s\S]*?end\s+actions/gi, '')
+          .replace(/^\s*(?:generate_network|simulate(?:_ode|_ssa|_nf)?|setConcentration|addConcentration|setParameter)\s*\([^\n]*\)\s*$/gim, '')
+          .trim();
 
-        const obsName = parsedArgs.observable || results.headers.find((h) => h !== 'time') || '';
-        const metrics = computePKMetrics(results, obsName, parsedArgs.dose || 100);
+        const actionLines: string[] = ['begin actions', '  generate_network({overwrite=>1})'];
+        for (let idx = 0; idx < phases.length; idx++) {
+          const ph = phases[idx];
+          const contPart = ph.continue ? ',continue=>1' : '';
+          actionLines.push(
+            `  simulate({method=>"ode",t_end=>${ph.t_end},n_steps=>${ph.n_steps ?? 500}${contPart}})`,
+          );
+          const changesAfter = concentrationChanges.filter((c) => c.afterPhaseIndex === idx);
+          for (const ch of changesAfter) {
+            actionLines.push(`  addConcentration("${targetSpecies}", ${ch.value})`);
+          }
+        }
+        actionLines.push('end actions');
+        const dosedBngl = `${strippedSource}\n${actionLines.join('\n')}\n`;
+
+        const simResults = await bng3NodeSimulate(dosedBngl, { authoredActions: true });
+        const obsName = parsedArgs.observable || simResults.headers.find((h) => h !== 'time') || '';
+        const times = simResults.data.map((r) => r.time);
+        const concentrations = simResults.data.map((r) => Number(r[obsName] ?? 0));
+        const ncaRes = await bng3NodeAnalyze<{
+          cmax: number;
+          tmax: number;
+          auc0Last: number;
+          auc0Inf: number;
+          lambdaZ: number;
+          tHalf: number;
+          mrt: number;
+          clF: number;
+        }>('nca', parsedArgs.code, {
+          times,
+          concentrations,
+          dose,
+          observable: obsName,
+        });
+        const metrics = {
+          Cmax: Number(ncaRes.cmax ?? 0),
+          Tmax: Number(ncaRes.tmax ?? 0),
+          AUC_0_t: Number(ncaRes.auc0Last ?? 0),
+          AUC_0_inf: Number(ncaRes.auc0Inf ?? 0),
+          halfLife: Number(ncaRes.tHalf ?? 0),
+          clearance: Number(ncaRes.clF ?? 0),
+          Vss: 0,
+          MRT: Number(ncaRes.mrt ?? 0),
+        };
 
         return createToolResult({
-          results: { headers: results.headers, nTimePoints: results.data.length },
+          results: { headers: simResults.headers, nTimePoints: simResults.data.length },
           metrics,
           dosing: regimen,
+          provenance: simResults.provenance,
           technical: `Simulated ${regimen.events.length} dose(s) over ${tEnd} hours. Cmax=${metrics.Cmax.toPrecision(4)}, t\u00BD=${metrics.halfLife.toPrecision(4)} hr.`,
           biological: `Peak concentration ${metrics.Cmax.toPrecision(4)} reached at ${metrics.Tmax.toPrecision(3)} hr. AUC=${metrics.AUC_0_inf.toPrecision(4)} mg\u00B7hr/L.`,
           strategic: 'Adjust dosing schedule parameters (interval, number of doses) to optimize the PK profile.',
@@ -214,8 +252,7 @@ export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
           })),
         });
 
-        const expanded = await expandModel(popModel);
-        const obsName = parsedArgs.observable || expanded.observables?.[0]?.name || expanded.species?.[0]?.name || 'time';
+        const obsName = parsedArgs.observable || popModel.observables?.[0]?.name || popModel.species?.[0]?.name || 'time';
 
         const popSimResult = await populationSimulation(
           parsedArgs.code,

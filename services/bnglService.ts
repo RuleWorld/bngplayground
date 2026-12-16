@@ -27,7 +27,7 @@ const DEFAULT_TIMEOUT_MS = 300_000;
 
 import { toError } from './workerErrorUtils';
 import { materializeSimulationResult, type SimulationResultPayload } from './workerResultTransport';
-import { assertSupportedSolver } from './legacySolverGuard';
+import { assertSupportedSolver, resolveSupportedFiniteSolver } from './legacySolverGuard';
 import { getRegisteredModelSource, registerModelSource as registerSharedModelSource } from './modelSourceRegistry';
 import type {
   Bng3AnalysisKind,
@@ -504,8 +504,9 @@ class BnglService {
     options: SimulationOptions,
     requestOptions?: RequestOptions,
   ): Promise<Bng3SimulationResults> {
+    let resolvedSolver: ReturnType<typeof resolveSupportedFiniteSolver>;
     try {
-      assertSupportedSolver(options?.solver);
+      resolvedSolver = resolveSupportedFiniteSolver(options?.solver, options?.sparse);
     } catch (err) {
       return Promise.reject(err);
     }
@@ -514,7 +515,7 @@ class BnglService {
       mode: 'one_phase',
       phaseOptions: {
         method: (options.method === 'default' || !options.method ? 'ode' : options.method) as FinitePhaseOptions['method'],
-        solver: (options.solver === 'cvode_sparse' ? 'cvode_sparse' : options.solver === 'rk4' ? 'rk4' : options.solver === 'cvode' ? 'cvode' : 'auto'),
+        solver: resolvedSolver,
         t_end: options.t_end ?? 100,
         n_steps: options.n_steps ?? 100,
         ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),

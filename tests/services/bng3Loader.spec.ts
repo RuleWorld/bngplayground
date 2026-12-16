@@ -53,7 +53,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
 
   it('verifies pinned manifest commit, abi_version, and file SHA-256 digests for bng3_finite and bng3_nf', async () => {
     const manifest = getPinnedBng3Manifest();
-    expect(manifest.bng3_commit).toBe('237c9cad27c077abe73d2c96478b0863828c1222');
+    expect(manifest.bng3_commit).toBe('f4537ae8c815d7f9b30c6c6f65805a8e86ee2d3d');
     expect(manifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
     expect(manifest.modules.bng3_finite?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);

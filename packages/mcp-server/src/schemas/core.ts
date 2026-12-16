@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const simulationMethods = ['ode', 'ssa', 'nf', 'default'] as const;
-export const solverValues = ['auto', 'cvode', 'cvode_auto', 'cvode_sparse', 'cvode_jac', 'rosenbrock23', 'rk45', 'rk4', 'webgpu_rk4'] as const;
+export const solverValues = ['auto', 'cvode', 'cvode_auto', 'cvode_sparse', 'cvode_jac', 'euler', 'rosenbrock23', 'rk45', 'rk4', 'webgpu_rk4'] as const;
 const simulateOutputModes = ['full', 'observables_only'] as const;
 
 export const finiteNumber = z.number().finite();
@@ -17,6 +17,7 @@ export const generateNetworkArgsSchema = z.object({
     max_reactions: positiveInt.optional(),
     max_iterations: positiveInt.optional(),
     max_agg: positiveInt.optional(),
+    max_events: positiveInt.optional(),
 }).strict();
 
 export const simulateArgsSchema = z.object({
@@ -39,6 +40,7 @@ export const simulateArgsSchema = z.object({
     max_reactions: positiveInt.optional(),
     max_iterations: positiveInt.optional(),
     max_agg: positiveInt.optional(),
+    max_events: positiveInt.optional(),
     record_firings: z.boolean().optional()
         .describe('Record reaction firing events during SSA (enables reaction_information_flow downstream). Only meaningful when method="ssa".'),
     max_firing_events: positiveInt.optional()
@@ -76,6 +78,7 @@ export const parameterScanArgsSchema = z.object({
     max_reactions: positiveInt.optional(),
     max_iterations: positiveInt.optional(),
     max_agg: positiveInt.optional(),
+    max_events: positiveInt.optional(),
 }).strict().superRefine((value, context) => {
     const hasParameter2 = value.parameter2 !== undefined;
     const hasAnySecondaryRange =
