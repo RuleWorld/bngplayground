@@ -8,16 +8,13 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps';
 
+import { ARGraphViewer } from '../../../../components/ARGraphViewer';
 import { ContactMapViewer } from '../../../../components/ContactMapViewer';
 import { HeatmapChart } from '../../../../components/HeatmapChart';
 import { InfluenceGraphViewer } from '../../../../components/InfluenceGraphViewer';
 import { TimeSeriesChart, type TimeSeriesSeries } from '../../../../components/charts/TimeSeriesChart';
-import { RegulatoryTab } from '../../../../components/tabs/RegulatoryTab';
 import { getRuleId } from '../../../../services/ruleIdentity';
-import { buildRuleOverlays } from '../../../../services/visualization/buildRuleOverlays';
-import { computeInfluenceGraph } from '../../../../services/visualization/computeInfluence';
 import { CHART_COLORS } from '../../../../src/utils/chartColors';
-import type { BNGLModel } from '../../../../types';
 import '../../../../index.css';
 
 import {
@@ -168,10 +165,28 @@ const ModelStructureView: React.FC<{ payload: ModelParsePayload }> = ({ payload 
   const rules = model?.reactionRules ?? [];
   const [selectedRuleId, setSelectedRuleId] = useState<string>();
   const [graphView, setGraphView] = useState<'regulatory' | 'influence'>('regulatory');
+  const regulatoryGraph = useMemo(() => {
+    if (payload.regulatoryGraph) return payload.regulatoryGraph;
+    return {
+      nodes: rules.map((r, i) => ({
+        id: getRuleId(r as Parameters<typeof getRuleId>[0], i),
+        type: 'rule' as const,
+        label: r.name ?? `Rule ${i + 1}`,
+      })),
+      edges: [],
+    };
+  }, [payload.regulatoryGraph, rules]);
   const influenceGraph = useMemo(() => {
-    const typedRules = rules as Parameters<typeof buildRuleOverlays>[0];
-    return computeInfluenceGraph(buildRuleOverlays(typedRules), typedRules);
-  }, [rules]);
+    if (payload.influenceGraph) return payload.influenceGraph;
+    return {
+      nodes: rules.map((r, i) => ({
+        ruleIndex: i,
+        ruleName: r.name ?? `Rule ${i + 1}`,
+        ruleExpression: r.reactionString ?? `${r.reactants.join(' + ')} -> ${r.products.join(' + ')}`,
+      })),
+      edges: [],
+    };
+  }, [payload.influenceGraph, rules]);
   const selectedRule = rules.find((rule, index) => (
     getRuleId(rule as Parameters<typeof getRuleId>[0], index) === selectedRuleId
   ));
@@ -239,8 +254,8 @@ const ModelStructureView: React.FC<{ payload: ModelParsePayload }> = ({ payload 
         {rules.length > 0 ? (
           <div className="h-[680px] min-h-[520px]">
             {graphView === 'regulatory' ? (
-              <RegulatoryTab
-                model={model as unknown as BNGLModel}
+              <ARGraphViewer
+                arGraph={regulatoryGraph}
                 selectedRuleId={selectedRuleId}
                 onSelectRule={(ruleId) => setSelectedRuleId(ruleId ?? undefined)}
               />

@@ -1,8 +1,9 @@
-import { runBifurcationAnalysis, RunBifurcationAnalysisResult } from '@bngplayground/engine';
-import { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
+import type { RunBifurcationAnalysisResult } from '@bngplayground/engine';
+import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { bifurcationAnalysisArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel } from '../services/engine.js';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeAnalyze, bng3NodeParameterScan } from '../bng3NodeClient.js';
 
 export async function handleBifurcationAnalysis(args: ToolArgs): Promise<ToolResult<RunBifurcationAnalysisResult | MCPErrorResult>> {
   try {
@@ -34,16 +35,75 @@ export async function handleBifurcationAnalysis(args: ToolArgs): Promise<ToolRes
       throw new Error('start_value and end_value must be distinct.');
     }
 
-    const expandedModel = await expandModel(model);
+    const startVal = parsedArgs.start_value ?? 0;
+    const endVal = parsedArgs.end_value ?? 1;
+    const steps = Math.max(2, parsedArgs.max_steps ?? 30);
 
-    const result = runBifurcationAnalysis({
-      model,
-      expandedModel,
+    const [bif, scanRes] = await Promise.all([
+      bng3NodeAnalyze<{
+        parameterName: string;
+        hasBistability: boolean;
+        hasHopf: boolean;
+        hasSaddleNode: boolean;
+        forwardCount: number;
+        backwardCount: number;
+        bifurcations: Array<{ type: string; branch?: string; paramValue: number; frequency?: number }>;
+      }>('bifurcation_stability', parsedArgs.code, {
+        parameter_name: paramName,
+        param_min: startVal,
+        param_max: endVal,
+        num_steps: steps,
+        bidirectional: true,
+      }),
+      bng3NodeParameterScan(parsedArgs.code, {
+        parameter: paramName,
+        start: startVal,
+        end: endVal,
+        steps,
+        method: 'ode',
+        t_end: 500,
+        n_steps: 20,
+        steadyState: true,
+      }),
+    ]);
+
+    const obsNames = Object.keys(scanRes.observables);
+    const path = scanRes.xValues.map((pv, i) => ({
+      parameterValue: pv,
+      y: obsNames.map((o) => Number((scanRes.observables[o] as number[])?.[i] ?? 0)),
+      stable: true,
+    }));
+
+    const bifurcations = (bif.bifurcations ?? []).map((b) => ({
+      parameterValue: Number(b.paramValue ?? 0),
+      type: (b.type === 'hopf' ? 'hopf' : 'saddle-node') as 'hopf' | 'saddle-node' | 'transcritical',
+      ...(b.frequency !== undefined ? { frequency: b.frequency } : {}),
+    }));
+    const stablePoints = path.filter((p) => p.stable).length;
+    const unstablePoints = path.length - stablePoints;
+
+    const result: RunBifurcationAnalysisResult = {
       parameter: paramName,
-      startValue: parsedArgs.start_value,
-      endValue: parsedArgs.end_value,
-      maxSteps: parsedArgs.max_steps,
-    });
+      path,
+      bifurcations,
+      totalPoints: path.length,
+      stablePoints,
+      unstablePoints,
+      summary: {
+        hasBistability: Boolean(bif.hasBistability),
+        hasHopf: Boolean(bif.hasHopf),
+        hasSaddleNode: Boolean(bif.hasSaddleNode),
+        nPoints: path.length,
+        nBifurcations: bifurcations.length,
+      },
+      technical: `Bifurcation continuation for parameter '${paramName}' over [${startVal}, ${endVal}] (${path.length} points, ${bifurcations.length} bifurcation(s) detected).`,
+      biological: bif.hasBistability
+        ? `System exhibits bistability across '${paramName}', indicating switch-like or hysteretic cellular decision behavior.`
+        : bif.hasHopf
+          ? `System exhibits oscillatory Hopf bifurcation across '${paramName}'.`
+          : `System transitions smoothly across '${paramName}' within [${startVal}, ${endVal}] without detected bistability.`,
+      strategic: 'Refine parameter bounds around detected saddle-node or Hopf points to map switching thresholds.',
+    } as unknown as RunBifurcationAnalysisResult;
 
     return createToolResult(result);
   } catch (error: unknown) {

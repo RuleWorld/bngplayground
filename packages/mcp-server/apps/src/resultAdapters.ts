@@ -50,6 +50,14 @@ export interface ModelParsePayload {
   success: boolean;
   model?: ParsedModelPayload;
   errors: Array<{ line?: number; column?: number; message?: string }>;
+  regulatoryGraph?: {
+    nodes: Array<{ id: string; type: 'atom' | 'rule'; label: string; details?: string }>;
+    edges: Array<{ from: string; to: string; edgeType: 'produces' | 'consumes' | 'modifies' | 'wildcard' }>;
+  };
+  influenceGraph?: {
+    nodes: Array<{ ruleIndex: number; ruleName: string; ruleExpression: string }>;
+    edges: Array<{ sourceRuleIndex: number; targetRuleIndex: number; activation: -1 | 0 | 1; inhibition: -1 | 0 | 1; reasons: string[] }>;
+  };
 }
 
 export interface ParameterScanPayload {
