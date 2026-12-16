@@ -18,19 +18,36 @@ import {
   simulate,
   resolveCompartmentVolumes,
   requiresCompartmentResolution,
-  runNFsimSimulation,
-  validateModelForNFsim,
   getCacheSizes as getEvaluatorCacheSizes,
   loadEvaluator,
   parseBNGLWithANTLR,
   CVODESolver
 } from '@bngplayground/engine';
-import type { NFsimSimulationOptions } from '@bngplayground/engine';
 import { analyseGraph } from './igraphLoader';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, canReuseExpandedNetworkForOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
+import { assertSupportedSolver } from './legacySolverGuard';
+import {
+  Bng3WorkerSessionManager,
+  evalObservableWithBng3,
+  exportTextWithBng3,
+  formatBng3HostError,
+  generateNetworkWithBng3,
+  getBng3Client,
+  inspectAndValidateWithBng3,
+  parameterScanWithBng3,
+  runFiniteActionsWithBng3,
+  runFiniteActionsWithSession,
+  runNfWithBng3,
+  validateBnglWithBng3,
+  type Bng3SimulationResults,
+  type FinitePhaseOptions,
+  type SessionParameterScanAxis,
+  type SessionTextExportFormat,
+  type SessionUpdateAction,
+} from './bng3Loader';
 
 // Wire up the CVODE factory with a lazy dynamic import so:
 //   1. The worker doesn't crash at init time — a static import of the Emscripten CJS file
@@ -174,6 +191,9 @@ const workerVerboseLog = (...args: any[]) => {
   console.log(...args);
 };
 const cachedModels = new Map<number, BNGLModel>();
+const cachedSources = new Map<number, string>();
+const cachedBng3Sessions = new Map<number, number>();
+const bng3SessionManager = new Bng3WorkerSessionManager();
 // Generated networks are cached separately so parameter variants can reuse the
 // original rule model when topology or compartment scaling needs regeneration.
 const expandedCachedModels = new Map<number, BNGLModel>();
@@ -182,6 +202,79 @@ let nextModelId = 1;
 // be orders of magnitude larger than their rule-model inputs.
 const MAX_CACHED_MODELS = 8;
 const MAX_EXPANDED_CACHED_MODELS = 2;
+
+const extractBnglSource = (
+  payload: unknown,
+  model?: BNGLModel,
+  cachedModelId?: number,
+): string | undefined => {
+  if (isRecord(payload)) {
+    const raw = payload.bngl_source ?? payload.bnglSource ?? payload.source;
+    if (typeof raw === 'string' && raw.trim().length > 0) return raw;
+  }
+  if (model) {
+    const modelAny = model as unknown as Record<string, unknown>;
+    const raw = modelAny.bnglSource ?? modelAny.source;
+    if (typeof raw === 'string' && raw.trim().length > 0) return raw;
+  }
+  if (cachedModelId !== undefined) {
+    const cached = cachedSources.get(cachedModelId);
+    if (typeof cached === 'string' && cached.trim().length > 0) return cached;
+  }
+  return undefined;
+};
+
+const mapSolverOption = (
+  solver?: SimulationOptions['solver'] | string,
+  sparse?: boolean,
+): FinitePhaseOptions['solver'] => {
+  assertSupportedSolver(solver);
+  if (solver === 'cvode_sparse' || solver === 'cvode_spgmr' || sparse) return 'cvode_sparse';
+  if (solver === 'cvode_auto' || solver === 'cvode_jac' || solver === 'cvode') return 'cvode';
+  if (solver === 'rk4') return 'rk4';
+  if (solver === 'euler') return 'euler';
+  if (solver === 'auto' || solver === undefined) return 'auto';
+  return 'auto';
+};
+
+const runWithPersistentSession = async (
+  cachedModelId: number,
+  bnglSource: string,
+  sourceName: string,
+  parameterOverrides: Record<string, number> | undefined,
+  params: Parameters<typeof runFiniteActionsWithSession>[2],
+): Promise<Bng3SimulationResults> => {
+  let clientSessionId = cachedBng3Sessions.get(cachedModelId);
+  if (clientSessionId === undefined || !bng3SessionManager.getEntry(clientSessionId)) {
+    const opened = await bng3SessionManager.open({ bnglSource, sourceName });
+    clientSessionId = opened.clientSessionId;
+    cachedBng3Sessions.set(cachedModelId, clientSessionId);
+    await bng3SessionManager.update(clientSessionId, {
+      actions: [
+        { op: 'saveParameters', label: '__baseline__' },
+        { op: 'saveConcentrations', label: '__baseline__' },
+      ],
+    });
+  }
+
+  const entry = bng3SessionManager.getEntry(clientSessionId)!;
+  const client = await getBng3Client('bng3_finite');
+  const resetResp = client.sessionUpdate({
+    session_handle: entry.handle,
+    actions: [
+      { op: 'resetParameters', label: '__baseline__' },
+      { op: 'resetConcentrations', label: '__baseline__' },
+    ],
+    ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
+      ? { parameter_overrides: parameterOverrides }
+      : {}),
+  });
+  if (!resetResp.ok) {
+    throw new Error(formatBng3HostError(resetResp));
+  }
+
+  return runFiniteActionsWithSession(client, entry.handle, params);
+};
 
 const touchCachedModel = (modelId: number) => {
   const m = cachedModels.get(modelId);
@@ -434,12 +527,22 @@ async function parseBNGL(jobId: number, bnglCode: string): Promise<BNGLModel> {
   const model = parseResult.model;
 
   // 2. Resolve compartmental volumes if needed
-  if (requiresCompartmentResolution(model)) {
-    workerVerboseLog('[Worker] Model has compartments, resolving volumes...');
-    return await resolveCompartmentVolumes(model);
+  const resolved = requiresCompartmentResolution(model)
+    ? await resolveCompartmentVolumes(model)
+    : model;
+
+  // 3. Validate real BNGL source against BNG3 when a full model was parsed (skip mock stubs)
+  const isRealParsedModel =
+    typeof bnglCode === 'string' &&
+    bnglCode.trim().length > 0 &&
+    isRecord(resolved) &&
+    'species' in resolved &&
+    'parameters' in resolved;
+  if (isRealParsedModel) {
+    await inspectAndValidateWithBng3(bnglCode, resolved.name ?? 'inline.bngl');
   }
 
-  return model;
+  return resolved;
 }
 
 
@@ -571,17 +674,21 @@ if (typeof ctx.addEventListener === 'function') {
           // Determine if this is an NFsim simulation
           const phases = model.simulationPhases || [];
 
+          // Check for mixed-method workflows (phases with different methods)
+          const hasMixedMethods = phases.length > 1 &&
+            phases.some((ph) => (ph.method === 'nfsim' ? 'nf' : ph.method) !== (phases[0].method === 'nfsim' ? 'nf' : phases[0].method));
+
+          const requestedExplicitMethod = Boolean(options.method && options.method !== 'default');
+
           // Resolve effective method from 'default' (Auto) to explicit 'ode'/'ssa'/'nf'
-          // Priority: 
-          // 1. Explicit override from options.method (if not 'default')
-          // 2. Explicit method in model actions/phases (if they exist)
-          // 3. Fallback to 'ode'
           let effectiveMethod: 'ode' | 'ssa' | 'nf' | 'pla' | 'psa' = 'ode';
 
-          if (options.method && options.method !== 'default') {
-            effectiveMethod = options.method as 'ode' | 'ssa' | 'nf' | 'pla' | 'psa';
+          if (requestedExplicitMethod) {
+            effectiveMethod = options.method === 'nfsim'
+              ? 'nf'
+              : options.method as 'ode' | 'ssa' | 'nf' | 'pla' | 'psa';
           } else if (phases.length > 0) {
-            const m = phases[0].method;
+            const m = phases[0].method === 'nfsim' ? 'nf' : phases[0].method;
             if (m === 'nf' || m === 'ssa' || m === 'ode' || m === 'pla' || m === 'psa') {
               effectiveMethod = m;
             }
@@ -590,6 +697,9 @@ if (typeof ctx.addEventListener === 'function') {
           // Update options with resolved method so declared simulators don't have to guess 'default'
           options.method = effectiveMethod;
 
+          // Fail explicitly on retired legacy ODE solvers (never silently map to CVODE).
+          assertSupportedSolver(options.solver);
+
           activeSimulationJobId = id;
           activeSimulationMethod = effectiveMethod;
 
@@ -597,18 +707,14 @@ if (typeof ctx.addEventListener === 'function') {
           options = mergeSimulationOptionsWithModelActionDefaults(options, model, effectiveMethod);
 
           const isNF = effectiveMethod === 'nf';
+          const bnglSource = extractBnglSource(p, model, cachedModelId);
 
-          // Check for mixed-method workflows (phases with different methods)
-          const hasMixedMethods = phases.length > 1 &&
-            phases.some(p => p.method !== phases[0].method);
-
-          // Pure NFsim keeps compact source. Other methods reuse worker-owned
-          // topology when overrides do not change volume scaling. Seed amounts
-          // are refreshed on the cached network and do not change topology.
+          // Pure NFsim keeps compact source; legacy TS expansion is skipped whenever
+          // original BNGL source is present (BNG3 owns parsing, network gen, and simulation).
           const canReuseCachedTopology = !hasParameterOverrides || (
             !!parameterOverrides && canReuseExpandedNetworkForOverrides(cachedSourceModel ?? model, parameterOverrides)
           );
-          if (cachedModelId !== undefined && cachedSourceModel && (!isNF || hasMixedMethods)) {
+          if (!bnglSource && cachedModelId !== undefined && cachedSourceModel && (!isNF || hasMixedMethods)) {
             const expanded = touchExpandedCachedModel(cachedModelId);
             const reusable = expanded && canReuseCachedTopology;
             if (expanded && reusable) {
@@ -618,19 +724,18 @@ if (typeof ctx.addEventListener === 'function') {
             }
           }
 
-          // Auto-generate a rule model only after the final source/expanded model
-          // has been selected for this simulation method.
+          // Auto-generate a rule model only for synthetic in-memory models lacking original BNGL source.
           const hasRules = !!(model.reactionRules && model.reactionRules.length > 0);
           const hasReactions = !!(model.reactions && model.reactions.length > 0);
 
           const VERBOSE_BNGL_WORKER_DEBUG = false; // enable for extra bngl worker debug
           if (VERBOSE_BNGL_WORKER_DEBUG) {
             workerVerboseLog(
-              `[Worker Debug] Resolved method: ${effectiveMethod}, isNF=${isNF}, hasMixedMethods=${hasMixedMethods}`
+              `[Worker Debug] Resolved method: ${effectiveMethod}, isNF=${isNF}, hasMixedMethods=${hasMixedMethods}, hasSource=${Boolean(bnglSource)}`
             );
           }
 
-          if (hasRules && !hasReactions && !isNF) {
+          if (!bnglSource && hasRules && !hasReactions && !isNF) {
             workerVerboseLog('[Worker] Auto-generating network from reaction rules...');
             workerVerboseLog('[Worker] Model parameters:', model.parameters);
             workerVerboseLog('[Worker] Model reactionRules:', model.reactionRules.map((r, i) => `${i}: ${r.rate}`));
@@ -677,9 +782,128 @@ if (typeof ctx.addEventListener === 'function') {
           }
 
           // Delegate to appropriate simulator
-          const results: SimulationResults = await (async () => {
-            // For mixed-method workflows, use the main simulation loop
-            // which will delegate individual phases to appropriate simulators
+          const results: Bng3SimulationResults = await (async () => {
+            if (isNF && !hasMixedMethods) {
+              workerVerboseLog('[Worker] Using BNG3 bng3_nf for network-free simulation');
+
+              if (!model) throw new Error('Model missing for NFsim simulation');
+              if (!options) throw new Error('Options missing for NFsim simulation');
+              if (!bnglSource) {
+                throw new Error(
+                  'NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.',
+                );
+              }
+
+              safePostMessage({
+                id,
+                type: 'progress',
+                payload: { message: 'Running network-free simulation in BNG3 (bng3_nf)...' }
+              });
+
+              const hasSpeciesObservables = (model.observables || [])
+                .some((obs) => String(obs.type ?? '').toLowerCase() === 'species');
+
+              const nfResults = await runNfWithBng3({
+                bngl_source: bnglSource,
+                source_name: model.name ?? 'inline.bngl',
+                engine: 'nfcore',
+                ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
+                  ? { parameter_overrides: parameterOverrides }
+                  : {}),
+                t_end: options.t_end ?? 10,
+                n_steps: options.n_steps ?? 100,
+                ...(options.seed !== undefined ? { seed: options.seed } : {}),
+                ...(options.utl !== undefined ? { utl: options.utl } : {}),
+                ...(options.gml !== undefined ? { gml: options.gml } : {}),
+                ...(options.equilibrate !== undefined ? { equil: options.equilibrate } : {}),
+                ...(hasSpeciesObservables ? { cb: true } : {}),
+                ...(options.maxEvents !== undefined ? { max_events: options.maxEvents } : {}),
+                ...(options.maxSteps !== undefined ? { max_sim_steps: options.maxSteps } : {}),
+              });
+
+              if (nfResults.warnings && nfResults.warnings.length > 0) {
+                safePostMessage({
+                  id: -1,
+                  type: 'warning',
+                  payload: { message: `NFsim Warnings:\n• ${nfResults.warnings.join('\n• ')}` }
+                });
+              }
+
+              return nfResults;
+            }
+
+            if (bnglSource) {
+              workerVerboseLog('[Worker] Using BNG3 bng3_finite for simulation');
+
+              const hasAuthoredActions =
+                hasMixedMethods ||
+                phases.length > 1 ||
+                (model.parameterChanges?.length ?? 0) > 0 ||
+                (model.concentrationChanges?.length ?? 0) > 0 ||
+                (!requestedExplicitMethod && (model.actions?.length ?? 0) > 0);
+
+              const mode: 'authored' | 'one_phase' = hasAuthoredActions ? 'authored' : 'one_phase';
+              const phaseOptions: FinitePhaseOptions | undefined =
+                mode === 'one_phase'
+                  ? {
+                      method: effectiveMethod as FinitePhaseOptions['method'],
+                      solver: mapSolverOption(options.solver, options.sparse),
+                      t_end: options.t_end ?? 100,
+                      n_steps: options.n_steps ?? 100,
+                      ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
+                      ...(options.atol !== undefined ? { atol: options.atol } : {}),
+                      ...(options.sparse !== undefined ? { sparse: options.sparse } : {}),
+                      ...(options.seed !== undefined ? { seed: options.seed } : {}),
+                      ...(options.maxEvents !== undefined ? { max_events: options.maxEvents } : {}),
+                      ...(options.maxSteps !== undefined ? { max_sim_steps: options.maxSteps } : {}),
+                      ...(options.steadyState !== undefined ? { steady_state: options.steadyState } : {}),
+                      ...(options.steadyStateTolerance !== undefined ? { steady_state_tol: options.steadyStateTolerance } : {}),
+                      ...(options.poplevel !== undefined ? { poplevel: options.poplevel } : {}),
+                      ...(options.print_functions !== undefined ? { print_functions: options.print_functions } : {}),
+                    }
+                  : undefined;
+
+              const actionParams = {
+                sourceName: model.name ?? 'inline.bngl',
+                mode,
+                ...(phaseOptions ? { phaseOptions } : {}),
+                includeSpeciesData: options.includeSpeciesData ?? false,
+                includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+                ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
+                ...(options.maxFiringEvents !== undefined ? { maxFiringEvents: options.maxFiringEvents } : {}),
+                ...(options.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+                ...(options.maxSteps !== undefined ? { maxSimSteps: options.maxSteps } : {}),
+                ...(options.maxSpecies !== undefined ? { maxSpecies: options.maxSpecies } : {}),
+                ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+              };
+
+              const finiteResults = cachedModelId !== undefined
+                ? await runWithPersistentSession(
+                    cachedModelId,
+                    bnglSource,
+                    model.name ?? 'inline.bngl',
+                    parameterOverrides,
+                    actionParams,
+                  )
+                : await runFiniteActionsWithBng3({
+                    bnglSource,
+                    ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
+                      ? { parameterOverrides }
+                      : {}),
+                    ...actionParams,
+                  });
+
+              if (finiteResults.warnings && finiteResults.warnings.length > 0) {
+                safePostMessage({
+                  id: -1,
+                  type: 'warning',
+                  payload: { message: finiteResults.warnings.join('\n• ') }
+                });
+              }
+
+              return finiteResults;
+            }
+
             if (hasMixedMethods) {
               workerVerboseLog('[Worker] Using mixed-method simulation workflow');
               return await simulate(id, model, options, {
@@ -688,64 +912,14 @@ if (typeof ctx.addEventListener === 'function') {
               });
             }
 
-            // For pure NFsim simulations (all phases are 'nf' or single phase)
-            if (isNF) {
-              workerVerboseLog('[Worker] Using NFsim for simulation');
-
-              if (!model) throw new Error('Model missing for NFsim simulation');
-              if (!options) throw new Error('Options missing for NFsim simulation');
-
-              // Validate model suitability
-              const validation = validateModelForNFsim(model);
-
-              if (validation.warnings && validation.warnings.length > 0) {
-                const warningMessages = validation.warnings.map(w => w.message);
-                console.warn('[Worker] NFsim warnings:\n• ' + warningMessages.join('\n• '));
-                safePostMessage({
-                  id: -1,
-                  type: 'warning',
-                  payload: { message: `NFsim Warnings:\n• ${warningMessages.join('\n• ')}` }
-                });
-              }
-
-              if (!validation.valid) {
-                const errorMessages = validation.errors.map(e => e.message);
-                throw new Error(`Model incompatible with NFsim:\n• ${errorMessages.join('\n• ')}`);
-              }
-
-              safePostMessage({
-                id,
-                type: 'progress',
-                payload: { message: 'NFsim progress hook active' }
-              });
-
-              const nfOptions: NFsimSimulationOptions = {
-                t_end: options.t_end,
-                n_steps: options.n_steps,
-                seed: options.seed,
-                utl: options.utl,
-                gml: options.gml,
-                equilibrate: options.equilibrate,
-                includeSpeciesData: options.includeSpeciesData,
-                includeExpandedNetwork: options.includeExpandedNetwork,
-                timeoutMs: 300000, // 5 minutes for NFsim simulations
-                requireRuntime: true,
-                verbose: WORKER_VERBOSE_LOGS
-              };
-
-              // Run via encapsulated runner
-              return await runNFsimSimulation(model, nfOptions, id);
-
-            } else {
-              workerVerboseLog(
-                `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`
-              );
-              if (!model || !options) throw new Error('Model or options missing during simulate');
-              return await simulate(id, model, options, {
-                checkCancelled: () => ensureNotCancelled(id),
-                postMessage: (msg) => forwardWorkerNotification(id, msg as Record<string, unknown>)
-              });
-            }
+            workerVerboseLog(
+              `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`
+            );
+            if (!model || !options) throw new Error('Model or options missing during simulate');
+            return await simulate(id, model, options, {
+              checkCancelled: () => ensureNotCancelled(id),
+              postMessage: (msg) => forwardWorkerNotification(id, msg as Record<string, unknown>)
+            });
           })();
 
           if (sharedOutput) {
@@ -817,6 +991,12 @@ if (typeof ctx.addEventListener === 'function') {
         };
         cachedModels.set(modelId, stored);
         expandedCachedModels.delete(modelId);
+        const source = extractBnglSource(p, model);
+        if (source) {
+          cachedSources.set(modelId, source);
+        } else {
+          cachedSources.delete(modelId);
+        }
         // Enforce LRU eviction if we exceed the cache size
         try {
           if (cachedModels.size > MAX_CACHED_MODELS) {
@@ -824,9 +1004,13 @@ if (typeof ctx.addEventListener === 'function') {
             const oldest = it.next().value as number | undefined;
             if (typeof oldest === 'number') {
               cachedModels.delete(oldest);
+              cachedSources.delete(oldest);
               expandedCachedModels.delete(oldest);
-              // best-effort notification
-
+              const oldSessId = cachedBng3Sessions.get(oldest);
+              if (oldSessId !== undefined) {
+                cachedBng3Sessions.delete(oldest);
+                void bng3SessionManager.release(oldSessId);
+              }
               workerVerboseLog('[Worker] Evicted cached model (LRU) id=', oldest);
             }
           }
@@ -852,7 +1036,13 @@ if (typeof ctx.addEventListener === 'function') {
         const modelId = isReleaseModelPayload(p) ? p.modelId : undefined;
         if (typeof modelId !== 'number') throw new Error('release_model payload missing modelId');
         cachedModels.delete(modelId);
+        cachedSources.delete(modelId);
         expandedCachedModels.delete(modelId);
+        const sessId = cachedBng3Sessions.get(modelId);
+        if (sessId !== undefined) {
+          cachedBng3Sessions.delete(modelId);
+          void bng3SessionManager.release(sessId);
+        }
         const response: WorkerResponse = { id, type: 'release_model_success', payload: { modelId } };
         safePostMessage(response);
       } catch (error) {
@@ -893,6 +1083,197 @@ if (typeof ctx.addEventListener === 'function') {
         safePostMessage({ id, type: 'get_prepared_network_success', payload: prepared } satisfies WorkerResponse);
       } catch (error) {
         safePostMessage({ id, type: 'get_prepared_network_error', payload: serializeError(error) } satisfies WorkerResponse);
+      } finally {
+        markJobComplete(id);
+      }
+      return;
+    }
+
+    if ((type as string) === 'run_actions') {
+      registerJob(id);
+      enqueueSimulation(id, async () => {
+        try {
+          ensureNotCancelled(id);
+          if (!isRecord(payload)) {
+            throw new Error('run_actions payload missing');
+          }
+          const p = payload as Record<string, unknown>;
+          const bnglSource = extractBnglSource(p);
+          if (!bnglSource) {
+            throw new Error('run_actions requires original BNGL source');
+          }
+          const phaseOptions = isRecord(p.phaseOptions)
+            ? (p.phaseOptions as unknown as FinitePhaseOptions)
+            : undefined;
+          assertSupportedSolver(phaseOptions?.solver);
+
+          const results = await runFiniteActionsWithBng3({
+            bnglSource,
+            sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
+            ...(isRecord(p.parameterOverrides)
+              ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
+              : {}),
+            ...(isRecord(p.speciesOverrides)
+              ? { speciesOverrides: p.speciesOverrides as Record<string, number> }
+              : {}),
+            ...(isRecord(p.compartmentOverrides)
+              ? { compartmentOverrides: p.compartmentOverrides as Record<string, number> }
+              : {}),
+            ...(Array.isArray(p.actions)
+              ? { actions: p.actions as SessionUpdateAction[] }
+              : {}),
+            ...(p.mode === 'authored' || p.mode === 'one_phase'
+              ? { mode: p.mode }
+              : {}),
+            ...(phaseOptions ? { phaseOptions } : {}),
+            ...(typeof p.includeSpeciesData === 'boolean'
+              ? { includeSpeciesData: p.includeSpeciesData }
+              : {}),
+            ...(typeof p.includeExpandedNetwork === 'boolean'
+              ? { includeExpandedNetwork: p.includeExpandedNetwork }
+              : {}),
+            ...(typeof p.recordFirings === 'boolean'
+              ? { recordFirings: p.recordFirings }
+              : {}),
+            ...(typeof p.maxFiringEvents === 'number'
+              ? { maxFiringEvents: p.maxFiringEvents }
+              : {}),
+            ...(typeof p.maxEvents === 'number' ? { maxEvents: p.maxEvents } : {}),
+            ...(typeof p.maxSimSteps === 'number' ? { maxSimSteps: p.maxSimSteps } : {}),
+            ...(typeof p.maxSpecies === 'number' ? { maxSpecies: p.maxSpecies } : {}),
+            ...(typeof p.maxReactions === 'number' ? { maxReactions: p.maxReactions } : {}),
+            ...(typeof p.maxIterations === 'number' ? { maxIterations: p.maxIterations } : {}),
+          });
+
+          const compact = toCompactSimulationResult(results);
+          if (compact) {
+            safePostMessage({ id, type: 'run_actions_success', payload: compact });
+          } else {
+            safePostMessage({ id, type: 'run_actions_success', payload: results });
+          }
+        } catch (error) {
+          console.error('[Worker] run_actions error for job', id, error);
+          safePostMessage({ id, type: 'run_actions_error', payload: serializeError(error) });
+        } finally {
+          markJobComplete(id);
+        }
+      });
+      return;
+    }
+
+    if ((type as string) === 'bng3_validate') {
+      registerJob(id);
+      try {
+        if (!isRecord(payload)) throw new Error('bng3_validate payload missing');
+        const p = payload as Record<string, unknown>;
+        const bnglSource = extractBnglSource(p);
+        if (!bnglSource) throw new Error('bng3_validate requires non-empty BNGL source');
+        const result = await validateBnglWithBng3(
+          bnglSource,
+          typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
+        );
+        safePostMessage({ id, type: 'bng3_validate_success', payload: result });
+      } catch (error) {
+        safePostMessage({ id, type: 'bng3_validate_error', payload: serializeError(error) });
+      } finally {
+        markJobComplete(id);
+      }
+      return;
+    }
+
+    if ((type as string) === 'bng3_eval_observable') {
+      registerJob(id);
+      try {
+        if (!isRecord(payload)) throw new Error('bng3_eval_observable payload missing');
+        const p = payload as Record<string, unknown>;
+        const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
+        const bnglSource = extractBnglSource(p, undefined, modelId);
+        if (!bnglSource) throw new Error('bng3_eval_observable requires original BNGL source');
+        const pattern = typeof p.pattern === 'string' ? p.pattern : '';
+        if (!pattern.trim()) throw new Error('bng3_eval_observable requires non-empty pattern');
+        const observableType = p.observableType === 'Species' ? 'Species' : 'Molecules';
+        const result = await evalObservableWithBng3({
+          bnglSource,
+          sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
+          pattern,
+          observableType,
+          ...(isRecord(p.parameterOverrides)
+            ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
+            : {}),
+          ...(isRecord(p.speciesOverrides)
+            ? { speciesOverrides: p.speciesOverrides as Record<string, number> }
+            : {}),
+        });
+        safePostMessage({ id, type: 'bng3_eval_observable_success', payload: result });
+      } catch (error) {
+        safePostMessage({ id, type: 'bng3_eval_observable_error', payload: serializeError(error) });
+      } finally {
+        markJobComplete(id);
+      }
+      return;
+    }
+
+    if ((type as string) === 'bng3_parameter_scan') {
+      registerJob(id);
+      enqueueSimulation(id, async () => {
+        try {
+          ensureNotCancelled(id);
+          if (!isRecord(payload)) throw new Error('bng3_parameter_scan payload missing');
+          const p = payload as Record<string, unknown>;
+          const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
+          const bnglSource = extractBnglSource(p, undefined, modelId);
+          if (!bnglSource) throw new Error('bng3_parameter_scan requires original BNGL source');
+          const phaseOptions = isRecord(p.phaseOptions)
+            ? (p.phaseOptions as unknown as FinitePhaseOptions)
+            : undefined;
+          assertSupportedSolver(phaseOptions?.solver);
+          const parameters = Array.isArray(p.parameters)
+            ? (p.parameters as SessionParameterScanAxis[])
+            : [];
+          const result = await parameterScanWithBng3({
+            bnglSource,
+            sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
+            parameters,
+            ...(isRecord(p.parameterOverrides)
+              ? { parameterOverrides: p.parameterOverrides as Record<string, number> }
+              : {}),
+            ...(p.mode === 'authored' || p.mode === 'one_phase'
+              ? { mode: p.mode }
+              : {}),
+            ...(phaseOptions ? { phaseOptions } : {}),
+            ...(typeof p.resetState === 'boolean' ? { resetState: p.resetState } : {}),
+            ...(typeof p.steadyState === 'boolean' ? { steadyState: p.steadyState } : {}),
+            ...(Array.isArray(p.observableNames)
+              ? { observableNames: p.observableNames as string[] }
+              : {}),
+          });
+          safePostMessage({ id, type: 'bng3_parameter_scan_success', payload: result });
+        } catch (error) {
+          safePostMessage({ id, type: 'bng3_parameter_scan_error', payload: serializeError(error) });
+        } finally {
+          markJobComplete(id);
+        }
+      });
+      return;
+    }
+
+    if ((type as string) === 'bng3_export_text') {
+      registerJob(id);
+      try {
+        if (!isRecord(payload)) throw new Error('bng3_export_text payload missing');
+        const p = payload as Record<string, unknown>;
+        const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
+        const bnglSource = extractBnglSource(p, undefined, modelId);
+        if (!bnglSource) throw new Error('bng3_export_text requires original BNGL source');
+        const format = String(p.format ?? 'bngl') as SessionTextExportFormat;
+        const text = await exportTextWithBng3({
+          bnglSource,
+          sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
+          format,
+        });
+        safePostMessage({ id, type: 'bng3_export_text_success', payload: { format, text } });
+      } catch (error) {
+        safePostMessage({ id, type: 'bng3_export_text_error', payload: serializeError(error) });
       } finally {
         markJobComplete(id);
       }
@@ -965,6 +1346,26 @@ if (typeof ctx.addEventListener === 'function') {
           };
 
           // Call service
+          const bnglSource = extractBnglSource(p, model);
+          if (bnglSource) {
+            await generateNetworkWithBng3({
+              bnglSource,
+              sourceName: model.name ?? 'inline.bngl',
+              ...(mergedNetworkOptions.maxSpecies !== undefined
+                ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) }
+                : {}),
+              ...(mergedNetworkOptions.maxReactions !== undefined
+                ? { maxReactions: Number(mergedNetworkOptions.maxReactions) }
+                : {}),
+              ...(mergedNetworkOptions.maxIter !== undefined
+                ? { maxIterations: Number(mergedNetworkOptions.maxIter) }
+                : {}),
+              ...(mergedNetworkOptions.maxAgg !== undefined
+                ? { maxAgg: Number(mergedNetworkOptions.maxAgg) }
+                : {}),
+            });
+          }
+
           const generatedModel = await generateExpandedNetworkService(
             modelWithOptions,
             () => ensureNotCancelled(id),

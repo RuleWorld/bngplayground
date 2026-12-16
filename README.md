@@ -10,7 +10,7 @@
 
 - BNGL editor + parser (client-side ANTLR4)
 - Network generation and simulation in the browser (Web Worker + WASM)
-- **ODE Solvers**: CVODE (SUNDIALS) for stiff ODEs, Rosenbrock23 with automatic fallback, RK4/RK45 for non-stiff systems
+- **ODE Solvers**: CVODE (SUNDIALS) for stiff/adaptive ODEs and RK4 for fixed-step integration (legacy `rosenbrock23`, `rk45`, and `webgpu_rk4` solvers are deprecated and slated for removal)
 - **Stochastic Solvers**: SSA (Gillespie), PLA (partitioned leaping), PSA (hybrid ODE/SSA via Haseltine-Rawlings adaptive scaling)
 - **Network-Free Simulation**: Integrated **NFsim** (WASM) for efficient simulation without network generation
 - **Large Network Support**: Symmetry reduction using **Nauty** WASM for fast canonical labeling
@@ -22,9 +22,7 @@
 - **Analysis Modules**: Parameter scan, dose-response, perturbation screen, linear noise approximation, first passage time, NFsim post-processing, identifiability (FIM), steady state, parameter estimation, flux analysis, verification
 - **Bayesian Inference**: ABC-SMC parameter estimation with posterior predictive simulation and credible bands
 - **Provenance Recording**: PROV-O JSON-LD export, RO-Crate packaging for reproducible workflows
-- **Hybrid UDE / Neural Rate Residuals**: Universal differential equation support with neural network rate functions
 - **URL State Sharing**: Compressed model sharing via pako-compressed URLs
-- **GPU-Accelerated Solvers**: WebGPU ODE + SSA with CPU fallback for high-performance simulation
 - **Neural ODE Surrogates**: TF.js-powered neural ODE approximations for fast inference
 - **Publication Figure Pipeline**: Export figures with PLOS/Nature/Cell presets at 300 DPI
 - **CVODES Forward Sensitivity Analysis**: Compute parameter sensitivities alongside ODE solutions
@@ -120,7 +118,7 @@ The Example Gallery features a curated library of **482 BioNetGen models** synce
 
 ### Performance & Parity
 
-We maintain high fidelity with canonical BioNetGen (`BNG2.pl`) and provide high-performance simulation capabilities:
+We maintain high fidelity with canonical BioNetGen (`BNG2.pl` and the native C++ `BNG3` core) and provide high-performance simulation capabilities:
 
 - **High Precision**: Integrated **CVODE (SUNDIALS)** solver handles stiff ODE systems with adaptive time-stepping.
 - **Scalability**: Accelerated by **Nauty (WASM)** for fast symmetry reduction and canonical labeling in large reaction networks.

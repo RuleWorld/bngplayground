@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { materializeSimulationResult } from '../../services/workerResultTransport';
 
 vi.mock('@bngplayground/engine', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@bngplayground/engine')>();
@@ -804,37 +805,71 @@ describe('bnglWorker cached network expansion', () => {
     expect(updated.species[0].initialConcentration).toBeCloseTo(110);
   });
 
-  it('keeps pure NFsim runs on the original seed model after warming the expanded cache', async () => {
+  it('routes pure NFsim runs through bng3_nf with original BNGL source even after warming the expanded cache', async () => {
     const engine = await import('@bngplayground/engine');
+    const bnglSource = `begin model
+begin parameters
+  kf 1
+end parameters
+begin molecule types
+  A()
+end molecule types
+begin seed species
+  A() 10
+end seed species
+begin observables
+  Molecules nA A()
+end observables
+begin reaction rules
+  A() -> 0 kf
+end reaction rules
+end model`;
     await sendAndWait(16, 'cache_model', { model: sourceModel() }, 'cache_model_success');
     await sendAndWait(17, 'simulate', { modelId: 1, options: { method: 'ssa', t_end: 1, n_steps: 1 } }, 'simulate_success');
-    await sendAndWait(18, 'simulate', { modelId: 1, options: { method: 'nf', t_end: 1, n_steps: 1 } }, 'simulate_success');
+    await sendAndWait(18, 'simulate', { modelId: 1, bngl_source: bnglSource, options: { method: 'nf', t_end: 0.5, n_steps: 5, seed: 7 } }, 'simulate_success');
 
     expect(engine.generateExpandedNetwork).toHaveBeenCalledTimes(1);
-    expect(engine.runNFsimSimulation).toHaveBeenCalledTimes(1);
-    const nfModel = vi.mocked(engine.runNFsimSimulation).mock.calls[0][0] as any;
-    expect(nfModel.reactions).toHaveLength(0);
-    expect(nfModel.species).toHaveLength(1);
+    const nfMsg = mockPostMessage.mock.calls
+      .map(([message]: any[]) => message)
+      .find((message: any) => message.id === 18 && message.type === 'simulate_success');
+    expect(nfMsg).toBeDefined();
+    const nfResult = materializeSimulationResult(nfMsg.payload) as any;
+    expect(nfResult.provenance).toEqual(expect.objectContaining({
+      network_free: true,
+      xml_bypassed: true,
+      fallback_used: false,
+    }));
   });
 
-  it('forwards lean result options to pure NFsim runs', async () => {
-    const engine = await import('@bngplayground/engine');
+  it('rejects pure NFsim runs explicitly without SSA fallback when BNGL source is missing', async () => {
     await sendAndWait(19, 'simulate', {
       model: sourceModel(),
       options: {
         method: 'nf',
         t_end: 1,
         n_steps: 1,
-        includeSpeciesData: false,
-        includeExpandedNetwork: false,
       },
-    }, 'simulate_success');
+    }, 'simulate_error');
 
-    expect(engine.runNFsimSimulation).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(engine.runNFsimSimulation).mock.calls[0][1]).toEqual(expect.objectContaining({
-      includeSpeciesData: false,
-      includeExpandedNetwork: false,
-    }));
+    const errMsg = mockPostMessage.mock.calls
+      .map(([message]: any[]) => message)
+      .find((message: any) => message.id === 19 && message.type === 'simulate_error');
+    expect(errMsg?.payload?.message).toContain('silent SSA/XML fallback is disabled');
+  });
+
+  it('rejects retired legacy ODE solvers explicitly without silent CVODE mapping', async () => {
+    for (const [idx, solver] of (['rosenbrock23', 'rk45', 'webgpu_rk4'] as const).entries()) {
+      const id = 90 + idx;
+      await sendAndWait(id, 'simulate', {
+        model: sourceModel(),
+        options: { method: 'ode', solver: solver as any, t_end: 1, n_steps: 1 },
+      }, 'simulate_error');
+      const errMsg = mockPostMessage.mock.calls
+        .map(([message]: any[]) => message)
+        .find((message: any) => message.id === id && message.type === 'simulate_error');
+      expect(errMsg?.payload?.message).toContain(solver);
+      expect(errMsg?.payload?.message).toContain('not silently mapped to CVODE');
+    }
   });
 
   it('removes the expanded network when its model is released', async () => {
