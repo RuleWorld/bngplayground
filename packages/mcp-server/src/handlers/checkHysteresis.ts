@@ -1,8 +1,8 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { z } from 'zod';
 import { checkHysteresisArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel, cloneExpandedModel, updateMassActionRates } from '../services/engine.js';
-import { loadEvaluator, analyzeHysteresis } from '@bngplayground/engine';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
+import { bng3NodeParameterScan } from '../bng3NodeClient.js';
 import { structureError } from '../services/errors.js';
 
 type CheckHysteresisArgs = z.infer<typeof checkHysteresisArgsSchema>;
@@ -16,8 +16,7 @@ export async function handleCheckHysteresis(args: ToolArgs): Promise<ToolResult<
         }
 
         const model = parseModelOrThrow(parsedArgs.code);
-        const expandedModel = await expandModel(model);
-        
+
         if (!(parsedArgs.parameter in model.parameters)) {
             throw new Error(`Unknown parameter '${parsedArgs.parameter}'. Available parameters: ${Object.keys(model.parameters).join(', ') || '(none)'}`);
         }
@@ -40,23 +39,60 @@ export async function handleCheckHysteresis(args: ToolArgs): Promise<ToolResult<
         if (tEnd <= 0) {
             throw new Error('t_end must be a positive number.');
         }
-        
-        await loadEvaluator();
-        
-        const result = await analyzeHysteresis({
-            model,
-            expandedModel,
+
+        const obsName = parsedArgs.observable ?? model.observables[0]?.name ?? '';
+        if (!obsName) {
+            throw new Error('No observables available in the model to analyze.');
+        }
+
+        const stepSize = (maxVal - minVal) / (steps - 1);
+        const paramValues = Array.from({ length: steps }, (_, i) => minVal + i * stepSize);
+        const combinedSweepValues = [...paramValues, ...[...paramValues].reverse()];
+
+        const scanRes = await bng3NodeParameterScan(parsedArgs.code, {
             parameter: parsedArgs.parameter,
-            sweepRange: parsedArgs.sweep_range as [number, number],
+            start: minVal,
+            end: maxVal,
             steps,
-            observable: parsedArgs.observable,
+            values: combinedSweepValues,
+            resetState: false,
             method: parsedArgs.method ?? 'ode',
-            tEnd,
-            cloneExpandedModel,
-            updateMassActionRates,
+            t_end: tEnd,
+            n_steps: 50,
+            observableNames: [obsName],
         });
 
-        return createToolResult(result);
+        const series = (scanRes.observables[obsName] as number[] | undefined) ?? [];
+        const forwardValues = series.slice(0, steps).map((v) => Number(v ?? 0));
+        const backwardChronological = series.slice(steps, steps * 2).map((v) => Number(v ?? 0));
+        // Align backward values with ascending paramValues for pointwise hysteresis comparison
+        const backwardValues = [...backwardChronological].reverse();
+
+        let maxDiff = 0;
+        let hysteresisRegion: { param: number; diff: number } | null = null;
+        for (let i = 0; i < paramValues.length; i++) {
+            const diff = Math.abs((forwardValues[i] ?? 0) - (backwardValues[i] ?? 0));
+            if (diff > maxDiff) {
+                maxDiff = diff;
+                hysteresisRegion = { param: paramValues[i], diff };
+            }
+        }
+
+        const scale = Math.max(...forwardValues.map(Math.abs), 1e-9);
+        const normalizedDiff = maxDiff / scale;
+        const hasHysteresis = normalizedDiff > 0.05;
+
+        return createToolResult({
+            has_hysteresis: hasHysteresis,
+            hysteresis_magnitude: normalizedDiff,
+            hysteresis_region: hysteresisRegion,
+            forward_curve: paramValues.map((p, i) => ({ param: p, value: forwardValues[i] ?? 0 })),
+            backward_curve: paramValues.map((p, i) => ({ param: p, value: backwardValues[i] ?? 0 })),
+            interpretation: hasHysteresis
+                ? `Detected hysteresis (${(normalizedDiff * 100).toFixed(1)}% difference). The system shows history-dependent behavior - parameter changes produce different steady-states depending on sweep direction.`
+                : 'No significant hysteresis detected - system behaves reversibly in parameter range.',
+            provenance: scanRes.provenance,
+        });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);

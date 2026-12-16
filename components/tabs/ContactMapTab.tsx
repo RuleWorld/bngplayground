@@ -35,8 +35,10 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
     }, [model]);
 
     const [bng3ContactMap, setBng3ContactMap] = useState<ContactMap | null>(null);
+    const [bng3Error, setBng3Error] = useState<string | null>(null);
 
     useEffect(() => {
+        setBng3Error(null);
         if (!model || typeof Worker === 'undefined' || typeof bnglService?.exportText !== 'function') {
             setBng3ContactMap(null);
             return;
@@ -56,8 +58,11 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
                     setBng3ContactMap(parsed);
                 }
             })
-            .catch(() => {
-                if (!cancelled) setBng3ContactMap(null);
+            .catch((err) => {
+                if (!cancelled) {
+                    setBng3ContactMap(null);
+                    setBng3Error(err instanceof Error ? err.message : String(err));
+                }
             });
         return () => {
             cancelled = true;
@@ -138,6 +143,11 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
 
     return (
         <div className="flex h-full flex-col gap-3">
+            {bng3Error && (
+                <div className="text-xs text-red-700 bg-red-50 dark:text-red-200 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded px-3 py-2" role="alert">
+                    BNG3 contact map failed: {bng3Error}
+                </div>
+            )}
             {/* Rule Overlay Selector */}
             {ruleOverlays.length > 0 && (
                 <div className="flex items-center gap-2 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
