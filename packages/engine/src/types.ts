@@ -18,6 +18,7 @@ export interface BNGLSpecies {
     initialConcentration: number;
     isConstant?: boolean;
     initialExpression?: string;
+    compartment?: string;
     line?: number;
     column?: number;
 }
