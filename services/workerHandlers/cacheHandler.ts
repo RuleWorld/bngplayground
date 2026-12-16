@@ -14,6 +14,7 @@ import type { JobState } from './types';
 /** Mutable cache state owned by the worker. */
 export interface CacheState {
   cachedModels: Map<number, BNGLModel>;
+  cachedSources?: Map<number, string>;
   nextModelId: number;
   maxCachedModels: number;
 }
@@ -77,6 +78,9 @@ export async function handleCacheModel(
     };
 
     cacheState.cachedModels.set(modelId, stored);
+    if (cacheState.cachedSources && isRecord(p) && typeof (p as Record<string, unknown>).source === 'string') {
+      cacheState.cachedSources.set(modelId, String((p as Record<string, unknown>).source));
+    }
 
     // Enforce LRU eviction if we exceed the cache size
     try {
@@ -125,6 +129,7 @@ export async function handleReleaseModel(
     if (typeof modelId !== 'number')
       throw new Error('release_model payload missing modelId');
     cacheState.cachedModels.delete(modelId);
+    cacheState.cachedSources?.delete(modelId);
     const response: WorkerResponse = {
       id,
       type: 'release_model_success',

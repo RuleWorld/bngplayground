@@ -107,6 +107,7 @@ function App() {
   }, []);
 
   const [isSimulating, setIsSimulating] = useState(false);
+  const [isModalSimulating, setIsModalSimulating] = useState(false);
   const [currentMethod, setCurrentMethod] = useState<'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim'>('ode');
   const [generationProgress, setGenerationProgress] = useState<string>('');
   const [progressStats, setProgressStats] = useState<{ species: number; reactions: number; iteration: number }>({ species: 0, reactions: 0, iteration: 0 });
@@ -409,6 +410,7 @@ function App() {
     };
     setSimOptions(runOptions);
     setIsSimulating(true);
+    setIsModalSimulating(true);
     try {
       const simResults = await bnglService.simulate(targetModel, runOptions, {
         signal: controller.signal,
@@ -456,6 +458,7 @@ function App() {
       if (simulateAbortRef.current === controller) {
         simulateAbortRef.current = null;
         setIsSimulating(false);
+        setIsModalSimulating(false);
       }
       const action = coordinator.endFullRun(fullRunToken);
       // A slider edit deferred behind this run still needs to be applied.
@@ -473,8 +476,8 @@ function App() {
     }
   };
 
-  // Apply numeric parameter changes in-place without reparsing. Re-resolves dependent params and
-  // species initial concentrations, then re-solves so plots track the value being dragged.
+  // Apply numeric parameter changes without reparsing or mutating reaction/species ASTs.
+  // BNG3 session_update evaluates dependent parameters and seed concentrations in WASM.
   async function applyParameterPatch(changes: Map<string, string>, currentModel: BNGLModel | null) {
     if (!currentModel) return;
     try {
@@ -483,28 +486,25 @@ function App() {
         const parsed = Number(expression);
         if (Number.isFinite(parsed)) directOverrides[name] = parsed;
       }
-      const originalSeeds = new Map<string, string>();
-      for (const species of currentModel.species ?? []) {
-        if (species.initialExpression) originalSeeds.set(species.name, species.initialExpression);
-      }
-      updatePreparedModel(currentModel, directOverrides, { mutate: true, seedExpressions: originalSeeds });
-      if (resultsRef.current && simOptionsRef.current) {
-        Object.assign(preparedParameterOverridesRef.current, directOverrides);
-      }
-      currentModel.cacheRevision = (currentModel.cacheRevision ?? 0) + 1;
+      Object.assign(preparedParameterOverridesRef.current, directOverrides);
 
-      // Update state to reflect parameter-only changes; do not reparse or simulate.
-      // A new identity prevents the worker cache from reusing the pre-edit model.
-      const updatedModel = { ...currentModel };
+      // Update lightweight display parameters without patching species/reactions ASTs or bumping cacheRevision.
+      const updatedModel: BNGLModel = {
+        ...currentModel,
+        parameters: {
+          ...currentModel.parameters,
+          ...directOverrides,
+        },
+      };
       setModel(updatedModel);
 
       // Validation and linting are editor-diagnostic work that is too slow to repeat on every
       // animation frame of a drag, so let them settle once the value stops moving.
       scheduleParameterDiagnostics(updatedModel);
 
-      setStatus({ type: 'success', message: `Updated ${changes.size} parameter${changes.size === 1 ? '' : 's'} (no reparse)` });
+      setStatus({ type: 'success', message: `Updated ${changes.size} parameter${changes.size === 1 ? '' : 's'} (BNG3 session_update)` });
 
-      // If we already have simulation results and options, re-solve without re-parsing.
+      // If we already have simulation results and options, re-solve via BNG3 session_update without opening SimulationModal.
       if (resultsRef.current && simOptionsRef.current) {
         void runSimulationForParameterUpdate();
       }
@@ -647,6 +647,7 @@ function App() {
     solveCoordinatorRef.current.cancel();
     // Force reset state immediately when user cancels
     setIsSimulating(false);
+    setIsModalSimulating(false);
     setGenerationProgress('');
     setProgressStats({ species: 0, reactions: 0, iteration: 0 });
     setStatus({ type: 'info', message: 'Simulation cancelled.' });
@@ -1516,7 +1517,7 @@ function App() {
           </div>
           </div>
           <SimulationModal
-            isGenerating={isSimulating}
+            isGenerating={isModalSimulating}
             progressMessage={generationProgress}
             onCancel={handleCancelSimulation}
             speciesCount={progressStats.species}

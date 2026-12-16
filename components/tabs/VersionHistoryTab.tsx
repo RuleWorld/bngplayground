@@ -4,7 +4,13 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { InfoIcon } from '../icons/InfoIcon';
-import type { ModelVersion, VersionDAG } from '@bngplayground/engine';
+import type { ModelVersion, VersionDAG } from '../../services/historical';
+import {
+  bisectBehavior,
+  createVersionDAG,
+  recordVersion,
+} from '../../services/historical';
+import { bnglService } from '../../services/bnglService';
 
 interface VersionHistoryTabProps {
   model: BNGLModel | null;
@@ -30,12 +36,9 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
   // Initialize DAG from current code
   const initializeDAG = useCallback(async () => {
     try {
-      const engine = await import('@bngplayground/engine');
-      if (engine.createVersionDAG) {
-        const newDag = engine.createVersionDAG(bnglCode, 'Initial model');
-        setDag(newDag);
-        setError(null);
-      }
+      const newDag = createVersionDAG(bnglCode, 'Initial model');
+      setDag(newDag);
+      setError(null);
     } catch (err: any) {
       setError(err.message);
     }
@@ -48,13 +51,10 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
       return;
     }
     try {
-      const engine = await import('@bngplayground/engine');
-      if (engine.recordVersion) {
-        const updatedDag = engine.recordVersion(dag, bnglCode, { label: 'UI edit' });
-        setDag(updatedDag);
-        const headVersion = updatedDag.versions.get(updatedDag.headId);
-        if (headVersion) setSelectedVersion(headVersion);
-      }
+      const updatedDag = recordVersion(dag, bnglCode, { label: 'UI edit' });
+      setDag(updatedDag);
+      const headVersion = updatedDag.versions.get(updatedDag.headId);
+      if (headVersion) setSelectedVersion(headVersion);
     } catch (err: any) {
       setError(err.message);
     }
@@ -91,37 +91,24 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
     setError(null);
 
     try {
-      const engine = await import('@bngplayground/engine');
-      if (engine.bisectBehavior) {
-        const property = {
-          type: 'observable_value' as const,
-          observableName: bisectionObservable,
-          timePoint: model?.simulationOptions?.t_end || 100,
-          predicate: 'above' as const,
-          threshold: bisectionThreshold,
-        };
-        const simulatorFn = async (code: string) => {
-          // Load evaluator first (required for expression parsing)
-          await engine.loadEvaluator();
-          const m = engine.parseBNGLWithANTLR(code);
-          if (!m.model) throw new Error('Parse error');
-          const expanded = await engine.generateExpandedNetwork(m.model, () => {}, () => {});
-          // Use SSA as fallback if CVODE isn't available (avoids factory error)
-          // WARNING: main-thread engine.simulate with method:'ode' would crash here
-          // because CVODESolver.cvodeModuleFactory is only injected in workers.
-          // This is safe only because method:'ssa' returns before the ODE solver path.
-          return await engine.simulate(0, expanded, { method: 'ssa', t_end: 100, n_steps: 200 }, {
-            checkCancelled: () => {},
-            postMessage: () => {},
-          });
-        };
-        const result = await engine.bisectBehavior(
-          dag,
-          property,
-          simulatorFn,
+      const tEnd = model?.simulationOptions?.t_end || 100;
+      const property = {
+        type: 'observable_value' as const,
+        observableName: bisectionObservable,
+        timePoint: tEnd,
+        predicate: 'above' as const,
+        threshold: bisectionThreshold,
+      };
+      const simulatorFn = async (code: string) => {
+        const parsedModel = await bnglService.parse(code, { description: 'Version bisection parse' });
+        return await bnglService.simulate(
+          parsedModel,
+          { method: 'ode', t_end: tEnd, n_steps: 200 },
+          { description: 'Version bisection simulate' },
         );
-        setBisectionResult(result);
-      }
+      };
+      const result = await bisectBehavior(dag, property, simulatorFn);
+      setBisectionResult(result);
     } catch (err: any) {
       setError(err.message || 'Bisection failed');
     } finally {

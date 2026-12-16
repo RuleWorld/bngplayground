@@ -7,6 +7,7 @@ import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SimulationOptions } from '../types';
 import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
+import { assertSupportedSolver } from '../services/legacySolverGuard';
 
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
@@ -177,6 +178,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       n_steps: sanitized.n_steps,
       includeInfluence: method === 'ssa' ? includeInfluence : undefined,
     };
+
+    assertSupportedSolver(baseOptions.solver);
 
     // Add method-specific options
     if (method === 'ssa') {
@@ -475,9 +478,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   >
                     <option value="auto">Auto (recommended)</option>
                     <option value="cvode">CVODE (Stiff)</option>
-                    <option value="rosenbrock23">Rosenbrock23 (Stiff)</option>
-                    <option value="rk45">RK45 (Non-stiff)</option>
                     <option value="cvode_sparse">CVODE Sparse</option>
+                    <option value="rk4">RK4 (Fixed-step)</option>
                   </select>
                 </div>
 

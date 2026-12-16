@@ -20,16 +20,19 @@ import type {
 import {
   generateExpandedNetwork as generateExpandedNetworkService,
   simulate,
-  runNFsimSimulation,
-  validateModelForNFsim,
   loadEvaluator,
 } from '@bngplayground/engine';
-import type { NFsimSimulationOptions } from '@bngplayground/engine';
 
 import { mergeSimulationOptionsWithModelActionDefaults } from '../bnglWorker';
 import { applyParameterOverrides } from './applyParameterOverrides';
 import { isRecord } from './guards';
 import type { JobState } from './types';
+import { assertSupportedSolver } from '../legacySolverGuard';
+import {
+  runFiniteActionsWithBng3,
+  runNfWithBng3,
+  type FinitePhaseOptions,
+} from '../bng3Loader';
 
 // ---- Shared context contract ------------------------------------------------
 
@@ -51,6 +54,7 @@ export interface WorkerContext {
   workerVerboseLog: (...args: any[]) => void;
   touchCachedModel: (modelId: number) => void;
   cachedModels: Map<number, BNGLModel>;
+  cachedSources?: Map<number, string>;
 }
 
 // ---- Type Guards (mirrored from bnglWorker.ts) ------------------------------
@@ -146,6 +150,8 @@ export async function handleSimulate(
     const p = payload as unknown;
     let model: BNGLModel | undefined;
     let options: SimulationOptions | undefined;
+    let cachedModelId: number | undefined;
+    let parameterOverrides: Record<string, number> | undefined;
 
     if (isSimulateModelPayload(p)) {
       model = p.model;
@@ -154,7 +160,9 @@ export async function handleSimulate(
       const cached = ctx.cachedModels.get(p.modelId);
       if (!cached) throw new Error('Cached model not found in worker');
       ctx.touchCachedModel(p.modelId);
+      cachedModelId = p.modelId;
       options = p.options;
+      parameterOverrides = p.parameterOverrides;
 
       if (!p.parameterOverrides || Object.keys(p.parameterOverrides).length === 0) {
         model = cached;
@@ -195,6 +203,7 @@ export async function handleSimulate(
 
     // Update options with resolved method
     options.method = effectiveMethod;
+    assertSupportedSolver(options.solver);
 
     // Track active simulation for progress forwarding
     simulationState.activeSimulationJobId = id;
@@ -204,6 +213,16 @@ export async function handleSimulate(
     options = mergeSimulationOptionsWithModelActionDefaults(options, model, effectiveMethod);
 
     const isNF = effectiveMethod === 'nf';
+    const bnglSource =
+      (isRecord(p) && typeof (p.bngl_source ?? p.bnglSource ?? p.source) === 'string'
+        ? String(p.bngl_source ?? p.bnglSource ?? p.source)
+        : undefined) ??
+      (typeof (model as unknown as Record<string, unknown>).bnglSource === 'string'
+        ? String((model as unknown as Record<string, unknown>).bnglSource)
+        : typeof (model as unknown as Record<string, unknown>).source === 'string'
+          ? String((model as unknown as Record<string, unknown>).source)
+          : undefined) ??
+      (cachedModelId !== undefined ? ctx.cachedSources?.get(cachedModelId) : undefined);
 
     // Check for mixed-method workflows (phases with different methods)
     const hasMixedMethods =
@@ -216,7 +235,7 @@ export async function handleSimulate(
       );
     }
 
-    if (hasRules && !hasReactions && !isNF) {
+    if (!bnglSource && hasRules && !hasReactions && !isNF) {
       ctx.workerVerboseLog('[Worker] Auto-generating network from reaction rules...');
       ctx.workerVerboseLog('[Worker] Model parameters:', model.parameters);
       ctx.workerVerboseLog(
@@ -246,6 +265,61 @@ export async function handleSimulate(
 
     // Delegate to appropriate simulator
     const results: SimulationResults = await (async () => {
+      if (isNF && !hasMixedMethods) {
+        ctx.workerVerboseLog('[Worker] Using BNG3 bng3_nf for network-free simulation');
+        if (!model) throw new Error('Model missing for NFsim simulation');
+        if (!options) throw new Error('Options missing for NFsim simulation');
+        if (!bnglSource) {
+          throw new Error('NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.');
+        }
+
+        const hasSpeciesObservables = (model.observables || [])
+          .some((obs) => String(obs.type ?? '').toLowerCase() === 'species');
+
+        return await runNfWithBng3({
+          bngl_source: bnglSource,
+          source_name: model.name ?? 'inline.bngl',
+          engine: 'nfcore',
+          ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
+            ? { parameter_overrides: parameterOverrides }
+            : {}),
+          t_end: options.t_end ?? 10,
+          n_steps: options.n_steps ?? 100,
+          ...(options.seed !== undefined ? { seed: options.seed } : {}),
+          ...(options.utl !== undefined ? { utl: options.utl } : {}),
+          ...(options.gml !== undefined ? { gml: options.gml } : {}),
+          ...(options.equilibrate !== undefined ? { equil: options.equilibrate } : {}),
+          ...(hasSpeciesObservables ? { cb: true } : {}),
+          ...(options.maxEvents !== undefined ? { max_events: options.maxEvents } : {}),
+          ...(options.maxSteps !== undefined ? { max_sim_steps: options.maxSteps } : {}),
+        });
+      }
+
+      if (bnglSource) {
+        const mode: 'authored' | 'one_phase' = hasMixedMethods || phases.length > 1 ? 'authored' : 'one_phase';
+        const phaseOptions: FinitePhaseOptions | undefined = mode === 'one_phase'
+          ? {
+              method: effectiveMethod as FinitePhaseOptions['method'],
+              solver: (options.solver === 'cvode_sparse' ? 'cvode_sparse' : options.solver === 'rk4' ? 'rk4' : options.solver === 'cvode' ? 'cvode' : 'auto'),
+              t_end: options.t_end ?? 100,
+              n_steps: options.n_steps ?? 100,
+              ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
+              ...(options.atol !== undefined ? { atol: options.atol } : {}),
+              ...(options.seed !== undefined ? { seed: options.seed } : {}),
+            }
+          : undefined;
+        return await runFiniteActionsWithBng3({
+          bnglSource,
+          sourceName: model.name ?? 'inline.bngl',
+          ...(parameterOverrides && Object.keys(parameterOverrides).length > 0 ? { parameterOverrides } : {}),
+          mode,
+          ...(phaseOptions ? { phaseOptions } : {}),
+          includeSpeciesData: options.includeSpeciesData ?? false,
+          includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+          ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
+        });
+      }
+
       if (hasMixedMethods) {
         ctx.workerVerboseLog('[Worker] Using mixed-method simulation workflow');
         return await simulate(id, model, options, {
@@ -255,64 +329,14 @@ export async function handleSimulate(
         });
       }
 
-      if (isNF) {
-        ctx.workerVerboseLog('[Worker] Using NFsim for simulation');
-
-        if (!model) throw new Error('Model missing for NFsim simulation');
-        if (!options) throw new Error('Options missing for NFsim simulation');
-
-        const validation = validateModelForNFsim(model);
-
-        if (validation.warnings && validation.warnings.length > 0) {
-          const warningMessages = validation.warnings.map((w) => w.message);
-          console.warn('[Worker] NFsim warnings:\n\u2022 ' + warningMessages.join('\n\u2022 '));
-          ctx.safePostMessage({
-            id: -1,
-            type: 'warning',
-            payload: {
-              message: `NFsim Warnings:\n\u2022 ${warningMessages.join('\n\u2022 ')}`,
-            },
-          });
-        }
-
-        if (!validation.valid) {
-          const errorMessages = validation.errors.map((e) => e.message);
-          throw new Error(
-            `Model incompatible with NFsim:\n\u2022 ${errorMessages.join('\n\u2022 ')}`,
-          );
-        }
-
-        ctx.safePostMessage({
-          id,
-          type: 'progress',
-          payload: { message: 'NFsim progress hook active' },
-        });
-
-        const nfOptions: NFsimSimulationOptions = {
-          t_end: options.t_end,
-          n_steps: options.n_steps,
-          seed: options.seed,
-          utl: options.utl,
-          gml: options.gml,
-          equilibrate: options.equilibrate,
-          includeSpeciesData: options.includeSpeciesData,
-          includeExpandedNetwork: options.includeExpandedNetwork,
-          timeoutMs: 300000,
-          requireRuntime: true,
-          verbose: true,
-        };
-
-        return await runNFsimSimulation(model, nfOptions, id);
-      } else {
-        ctx.workerVerboseLog(
-          `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`,
-        );
-        if (!model || !options) throw new Error('Model or options missing during simulate');
-        return await simulate(id, model, options, {
-          checkCancelled: () => ctx.ensureNotCancelled(id),
-          postMessage: (msg) => ctx.safePostMessage(msg),
-        });
-      }
+      ctx.workerVerboseLog(
+        `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`,
+      );
+      if (!model || !options) throw new Error('Model or options missing during simulate');
+      return await simulate(id, model, options, {
+        checkCancelled: () => ctx.ensureNotCancelled(id),
+        postMessage: (msg) => ctx.safePostMessage(msg),
+      });
     })();
 
     if (sharedOutput) {
