@@ -336,16 +336,16 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         {/* Removed redundant big warning panel as per request */}
       </div>
 
-      <div className="mt-4 flex flex-col gap-3 shrink-0 border-t border-slate-200 dark:border-slate-700 pt-4">
-        {/* Row 1: Actions & Simulation Controls */}
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          <div role="toolbar" aria-label="Editor actions" className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => setIsGalleryOpen(true)} className="h-9 px-3" aria-label="Browse example models">Models</Button>
+      <div className="mt-4 flex flex-col gap-3 shrink-0 border-t border-slate-200 dark:border-slate-700 pt-4 @container">
+        {/* Row 1: Model/IO group (left) + Execution group Parse/Run/Auto (right) */}
+        <div className="flex flex-wrap gap-2 items-center justify-between">
+          <div role="toolbar" aria-label="Editor actions" className="flex items-center gap-1.5 shrink-0">
+            <Button onClick={() => setIsGalleryOpen(true)} className="h-9 px-2.5 @[560px]:px-3 whitespace-nowrap shrink-0" aria-label="Browse example models">Models</Button>
             
             <Dropdown align="left" trigger={
-              <Button variant="subtle" className="h-9 px-3 inline-flex items-center gap-2" title="Load model" aria-label="Load model">
-                <UploadIcon className="w-4 h-4" />
-                <span className="hidden sm:inline">Load</span>
+              <Button variant="subtle" className="h-9 px-2.5 @[610px]:px-3 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="Load model" aria-label="Load model">
+                <UploadIcon className="w-4 h-4 shrink-0" />
+                <span className="hidden @[610px]:inline">Load</span>
               </Button>
             }>
               <DropdownItem onClick={() => fileInputRef.current?.click()}>Local file (BNGL / SBML)</DropdownItem>
@@ -353,9 +353,9 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
             </Dropdown>
 
             <Dropdown trigger={
-              <Button variant="subtle" className="h-9 px-3 inline-flex items-center gap-2" disabled={!modelExists && !code?.trim()} title="Export current model" aria-label="Export options">
+              <Button variant="subtle" className="h-9 px-2.5 @[560px]:px-3 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" disabled={!modelExists && !code?.trim()} title="Export current model" aria-label="Export options">
                 <span>Export</span>
-                <ChevronDownIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
+                <ChevronDownIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" />
               </Button>
             }>
               <DropdownItem onClick={() => onExportBNGL?.()} disabled={!code?.trim()}>Export BNGL</DropdownItem>
@@ -366,12 +366,14 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               <DropdownItem onClick={() => onExportODE?.()} disabled={!modelExists}>Export ODE</DropdownItem>
             </Dropdown>
 
-            <Button variant="subtle" onClick={() => onCodeChange(formatBNGLMini(code))} className="h-9 px-3" title="Format BNGL code" aria-label="Format BNGL code">
-              <span className="hidden md:inline">Format</span>
-              <span className="md:hidden">✨</span>
+            <Button variant="subtle" onClick={() => onCodeChange(formatBNGLMini(code))} className="h-9 px-2.5 @[620px]:px-3 whitespace-nowrap shrink-0 inline-flex items-center gap-1" title="Format BNGL code" aria-label="Format BNGL code">
+              <span className="hidden @[620px]:inline">Format</span>
+              <svg className="w-4 h-4 @[620px]:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 7h16" />
+                <path d="M8 12h12" />
+                <path d="M8 17h8" />
+              </svg>
             </Button>
-
-            <Button onClick={() => onParse()} variant="secondary" className="h-9 px-4 font-bold" title="Parse BNGL code" aria-label="Parse BNGL code">Parse</Button>
 
             <input
               type="file"
@@ -384,7 +386,8 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0 ml-auto">
+            <Button onClick={() => onParse()} variant="secondary" className="h-9 px-3 @[560px]:px-4 font-bold whitespace-nowrap shrink-0" title="Parse BNGL code" aria-label="Parse BNGL code">Parse</Button>
             <SimulationControls
               onRun={onSimulate}
               isSimulating={isSimulating}

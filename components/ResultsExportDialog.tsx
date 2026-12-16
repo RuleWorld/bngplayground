@@ -194,7 +194,7 @@ export const ResultsExportControl: React.FC<ResultsExportControlProps> = ({ desc
       <Button
         type="button"
         variant="secondary"
-        className={className}
+        className={`whitespace-nowrap shrink-0 ${className ?? ''}`}
         onClick={() => setIsOpen(true)}
         aria-haspopup="dialog"
         aria-label={`${label} ${descriptor.analysisType}`}

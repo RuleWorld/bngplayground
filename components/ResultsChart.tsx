@@ -764,67 +764,89 @@ export const ResultsChart: React.FC<ResultsChartProps & {
 
 
 
-      {/* Toolbar */}
-      <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="inline-flex gap-1 p-0.5 bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 rounded-md">
-            <button
-              className={`px-3 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:text-slate-100'}`}
-              onClick={() => setFilterMode('all')}
-              aria-pressed={filterMode === 'all'}
-            >
-              All
-            </button>
-            <button
-              className={`px-3 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:text-slate-100'}`}
-              onClick={() => setFilterMode('search')}
-              aria-pressed={filterMode === 'search'}
-            >
-              Search
-            </button>
-          </div>
-          {filterMode === 'search' && (
-            <input
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filter series..."
-              aria-label="Filter series"
-              className="ml-1 border border-slate-200 dark:border-slate-700 dark:border-slate-700 px-2 py-1 rounded text-xs bg-transparent dark:text-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
-            />
-          )}
-          
-          {/* Scale toggles */}
-          <div className="flex items-center gap-1 ml-2 pl-2 border-l border-slate-200 dark:border-slate-700 dark:border-slate-700">
-            <span className="text-xs text-slate-500 dark:text-slate-300 mr-1">Scale:</span>
-            <button
-              onClick={handleXScaleChange}
-              aria-pressed={xAxisScale === 'log'}
-              className={`px-2 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${xAxisScale === 'log' ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-              title="Toggle X-axis scale (resets zoom)"
-            >
-              X: {xAxisScale === 'log' ? 'Log' : 'Linear'}
-            </button>
-            <button
-              onClick={handleYScaleChange}
-              aria-pressed={yAxisScale === 'log'}
-              className={`px-2 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${yAxisScale === 'log' ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-              title="Toggle Y-axis scale (resets zoom)"
-            >
-              Y: {yAxisScale === 'log' ? 'Log' : 'Linear'}
-            </button>
-          </div>
-        </div>
+      {/* Toolbar: uses @container so buttons compact cleanly based on panel width, never wrapping mid-label */}
+      <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 shrink-0 @container">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="inline-flex gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md shrink-0">
+              <button
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                onClick={() => setFilterMode('all')}
+                aria-pressed={filterMode === 'all'}
+              >
+                All
+              </button>
+              <button
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                onClick={() => setFilterMode('search')}
+                aria-pressed={filterMode === 'search'}
+              >
+                Search
+              </button>
+            </div>
+            {filterMode === 'search' && (
+              <input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filter series..."
+                aria-label="Filter series"
+                className="w-28 @[540px]:w-36 border border-slate-200 dark:border-slate-700 px-2 py-1 rounded text-xs bg-transparent dark:text-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            )}
 
-        <div className="flex items-center gap-2">
-          {/* Reset View Button */}
-          <button
-            onClick={() => { setZoomHistory([]); setSelection(null); onVisibleSpeciesChange(new Set(speciesToPlot)); }}
-            className="px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400"
-          >
-            Reset View
-          </button>
+            {/* Scale toggles */}
+            <div className="flex items-center gap-1 pl-2 border-l border-slate-200 dark:border-slate-700 shrink-0">
+              <span className="hidden @[560px]:inline text-xs text-slate-500 dark:text-slate-300 mr-0.5 whitespace-nowrap">
+                Scale:
+              </span>
+              <button
+                onClick={handleXScaleChange}
+                aria-pressed={xAxisScale === 'log'}
+                className={`whitespace-nowrap shrink-0 px-2 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${xAxisScale === 'log' ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
+                title={`X-axis scale: ${xAxisScale === 'log' ? 'Log' : 'Linear'} (click to toggle; resets zoom)`}
+              >
+                X:{' '}
+                {xAxisScale === 'log' ? (
+                  'Log'
+                ) : (
+                  <>
+                    <span className="hidden @[480px]:inline">Linear</span>
+                    <span className="@[480px]:hidden">Lin</span>
+                  </>
+                )}
+              </button>
+              <button
+                onClick={handleYScaleChange}
+                aria-pressed={yAxisScale === 'log'}
+                className={`whitespace-nowrap shrink-0 px-2 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${yAxisScale === 'log' ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
+                title={`Y-axis scale: ${yAxisScale === 'log' ? 'Log' : 'Linear'} (click to toggle; resets zoom)`}
+              >
+                Y:{' '}
+                {yAxisScale === 'log' ? (
+                  'Log'
+                ) : (
+                  <>
+                    <span className="hidden @[480px]:inline">Linear</span>
+                    <span className="@[480px]:hidden">Lin</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
 
-          {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {/* Reset View Button */}
+            <button
+              onClick={() => { setZoomHistory([]); setSelection(null); onVisibleSpeciesChange(new Set(speciesToPlot)); }}
+              title="Reset zoom and visible series"
+              className="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400"
+            >
+              <span className="hidden @[520px]:inline">Reset View</span>
+              <span className="@[520px]:hidden">Reset</span>
+            </button>
+
+            {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-2.5 py-1.5 text-xs" />}
+          </div>
         </div>
       </div>
     </Card>
