@@ -307,7 +307,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
                   {validationWarnings.some(w => w.severity === 'error') ? 'Error' : `${validationWarnings.length} Warn`}
                 </span>
               )}
-              {loadedModelName && (
+              {loadedModelName && !activeWorkspaceTab && (
                 <span className="text-[10px] font-bold text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 truncate max-w-[120px]" title={loadedModelName}>
                   {loadedModelName}
                 </span>
@@ -336,20 +336,6 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         )}
 
 
-        {/* Workspace Tab Bar (shown when workspace tabs exist) */}
-        {workspaceTabs && workspaceTabs.length > 0 && onSelectWorkspaceTab && onCloseWorkspaceTab && (
-          <EditorTabBar
-            tabs={workspaceTabs}
-            activeTabId={activeWorkspaceTab?.id ?? null}
-            hasWritableWorkspace={Boolean(hasWritableWorkspace)}
-            onSelectTab={onSelectWorkspaceTab}
-            onCloseTab={onCloseWorkspaceTab}
-            onSaveNow={(tabId) => onSaveWorkspaceNow?.(tabId)}
-            onSaveScratchToProject={(tabId, targetPath) => onSaveScratchToProject?.(tabId, targetPath)}
-            onUnlockReadOnly={(tabId) => onUnlockReadOnlyTab?.(tabId)}
-          />
-        )}
-
         {/* Conflict Banner when external disk edits collide with unsaved local changes */}
         {activeWorkspaceTab?.conflict && (
           <ConflictBanner
@@ -360,38 +346,63 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           />
         )}
 
-        <div role="region" aria-label="Code editor" className="relative flex-1 min-h-[24rem] overflow-hidden">
-          {activeWorkspaceTab?.tooLarge ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-6 text-center text-sm text-slate-600 dark:text-slate-300">
-              <div className="font-semibold text-slate-800 dark:text-slate-100">
-                File too large for text editor ({((activeWorkspaceTab.sizeBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB)
-              </div>
-              <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Files over 5 MB are skipped automatically to keep the editor responsive.
-              </p>
-            </div>
-          ) : (
-            <MonacoEditor
-              key={activeWorkspaceTab ? 'workspace-monaco' : (editorResetKey ?? 0)}
-              modelUri={activeWorkspaceTab?.id}
-              language={activeWorkspaceTab?.language ?? 'bngl'}
-              readOnly={Boolean(activeWorkspaceTab?.readOnly)}
-              value={activeWorkspaceTab ? activeWorkspaceTab.content : code}
-              onChange={(value) => onCodeChange(value || '')}
-              markers={editorMarkers}
-              selection={selection}
-              lastResized={lastResized}
-              onSave={() => onSaveWorkspaceNow?.(activeWorkspaceTab?.id)}
-              onRun={async () => {
-                // Ctrl+Enter: parse first, then simulate with model-default options
-                const parsedModel = await onParse();
-                if (parsedModel) {
-                  const opts = getSimulationOptionsFromParsedModel(parsedModel, 'default');
-                  onSimulate(opts);
-                }
-              }}
+        {/* Unified Editor Surface: Tab Bar flush-attached above Monaco */}
+        <div
+          role="region"
+          aria-label="Code editor"
+          className={`relative flex flex-1 flex-col min-h-[24rem] overflow-hidden ${
+            workspaceTabs && workspaceTabs.length > 0
+              ? 'rounded-md border border-stone-300 dark:border-slate-700'
+              : ''
+          }`}
+        >
+          {workspaceTabs && workspaceTabs.length > 0 && onSelectWorkspaceTab && onCloseWorkspaceTab && (
+            <EditorTabBar
+              tabs={workspaceTabs}
+              activeTabId={activeWorkspaceTab?.id ?? null}
+              hasWritableWorkspace={Boolean(hasWritableWorkspace)}
+              onSelectTab={onSelectWorkspaceTab}
+              onCloseTab={onCloseWorkspaceTab}
+              onSaveNow={(tabId) => onSaveWorkspaceNow?.(tabId)}
+              onSaveScratchToProject={(tabId, targetPath) => onSaveScratchToProject?.(tabId, targetPath)}
+              onUnlockReadOnly={(tabId) => onUnlockReadOnlyTab?.(tabId)}
             />
           )}
+
+          <div className="relative flex-1 min-h-0 overflow-hidden">
+            {activeWorkspaceTab?.tooLarge ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 bg-slate-50 dark:bg-slate-800/50 p-6 text-center text-sm text-slate-600 dark:text-slate-300">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">
+                  File too large for text editor ({((activeWorkspaceTab.sizeBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB)
+                </div>
+                <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                  Files over 5 MB are skipped automatically to keep the editor responsive.
+                </p>
+              </div>
+            ) : (
+              <MonacoEditor
+                key={activeWorkspaceTab ? 'workspace-monaco' : (editorResetKey ?? 0)}
+                modelUri={activeWorkspaceTab?.id}
+                language={activeWorkspaceTab?.language ?? 'bngl'}
+                readOnly={Boolean(activeWorkspaceTab?.readOnly)}
+                borderless={Boolean(workspaceTabs && workspaceTabs.length > 0)}
+                value={activeWorkspaceTab ? activeWorkspaceTab.content : code}
+                onChange={(value) => onCodeChange(value || '')}
+                markers={editorMarkers}
+                selection={selection}
+                lastResized={lastResized}
+                onSave={() => onSaveWorkspaceNow?.(activeWorkspaceTab?.id)}
+                onRun={async () => {
+                  // Ctrl+Enter: parse first, then simulate with model-default options
+                  const parsedModel = await onParse();
+                  if (parsedModel) {
+                    const opts = getSimulationOptionsFromParsedModel(parsedModel, 'default');
+                    onSimulate(opts);
+                  }
+                }}
+              />
+            )}
+          </div>
         </div>
 
         {/* Collapsible Validation Detail handled by gutter mainly, strictly critical errors can persist if needed */}

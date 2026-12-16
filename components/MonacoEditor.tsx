@@ -11,6 +11,7 @@ interface MonacoEditorProps {
   language?: string;
   theme?: 'light' | 'dark';
   readOnly?: boolean;
+  borderless?: boolean;
   markers?: EditorMarker[];
   selection?: {
     startLineNumber: number;
@@ -70,6 +71,7 @@ export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   language = 'bngl',
   theme = 'light',
   readOnly = false,
+  borderless = false,
   markers = [],
   selection,
   lastResized,
@@ -661,7 +663,13 @@ useEffect(() => {
   monaco.editor.setModelMarkers(model, 'bngl-validation', markerData);
 }, [markers]);
 
-return <div ref={editorRef} className="w-full h-full border border-stone-300 dark:border-slate-700 rounded-md" aria-label="Code editor" />;
+return (
+  <div
+    ref={editorRef}
+    className={`w-full h-full ${borderless ? '' : 'border border-stone-300 dark:border-slate-700 rounded-md'}`}
+    aria-label="Code editor"
+  />
+);
 };
 
 export default MonacoEditor;

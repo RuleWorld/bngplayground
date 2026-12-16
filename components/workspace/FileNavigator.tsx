@@ -10,7 +10,57 @@ import type {
   WorkspaceSnapshot,
 } from '../../services/workspace/workspaceManager';
 import { Button } from '../ui/Button';
+import { Dropdown, DropdownItem } from '../ui/Dropdown';
 import { XIcon } from '../icons/XIcon';
+import { SettingsIcon } from '../icons/SettingsIcon';
+import { SearchIcon } from '../icons/SearchIcon';
+
+const FilePlusIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+    <path d="M12 18v-6" />
+    <path d="M9 15h6" />
+  </svg>
+);
+
+const FolderPlusIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    <path d="M12 11v6" />
+    <path d="M9 14h6" />
+  </svg>
+);
+
+const RefreshIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+    <path d="M21 3v6h-6" />
+  </svg>
+);
+
+const PencilIcon: React.FC<{ className?: string }> = ({ className = 'w-3 h-3' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </svg>
+);
+
+const TrashIcon: React.FC<{ className?: string }> = ({ className = 'w-3 h-3' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 6h18" />
+    <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+  </svg>
+);
+
+const MoreHorizontalIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+  </svg>
+);
 
 interface FileNavigatorProps {
   snapshot: WorkspaceSnapshot;
@@ -236,9 +286,18 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
             }}
           >
             {isDir ? (
-              <span className="w-3.5 text-center text-[10px] text-slate-400 shrink-0">
-                {isExpanded ? '▾' : '▸'}
-              </span>
+              <svg
+                className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 18l6-6-6-6" />
+              </svg>
             ) : (
               <span
                 className={`px-1 py-0.5 rounded text-[9px] font-bold tracking-tight shrink-0 ${badge?.colorClass ?? ''}`}
@@ -284,38 +343,41 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   <button
                     type="button"
                     title="New file in folder"
+                    aria-label="New file in folder"
                     onClick={() => {
                       if (!isExpanded) void onToggleDirectory(node.path);
                       setInlineCreate({ kind: 'file', parentDir: node.path });
                       setInlineCreateName('');
                     }}
-                    className="rounded px-1 text-[11px] text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
                   >
-                    +
+                    <FilePlusIcon className="w-3 h-3" />
                   </button>
                 )}
                 <button
                   type="button"
                   title="Rename"
+                  aria-label={`Rename ${node.name}`}
                   onClick={() => {
                     setRenamingPath(node.path);
                     setRenameValue(node.name);
                   }}
-                  className="rounded px-1 text-[10px] text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
                 >
-                  ✎
+                  <PencilIcon />
                 </button>
                 <button
                   type="button"
                   title="Delete"
+                  aria-label={`Delete ${node.name}`}
                   onClick={() => {
                     if (window.confirm(`Delete "${node.path}"? This cannot be undone.`)) {
                       void onDeleteEntry(node.path);
                     }
                   }}
-                  className="rounded px-1 text-[10px] text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                  className="rounded p-1 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
                 >
-                  ✕
+                  <TrashIcon />
                 </button>
               </div>
             )}
@@ -546,90 +608,104 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
       ) : (
         <>
           {/* Workspace Toolbar */}
-          <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-700 px-2 py-1.5 bg-slate-50/70 dark:bg-slate-800/40">
+          <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-700 px-2.5 py-1.5 bg-slate-50/70 dark:bg-slate-800/40">
             {!snapshot.workspace.readOnly && (
               <>
                 <button
                   type="button"
                   title="New BNGL file"
+                  aria-label="New file"
                   onClick={() => {
                     setInlineCreate({ kind: 'file', parentDir: '' });
                     setInlineCreateName('');
                   }}
-                  className="rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
                 >
-                  + File
+                  <FilePlusIcon />
+                  <span>File</span>
                 </button>
                 <button
                   type="button"
                   title="New folder"
+                  aria-label="New folder"
                   onClick={() => {
                     setInlineCreate({ kind: 'folder', parentDir: '' });
                     setInlineCreateName('');
                   }}
-                  className="rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
                 >
-                  + Folder
+                  <FolderPlusIcon />
+                  <span>Folder</span>
                 </button>
               </>
             )}
-            <button
-              type="button"
-              title="Refresh file tree"
-              onClick={() => void onRefreshTree()}
-              className="rounded px-1.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 ml-auto"
-            >
-              ↻
-            </button>
-            {snapshot.workspace.kind === 'opfs' && (
-              <>
-                <button
-                  type="button"
-                  title="Import ZIP into project"
-                  onClick={() => zipInputRef.current?.click()}
-                  className="rounded px-1.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700"
-                >
-                  Import
-                </button>
-                <button
-                  type="button"
-                  title="Export project as ZIP"
-                  onClick={() => void onExportZip()}
-                  className="rounded px-1.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700"
-                >
-                  ZIP
-                </button>
-                <input
-                  ref={zipInputRef}
-                  type="file"
-                  accept=".zip"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void onImportZip(file);
-                    e.target.value = '';
-                  }}
-                />
-              </>
-            )}
+            <div className="ml-auto flex items-center gap-0.5">
+              <button
+                type="button"
+                title="Refresh file tree"
+                aria-label="Refresh file tree"
+                onClick={() => void onRefreshTree()}
+                className="rounded p-1.5 text-slate-500 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+              >
+                <RefreshIcon />
+              </button>
+              {snapshot.workspace.kind === 'opfs' && (
+                <>
+                  <Dropdown
+                    align="right"
+                    trigger={
+                      <button
+                        type="button"
+                        title="Project archive actions"
+                        aria-label="Project archive actions"
+                        className="rounded p-1.5 text-slate-500 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                      >
+                        <MoreHorizontalIcon />
+                      </button>
+                    }
+                  >
+                    <DropdownItem onClick={() => zipInputRef.current?.click()}>
+                      Import ZIP into project…
+                    </DropdownItem>
+                    <DropdownItem onClick={() => void onExportZip()}>
+                      Export project as ZIP
+                    </DropdownItem>
+                  </Dropdown>
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void onImportZip(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </>
+              )}
+            </div>
           </div>
 
           {/* Filter Input + .bngl toggle + Settings toggle */}
-          <div className="px-2 py-1.5 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+          <div className="px-2.5 py-2 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
             <div className="flex items-center gap-1">
-              <input
-                type="text"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Filter files…"
-                className="flex-1 min-w-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
-              />
+              <div className="relative flex-1 min-w-0">
+                <SearchIcon className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="Filter files…"
+                  className="w-full rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 pl-7 pr-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+                />
+              </div>
               <button
                 type="button"
                 title="Show .bngl files only"
                 aria-pressed={bnglOnly}
                 onClick={() => setBnglOnly((prev) => !prev)}
-                className={`rounded border px-1.5 py-1 text-[10px] font-bold shrink-0 ${
+                className={`rounded border px-1.5 py-1 text-[10px] font-bold shrink-0 transition-colors ${
                   bnglOnly
                     ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
                     : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -640,15 +716,16 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
               <button
                 type="button"
                 title="Workspace & Autosave Settings"
+                aria-label="Workspace & Autosave Settings"
                 aria-pressed={showSettings}
                 onClick={() => setShowSettings((prev) => !prev)}
-                className={`rounded border px-1.5 py-1 text-[10px] shrink-0 ${
+                className={`rounded border p-1 shrink-0 transition-colors ${
                   showSettings
                     ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
                     : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                ⚙
+                <SettingsIcon className="w-3.5 h-3.5" />
               </button>
             </div>
 

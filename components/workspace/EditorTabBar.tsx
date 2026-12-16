@@ -100,7 +100,7 @@ export const EditorTabBar: React.FC<EditorTabBarProps> = ({
   };
 
   return (
-    <div className="flex flex-col border-b border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 rounded-t-md">
+    <div className="flex flex-col border-b border-stone-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70 shrink-0">
       <div className="flex items-center justify-between gap-2 px-1.5 py-1">
         {/* Scrollable Tabs */}
         <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1 scrollbar-none" role="tablist">
