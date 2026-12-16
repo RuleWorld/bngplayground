@@ -716,6 +716,9 @@ export async function bng3NodeParameterScan(
     t_end?: number;
     n_steps?: number;
     steadyState?: boolean;
+    values?: number[];
+    resetState?: boolean;
+    observableNames?: string[];
   },
 ): Promise<{
   mode: '1d' | '2d';
@@ -742,7 +745,9 @@ export async function bng3NodeParameterScan(
     return { name, values };
   };
 
-  const axis1 = buildAxis(params.parameter, params.start, params.end, params.steps, params.logarithmic);
+  const axis1: SessionParameterScanAxis = params.values && params.values.length > 0
+    ? { name: params.parameter, values: params.values }
+    : buildAxis(params.parameter, params.start, params.end, params.steps, params.logarithmic);
   const axes: SessionParameterScanAxis[] = [axis1];
   let axis2: SessionParameterScanAxis | undefined;
   if (params.parameter2 !== undefined && params.start2 !== undefined && params.end2 !== undefined && params.steps2 !== undefined) {
@@ -772,7 +777,8 @@ export async function bng3NodeParameterScan(
         t_end: params.t_end ?? 100,
         n_steps: params.n_steps ?? 50,
       },
-      reset_state: true,
+      reset_state: params.resetState ?? true,
+      ...(params.observableNames ? { observable_names: params.observableNames } : {}),
       ...(params.steadyState !== undefined ? { steady_state: params.steadyState } : {}),
     };
     const { response, buffers } = client.call<SessionParameterScanResponse>(req);

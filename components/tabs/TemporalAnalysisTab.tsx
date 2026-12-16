@@ -109,7 +109,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             events: firingLog.map((e) => ({ time: e.time, rule_index: e.reactionIndex })),
             num_time_bins: 20,
           },
-        }).catch(() => undefined);
+        });
       }
       const engine = await import('@bngplayground/engine');
       if (engine.analyzeReactionInformation) {

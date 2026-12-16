@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "b273769fa84d6734bd2640859a92b2cfc4fd19c6",
+  "bng3_commit": "237c9cad27c077abe73d2c96478b0863828c1222",
   "abi_version": 65536,
   "emsdk_version": "6.0.10-git",
   "ci_emsdk_pin": "4.0.4",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-16T23:09:38.745Z",
+  "built_at": "2026-12-16T23:12:58.059Z",
   "modules": {
     "bng3_finite": {
       "js": {
@@ -18,9 +18,9 @@
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "e077665cdfb2146b774322d160ff8bf0686ad2c47d107746bf3f83db356eda47",
-        "bytes": 4784437,
-        "gzip_bytes": 1437528
+        "sha256": "f4a64e3e4e5b08eb3118f1d82af96ff9d2c08588ef529a4ef1902c54d40cc85d",
+        "bytes": 4784459,
+        "gzip_bytes": 1437527
       },
       "capabilities": [
         "hello",
@@ -46,9 +46,9 @@
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "6986dc6844703e04d9981031b41d12c478aca09b6b54da72e6f1c39d130b2e54",
+        "sha256": "f72c48f3c1b7cfb28b947af6e7cbe10ef82c59e113c2293de4c80b4a8a1d277a",
         "bytes": 4124651,
-        "gzip_bytes": 1266674
+        "gzip_bytes": 1266679
       },
       "capabilities": [
         "hello",
@@ -60,15 +60,15 @@
     "bng3_interchange": {
       "js": {
         "path": "bng3_interchange.mjs",
-        "sha256": "f0108b8481b15f33acf183dcb800ded6ddcd89134e9bfe127bf99ad04d713888",
+        "sha256": "02b64b92508104703a5344ca924f919488d93a996c4e03dc33dc5d835c554570",
         "bytes": 37850,
         "gzip_bytes": 7129
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "0515d9bf0bcd333ebab1fb28d3e79ec8565ba7439b255229b4842a1dc9091d03",
-        "bytes": 5375213,
-        "gzip_bytes": 1611466
+        "sha256": "9a6a68e7f338164860d6a59caa49783c29720b7009c4647cd28df21a9f8a5c25",
+        "bytes": 5391698,
+        "gzip_bytes": 1616465
       },
       "capabilities": [
         "hello",
