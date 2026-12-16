@@ -177,7 +177,9 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         });
         return;
       } catch (err) {
-        console.warn('[PKPDTab] BNG3 NCA failed, falling back to basic trapezoidal calculation:', err);
+        setPkMetrics(null);
+        setError(err instanceof Error ? err.message : String(err));
+        return;
       }
     }
 

@@ -1,7 +1,3 @@
-import {
-    computeLNATimeCourse,
-    loadEvaluator,
-} from '@bngplayground/engine';
 import { bng3NodeAnalyze, bng3NodeSimulate, getBng3NodeProvenance } from '../bng3NodeClient.js';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { lnaAnalysisArgsSchema } from '../schemas/index.js';
@@ -34,7 +30,6 @@ import { structureError } from '../services/errors.js';
 export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('lna_analysis', lnaAnalysisArgsSchema, args);
-        await loadEvaluator();
 
         if (!parsedArgs.code || parsedArgs.code.trim() === '') {
             return createToolResult(structureError(
@@ -122,27 +117,35 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
         }
 
         // mode: time_course
-        const result = computeLNATimeCourse({
-            model: expanded,
-            reactions,
-            species: expanded.species,
+        const tcRes = await bng3NodeAnalyze<{
+            speciesNames: string[];
+            timePoints: number[];
+            means: number[][];
+            variances: number[][];
+            fano: number[][];
+        }>('lna', parsedArgs.code, {
             volume,
-            timeDependent: true,
+            time_course: true,
             t_end: parsedArgs.t_end!,
             n_steps: parsedArgs.n_steps ?? 100,
         });
 
+        const covariances = parsedArgs.include_covariance_matrix !== false
+            ? tcRes.variances.map((row) =>
+                row.map((v, i) => row.map((_, j) => (i === j ? v : 0))),
+            )
+            : undefined;
+
         return createToolResult({
             mode: 'time_course',
             volume,
-            speciesNames: result.speciesNames,
-            times: result.times,
-            means: result.means,
-            variances: result.variances,
+            speciesNames: tcRes.speciesNames,
+            times: tcRes.timePoints,
+            means: tcRes.means,
+            variances: tcRes.variances,
+            fano: tcRes.fano,
             provenance: await getBng3NodeProvenance(),
-            ...(parsedArgs.include_covariance_matrix !== false
-                ? { covariances: result.covariances }
-                : {}),
+            ...(covariances !== undefined ? { covariances } : {}),
         });
     } catch (error) {
         return createToolResult(structureError(error instanceof Error ? error : new Error(String(error), { cause: error })));

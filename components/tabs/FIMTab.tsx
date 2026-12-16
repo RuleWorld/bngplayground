@@ -165,25 +165,21 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         unidentifiableParameters?: string[];
       } | null = null;
       if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
-        try {
-          const { result: bng3Fim } = await bnglService.analyze<{
-            eigenvalues?: number[];
-            conditionNumber?: number;
-            regularizedConditionNumber?: number;
-            unidentifiableParameters?: string[];
-          }>('fim', {
-            bnglSource: source,
-            analysisOptions: {
-              parameter_names: selected,
-              observable_names: model.observables.map((o) => o.name),
-              ode_options: { t_end: config.t_end, n_steps: config.n_steps },
-              log_parameters: useLogParams,
-            },
-          }, { signal: c.signal });
-          bng3FimSummary = bng3Fim;
-        } catch {
-          // Proceed with cached BNG3 trajectory FIM computation below
-        }
+        const { result: bng3Fim } = await bnglService.analyze<{
+          eigenvalues?: number[];
+          conditionNumber?: number;
+          regularizedConditionNumber?: number;
+          unidentifiableParameters?: string[];
+        }>('fim', {
+          bnglSource: source,
+          analysisOptions: {
+            parameter_names: selected,
+            observable_names: model.observables.map((o) => o.name),
+            ode_options: { t_end: config.t_end, n_steps: config.n_steps },
+            log_parameters: useLogParams,
+          },
+        }, { signal: c.signal });
+        bng3FimSummary = bng3Fim;
       }
       const res = await computeFIM(model, selected, simOptions, c.signal, onProgress, true, useLogParams);
       if (bng3FimSummary && Array.isArray(bng3FimSummary.eigenvalues) && bng3FimSummary.eigenvalues.length > 0) {

@@ -3,7 +3,7 @@ import type { ToolArgs, ToolResult } from '../types/index.js';
 import { computeFimArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { bng3NodeAnalyze, bng3NodeSimulate } from '../bng3NodeClient.js';
+import { bng3NodeAnalyze, bng3NodeSimulate, getBng3NodeProvenance } from '../bng3NodeClient.js';
 
 export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>> {
     try {
@@ -32,7 +32,7 @@ export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>>
                 observable_names: model.observables.map((o) => o.name),
                 ode_options: { t_end: simOptions.t_end, n_steps: simOptions.n_steps },
                 log_parameters: parsedArgs.log_parameters ?? false,
-            }).catch(() => null),
+            }),
             computeFIM({
                 simulate: async (overrides) => {
                     const sim = await bng3NodeSimulate(parsedArgs.code, {
@@ -77,7 +77,7 @@ export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>>
             );
         }
 
-        return createToolResult({ fim: result, collinearity });
+        return createToolResult({ fim: result, collinearity, provenance: await getBng3NodeProvenance() });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);
