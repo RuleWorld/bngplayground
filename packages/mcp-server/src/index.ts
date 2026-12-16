@@ -1,12 +1,20 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { serveMcpStdio } from './stdio.js';
 
 const moduleFilename = fileURLToPath(import.meta.url);
 const moduleDirectory = dirname(moduleFilename);
-const isMain = import.meta.url === pathToFileURL(process.argv[1] ?? '').href
-  || process.env.MCP_SERVER_RUN === 'true';
+const isMain = (() => {
+  if (process.env.MCP_SERVER_RUN === 'true') return true;
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(moduleFilename) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+})();
 
 if (isMain) {
   // GUI-launched MCP clients may choose an unrelated working directory.

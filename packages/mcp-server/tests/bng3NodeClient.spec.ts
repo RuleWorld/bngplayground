@@ -35,7 +35,7 @@ end model`;
 describe('bng3NodeClient offline WASM compat layer', () => {
   it('loads and verifies pinned bng3-wasm-manifest.json in Node', async () => {
     const manifest = await loadPinnedMcpManifest();
-    expect(manifest.bng3_commit).toBe('237c9cad27c077abe73d2c96478b0863828c1222');
+    expect(manifest.bng3_commit).toBe('f4537ae8c815d7f9b30c6c6f65805a8e86ee2d3d');
     expect(manifest.abi_version).toBe(65536);
     expect(manifest.modules.bng3_finite?.js.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);

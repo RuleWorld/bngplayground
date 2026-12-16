@@ -411,6 +411,7 @@ export interface SessionRunActionsRequest {
   max_species?: number;
   max_reactions?: number;
   max_iterations?: number;
+  max_agg?: number;
 }
 
 export interface SessionResumeRequest {
@@ -455,6 +456,7 @@ export interface SessionParameterScanRequest {
   max_species?: number;
   max_reactions?: number;
   max_iterations?: number;
+  max_agg?: number;
 }
 
 export type SessionTextExportFormat =

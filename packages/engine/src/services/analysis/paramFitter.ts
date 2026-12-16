@@ -157,7 +157,11 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
         includeExpandedNetwork: false,
       });
 
-      if (simResult.truncated) {
+      const simAny = simResult as unknown as {
+        truncated?: boolean;
+        reachedRequestedEnd?: boolean;
+      };
+      if (simAny.truncated === true || simAny.reachedRequestedEnd === false) {
         return Infinity;
       }
 
@@ -316,7 +320,13 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
               includeExpandedNetwork: false,
             });
 
-            if (simResult.truncated) return Infinity;
+            const simAny = simResult as unknown as {
+              truncated?: boolean;
+              reachedRequestedEnd?: boolean;
+            };
+            if (simAny.truncated === true || simAny.reachedRequestedEnd === false) {
+              return Infinity;
+            }
 
             let sse = 0;
             const dataRows = simResult.data;
@@ -435,7 +445,11 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
       includeExpandedNetwork: false,
     });
 
-    if (finalSim.truncated) {
+    const finalSimAny = finalSim as unknown as {
+      truncated?: boolean;
+      reachedRequestedEnd?: boolean;
+    };
+    if (finalSimAny.truncated === true || finalSimAny.reachedRequestedEnd === false) {
       finalSse = Infinity;
     } else {
       const finalInterpRows = timePoints.map(t => interpolateRow(finalSim.data, t));
@@ -456,38 +470,38 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
         }
       }
 
-    if (constraints.length > 0) {
-      const obsMap = new Map<string, number[]>();
-      const allModelObs = model.observables.map(o => o.name);
-      const arrays: number[][] = new Array(allModelObs.length);
-      for (let j = 0; j < allModelObs.length; j++) {
-        const arr = new Array(finalInterpRows.length);
-        arrays[j] = arr;
-        obsMap.set(allModelObs[j], arr);
-      }
-      for (let i = 0; i < finalInterpRows.length; i++) {
-        const row = finalInterpRows[i];
+      if (constraints.length > 0) {
+        const obsMap = new Map<string, number[]>();
+        const allModelObs = model.observables.map(o => o.name);
+        const arrays: number[][] = new Array(allModelObs.length);
         for (let j = 0; j < allModelObs.length; j++) {
-          arrays[j][i] = row?.[allModelObs[j]] ?? 0;
+          const arr = new Array(finalInterpRows.length);
+          arrays[j] = arr;
+          obsMap.set(allModelObs[j], arr);
         }
+        for (let i = 0; i < finalInterpRows.length; i++) {
+          const row = finalInterpRows[i];
+          for (let j = 0; j < allModelObs.length; j++) {
+            arrays[j][i] = row?.[allModelObs[j]] ?? 0;
+          }
+        }
+        bpslResults = evaluateBPSL(constraints, timePoints, obsMap);
+        sse += bpslWeight * bpslResults.totalPenalty;
       }
-      bpslResults = evaluateBPSL(constraints, timePoints, obsMap);
-      sse += bpslWeight * bpslResults.totalPenalty;
-    }
 
-    if (regularization && regularization.type !== 'none') {
-      const regResult = computeRegularizationPenalty(
-        bestParams,
-        paramNames,
-        paramBounds.map(b => b.initial),
-        regularization,
-      );
-      regularizationPenalty = regResult.penalty;
-      regularizationPerParam = Object.fromEntries(regResult.perParameter);
-      sse += regResult.penalty;
-    }
+      if (regularization && regularization.type !== 'none') {
+        const regResult = computeRegularizationPenalty(
+          bestParams,
+          paramNames,
+          paramBounds.map(b => b.initial),
+          regularization,
+        );
+        regularizationPenalty = regResult.penalty;
+        regularizationPerParam = Object.fromEntries(regResult.perParameter);
+        sse += regResult.penalty;
+      }
 
-    finalSse = sse;
+      finalSse = sse;
     }
   } catch {
     /* keep nmResult.value */

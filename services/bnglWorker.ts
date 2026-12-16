@@ -28,7 +28,7 @@ import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, canReuseExpandedNetworkForOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
-import { assertSupportedSolver } from './legacySolverGuard';
+import { assertSupportedSolver, resolveSupportedFiniteSolver } from './legacySolverGuard';
 import {
   Bng3UnsupportedSbmlError,
   Bng3WorkerSessionManager,
@@ -233,15 +233,69 @@ const extractBnglSource = (
 const mapSolverOption = (
   solver?: SimulationOptions['solver'] | string,
   sparse?: boolean,
-): FinitePhaseOptions['solver'] => {
-  assertSupportedSolver(solver);
-  if (solver === 'cvode_sparse' || solver === 'cvode_spgmr' || sparse) return 'cvode_sparse';
-  if (solver === 'cvode_auto' || solver === 'cvode_jac' || solver === 'cvode') return 'cvode';
-  if (solver === 'rk4') return 'rk4';
-  if (solver === 'euler') return 'euler';
-  if (solver === 'auto' || solver === undefined) return 'auto';
-  return 'auto';
-};
+): FinitePhaseOptions['solver'] => resolveSupportedFiniteSolver(solver, sparse);
+
+function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGLModel {
+  const lines = netText.split(/\r?\n/);
+  let section: 'none' | 'species' | 'reactions' = 'none';
+  const speciesNamesByIdx = new Map<number, string>();
+  const species: BNGLModel['species'] = [];
+  const reactions: NonNullable<BNGLModel['reactions']> = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const lower = line.toLowerCase();
+    if (lower === 'begin species') { section = 'species'; continue; }
+    if (lower === 'end species' || lower === 'end reactions' || lower === 'end groups' || lower === 'end parameters') {
+      section = 'none';
+      continue;
+    }
+    if (lower === 'begin reactions') { section = 'reactions'; continue; }
+
+    if (section === 'species') {
+      const noComment = line.replace(/#.*$/, '').trim();
+      const parts = noComment.split(/\s+/);
+      if (parts.length >= 3) {
+        const idx = Number(parts[0]);
+        const name = parts[1];
+        const concRaw = Number(parts[2]);
+        if (Number.isFinite(idx) && name) {
+          speciesNamesByIdx.set(idx, name);
+          species.push({
+            name,
+            initialConcentration: Number.isFinite(concRaw) ? concRaw : 0,
+            initialExpression: parts.slice(2).join(' '),
+          });
+        }
+      }
+    } else if (section === 'reactions') {
+      const commentIdx = line.indexOf('#');
+      const ruleName = commentIdx >= 0 ? line.slice(commentIdx + 1).trim() : undefined;
+      const body = (commentIdx >= 0 ? line.slice(0, commentIdx) : line).trim();
+      const parts = body.split(/\s+/);
+      if (parts.length >= 4) {
+        const reactantIds = parts[1].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
+        const productIds = parts[2].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
+        const rate = parts.slice(3).join(' ');
+        const numericRate = Number(rate);
+        reactions.push({
+          reactants: reactantIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
+          products: productIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
+          rate,
+          rateConstant: Number.isFinite(numericRate) ? numericRate : 0,
+          ...(ruleName ? { name: ruleName } : {}),
+        });
+      }
+    }
+  }
+
+  return {
+    ...baseModel,
+    ...(species.length > 0 ? { species } : {}),
+    reactions,
+  };
+}
 
 const runWithPersistentSession = async (
   cachedModelId: number,
@@ -832,7 +886,17 @@ if (typeof ctx.addEventListener === 'function') {
           }
 
           // Delegate to appropriate simulator
+          const hasNfPhase = isNF || phases.some((ph) => {
+            const m = String(ph.method ?? '').toLowerCase();
+            return m === 'nf' || m === 'nfsim';
+          });
+
           const results: Bng3SimulationResults = await (async () => {
+            if (hasNfPhase && !bnglSource) {
+              throw new Error(
+                'NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.',
+              );
+            }
             if (isNF && !hasMixedMethods) {
               workerVerboseLog('[Worker] Using BNG3 bng3_nf for network-free simulation');
 
@@ -931,6 +995,9 @@ if (typeof ctx.addEventListener === 'function') {
                 ...(options.maxSteps !== undefined ? { maxSimSteps: options.maxSteps } : {}),
                 ...(options.maxSpecies !== undefined ? { maxSpecies: options.maxSpecies } : {}),
                 ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+                ...((options as SimulationOptions & { maxAgg?: number }).maxAgg !== undefined
+                  ? { maxAgg: (options as SimulationOptions & { maxAgg?: number }).maxAgg }
+                  : {}),
               };
 
               const finiteResults = cachedModelId !== undefined
@@ -1478,7 +1545,7 @@ if (typeof ctx.addEventListener === 'function') {
           // Call service
           const bnglSource = extractBnglSource(p, model);
           if (bnglSource) {
-            await generateNetworkWithBng3({
+            const netResp = await generateNetworkWithBng3({
               bnglSource,
               sourceName: model.name ?? 'inline.bngl',
               ...(mergedNetworkOptions.maxSpecies !== undefined
@@ -1494,6 +1561,31 @@ if (typeof ctx.addEventListener === 'function') {
                 ? { maxAgg: Number(mergedNetworkOptions.maxAgg) }
                 : {}),
             });
+            if (netResp.status === 'limit' || netResp.provenance?.truncated) {
+              throw new Error(
+                `Network generation budget exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ` +
+                `${netResp.species_count} species, ${netResp.reaction_count} reactions.`,
+              );
+            }
+            const netText = await exportTextWithBng3({
+              bnglSource,
+              sourceName: model.name ?? 'inline.bngl',
+              format: 'net',
+              generateNetwork: true,
+              ...(mergedNetworkOptions.maxSpecies !== undefined
+                ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) }
+                : {}),
+              ...(mergedNetworkOptions.maxReactions !== undefined
+                ? { maxReactions: Number(mergedNetworkOptions.maxReactions) }
+                : {}),
+              ...(mergedNetworkOptions.maxIter !== undefined
+                ? { maxIterations: Number(mergedNetworkOptions.maxIter) }
+                : {}),
+            });
+            const generatedModel = parseGeneratedNetIntoModel(modelWithOptions, netText);
+            const response: WorkerResponse = { id, type: 'generate_network_success', payload: generatedModel };
+            safePostMessage(response);
+            return;
           }
 
           const generatedModel = await generateExpandedNetworkService(
