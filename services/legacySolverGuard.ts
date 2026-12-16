@@ -26,11 +26,32 @@ export class LegacySolverError extends Error {
 }
 
 export function isRetiredLegacySolver(solver: string | undefined | null): solver is RetiredLegacySolver {
-  return typeof solver === 'string' && RETIRED_SOLVER_SET.has(solver);
+  return typeof solver === 'string' && RETIRED_SOLVER_SET.has(solver.trim().toLowerCase());
 }
 
 export function assertSupportedSolver(solver: string | undefined | null): void {
   if (isRetiredLegacySolver(solver)) {
-    throw new LegacySolverError(solver);
+    throw new LegacySolverError(solver.trim());
   }
+}
+
+export type SupportedFiniteSolver = 'auto' | 'cvode' | 'cvode_sparse' | 'rk4' | 'euler';
+
+export function resolveSupportedFiniteSolver(
+  solver?: string | null,
+  sparse?: boolean,
+): SupportedFiniteSolver {
+  assertSupportedSolver(solver);
+  if (solver === undefined || solver === null || solver.trim() === '') {
+    return sparse ? 'cvode_sparse' : 'auto';
+  }
+  const normalized = solver.trim().toLowerCase();
+  if (normalized === 'auto') return sparse ? 'cvode_sparse' : 'auto';
+  if (normalized === 'cvode_sparse' || normalized === 'cvode_spgmr') return 'cvode_sparse';
+  if (normalized === 'cvode' || normalized === 'cvode_auto' || normalized === 'cvode_jac') return 'cvode';
+  if (normalized === 'rk4') return 'rk4';
+  if (normalized === 'euler') return 'euler';
+  throw new Error(
+    `Unsupported ODE solver "${solver.trim()}". Supported solvers: auto, cvode, cvode_auto, cvode_jac, cvode_sparse, rk4, euler.`,
+  );
 }

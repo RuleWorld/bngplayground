@@ -999,6 +999,7 @@ export interface RunFiniteActionsParams {
   maxSpecies?: number;
   maxReactions?: number;
   maxIterations?: number;
+  maxAgg?: number;
 }
 
 function buildTerminalStateMaps(resp: NfRunResponse): {
@@ -1059,6 +1060,7 @@ export async function runFiniteActionsWithSession(
     ...(params.maxSpecies !== undefined ? { max_species: params.maxSpecies } : {}),
     ...(params.maxReactions !== undefined ? { max_reactions: params.maxReactions } : {}),
     ...(params.maxIterations !== undefined ? { max_iterations: params.maxIterations } : {}),
+    ...(params.maxAgg !== undefined ? { max_agg: params.maxAgg } : {}),
   });
 
   while (callResult.response.status === 'yield' && callResult.response.yield) {
@@ -1119,9 +1121,27 @@ export async function runFiniteActionsWithSession(
     }
 
     if (y.status === 'YIELD_INTERCHANGE_OP') {
-      throw new Error(
-        `Cross-module interchange yield '${y.action_name}' (${y.format}) is not enabled in PR-P1`,
-      );
+      const interClient = await getBng3Client('bng3_interchange', loadOptions);
+      const exportCall = interClient.bnglToExport({
+        bngl_source: y.bngl_source,
+        source_name: params.sourceName ?? 'inline.bngl',
+        format: y.format as Bng3InterchangeExportFormat,
+        ...(y.parameter_overrides ? { parameter_overrides: y.parameter_overrides } : {}),
+        ...(y.species_overrides ? { species_overrides: y.species_overrides } : {}),
+        ...(y.options ? { options: y.options } : {}),
+      });
+      if (!exportCall.response.ok || exportCall.response.status === 'failed' || exportCall.response.status === 'unsupported') {
+        throw new Error(formatBng3HostError(exportCall.response));
+      }
+      callResult = client.sessionResume({
+        session_handle: sessionHandle,
+        yield_id: y.yield_id,
+        ok: true,
+        completed: true,
+        truncated: false,
+        truncation_reason: null,
+      });
+      continue;
     }
 
     break;

@@ -334,11 +334,13 @@ export class BnglWorkerPool {
             console.error(`[Pool] Worker ${workerIdx} global error:`, err);
             const errorMsg = err instanceof Error ? err.message : (err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err));
             this.rejectAllPendingOnWorker(worker, new Error(`Worker global error: ${errorMsg}`));
+            this.replaceWorker(worker, workerIdx);
         });
 
         worker.addEventListener('messageerror', (event) => {
             console.error(`[Pool] Worker ${workerIdx} deserialization error:`, event.data);
             this.rejectAllPendingOnWorker(worker, new Error('Worker posted an unserializable message'));
+            this.replaceWorker(worker, workerIdx);
         });
 
         return worker;
@@ -407,6 +409,9 @@ export class BnglWorkerPool {
         assertSupportedSolver(options?.solver);
         if (signal?.aborted) {
             throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+        }
+        if (count <= 0) {
+            return [];
         }
         const desiredWorkers = Math.min(count, estimateSimulationWorkerCount(model, this.poolSize));
         if (this.workers.length < desiredWorkers) await this.initialize(desiredWorkers);

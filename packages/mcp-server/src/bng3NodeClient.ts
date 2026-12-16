@@ -444,6 +444,8 @@ export interface Bng3NodeSimResult {
   reachedRequestedEnd: boolean;
 }
 
+const finiteSimSessionCache = new Map<string, { client: Bng3NodeHostClient; sessionHandle: number }>();
+
 export async function bng3NodeSimulate(
   bnglSource: string,
   options: Bng3NodeSimOptions = {},
@@ -511,17 +513,98 @@ export async function bng3NodeSimulate(
   }
 
   const client = await getBng3NodeClient('bng3_finite');
-  const openResp = client.call<SessionOpenResponse>({
-    op: 'session_open',
-    bngl_source: bnglSource,
-    source_name: 'mcp.bngl',
-    ...(options.parameterOverrides ? { parameter_overrides: options.parameterOverrides } : {}),
-    ...(options.speciesOverrides ? { species_overrides: options.speciesOverrides } : {}),
-  }).response;
-  if (!openResp.ok || !openResp.session_handle) {
-    throw new Error(formatBng3Error(openResp));
+  const canReuseSession =
+    !options.authoredActions &&
+    !options.speciesOverrides &&
+    options.maxSpecies === undefined &&
+    options.maxReactions === undefined &&
+    options.maxIterations === undefined &&
+    options.maxAgg === undefined;
+
+  let sessionHandle = 0;
+  let ownsHandle = true;
+
+  if (canReuseSession) {
+    const cached = finiteSimSessionCache.get(bnglSource);
+    if (cached && cached.client === client) {
+      finiteSimSessionCache.delete(bnglSource);
+      finiteSimSessionCache.set(bnglSource, cached);
+      const updResp = client.call<Bng3HostResponseBase>({
+        op: 'session_update',
+        session_handle: cached.sessionHandle,
+        actions: [
+          { op: 'resetParameters', label: '__mcp_base' },
+          { op: 'resetConcentrations', label: '__mcp_base' },
+        ],
+        ...(options.parameterOverrides ? { parameter_overrides: options.parameterOverrides } : {}),
+      }).response;
+      if (updResp.ok) {
+        sessionHandle = cached.sessionHandle;
+        ownsHandle = false;
+      } else {
+        finiteSimSessionCache.delete(bnglSource);
+        try { client.releaseHandle(cached.sessionHandle); } catch { /* ignore */ }
+      }
+    }
   }
-  const sessionHandle = openResp.session_handle;
+
+  if (!sessionHandle) {
+    const openResp = client.call<SessionOpenResponse>({
+      op: 'session_open',
+      bngl_source: bnglSource,
+      source_name: 'mcp.bngl',
+      ...(canReuseSession ? {} : (options.parameterOverrides ? { parameter_overrides: options.parameterOverrides } : {})),
+      ...(options.speciesOverrides ? { species_overrides: options.speciesOverrides } : {}),
+    }).response;
+    if (!openResp.ok || !openResp.session_handle) {
+      throw new Error(formatBng3Error(openResp));
+    }
+    sessionHandle = openResp.session_handle;
+
+    if (canReuseSession) {
+      const saveParamResp = client.call<Bng3HostResponseBase>({
+        op: 'session_update',
+        session_handle: sessionHandle,
+        actions: [{ op: 'saveParameters', label: '__mcp_base' }],
+      }).response;
+      const netResp = saveParamResp.ok
+        ? client.call<SessionGenerateNetworkResponse>({
+            op: 'session_generate_network',
+            session_handle: sessionHandle,
+          }).response
+        : null;
+      const saveConcResp = netResp && netResp.ok && netResp.status !== 'limit'
+        ? client.call<Bng3HostResponseBase>({
+            op: 'session_update',
+            session_handle: sessionHandle,
+            actions: [
+              { op: 'saveConcentrations', label: '__mcp_base' },
+            ],
+            ...(options.parameterOverrides ? { parameter_overrides: options.parameterOverrides } : {}),
+          }).response
+        : null;
+      if (saveConcResp?.ok) {
+        if (finiteSimSessionCache.size >= 8) {
+          const oldest = finiteSimSessionCache.keys().next().value;
+          if (oldest !== undefined) {
+            const evicted = finiteSimSessionCache.get(oldest);
+            finiteSimSessionCache.delete(oldest);
+            if (evicted) {
+              try { evicted.client.releaseHandle(evicted.sessionHandle); } catch { /* ignore */ }
+            }
+          }
+        }
+        finiteSimSessionCache.set(bnglSource, { client, sessionHandle });
+        ownsHandle = false;
+      } else if (options.parameterOverrides) {
+        client.call({
+          op: 'session_update',
+          session_handle: sessionHandle,
+          parameter_overrides: options.parameterOverrides,
+        });
+      }
+    }
+  }
 
   try {
     const solverMap = (s?: string): FinitePhaseOptions['solver'] => {
@@ -560,11 +643,13 @@ export async function bng3NodeSimulate(
       include_species_data: options.includeSpeciesData ?? false,
       include_expanded_network: options.includeExpandedNetwork ?? false,
       ...(options.recordFirings !== undefined ? { record_firings: options.recordFirings } : {}),
-      ...(options.maxFiringEvents !== undefined ? { max_events: options.maxFiringEvents } : {}),
+      ...(options.maxFiringEvents !== undefined ? { max_firing_events: options.maxFiringEvents } : {}),
       ...(options.max_events !== undefined ? { max_events: options.max_events } : {}),
+      ...(options.max_steps !== undefined ? { max_sim_steps: options.max_steps } : {}),
       ...(options.maxSpecies !== undefined ? { max_species: options.maxSpecies } : {}),
       ...(options.maxReactions !== undefined ? { max_reactions: options.maxReactions } : {}),
       ...(options.maxIterations !== undefined ? { max_iterations: options.maxIterations } : {}),
+      ...(options.maxAgg !== undefined ? { max_agg: options.maxAgg } : {}),
     };
 
     let { response, buffers } = client.call<SessionRunActionsResponse>(runReq);
@@ -576,6 +661,31 @@ export async function bng3NodeSimulate(
         throw new Error('Exceeded maximum YIELD_NF_PHASE handoff cycles');
       }
       const y: ActionYield = response.yield;
+      if (y.status === 'YIELD_INTERCHANGE_OP') {
+        const interClient = await getBng3NodeClient('bng3_interchange');
+        const exportRes = interClient.call<BnglToExportResponse>({
+          op: 'bngl_to_export',
+          bngl_source: y.bngl_source,
+          source_name: 'mcp.bngl',
+          format: y.format as Bng3InterchangeExportFormat,
+          ...(y.parameter_overrides ? { parameter_overrides: y.parameter_overrides } : {}),
+          ...(y.species_overrides ? { species_overrides: y.species_overrides } : {}),
+          ...(y.options ? { options: y.options } : {}),
+        }).response;
+        if (!exportRes.ok || exportRes.status === 'failed' || exportRes.status === 'unsupported') {
+          throw new Error(formatBng3Error(exportRes));
+        }
+        ({ response, buffers } = client.call<SessionRunActionsResponse>({
+          op: 'session_resume',
+          session_handle: sessionHandle,
+          yield_id: y.yield_id,
+          ok: true,
+          completed: true,
+          truncated: false,
+          truncation_reason: null,
+        }));
+        continue;
+      }
       if (y.status !== 'YIELD_NF_PHASE') {
         break;
       }
@@ -693,8 +803,16 @@ export async function bng3NodeSimulate(
       diagnostics: response.diagnostics ?? [],
       reachedRequestedEnd: Boolean(response.reached_requested_end ?? !response.provenance.truncated),
     };
+  } catch (err) {
+    if (!ownsHandle) {
+      finiteSimSessionCache.delete(bnglSource);
+      ownsHandle = true;
+    }
+    throw err;
   } finally {
-    client.releaseHandle(sessionHandle);
+    if (ownsHandle) {
+      client.releaseHandle(sessionHandle);
+    }
   }
 }
 
@@ -766,7 +884,19 @@ export async function bng3NodeParameterScan(
   }
   const sessionHandle = openResp.session_handle;
 
+  const mapScanSolver = (s?: string): FinitePhaseOptions['solver'] | undefined => {
+    if (!s) return undefined;
+    const lower = s.trim().toLowerCase();
+    if (lower === 'cvode_auto' || lower === 'cvode_jac') return 'cvode';
+    if (lower === 'cvode_sparse' || lower === 'cvode_spgmr') return 'cvode_sparse';
+    if (lower === 'auto' || lower === 'cvode' || lower === 'rk4' || lower === 'euler') {
+      return lower;
+    }
+    throw new Error(`Unsupported solver '${s}' for parameter_scan`);
+  };
+
   try {
+    const mappedSolver = mapScanSolver(params.solver);
     const req: SessionParameterScanRequest = {
       op: 'session_parameter_scan',
       session_handle: sessionHandle,
@@ -774,6 +904,7 @@ export async function bng3NodeParameterScan(
       mode: 'one_phase',
       phase_options: {
         method: params.method ?? 'ode',
+        ...(mappedSolver ? { solver: mappedSolver } : {}),
         t_end: params.t_end ?? 100,
         n_steps: params.n_steps ?? 50,
       },
@@ -830,6 +961,93 @@ export async function bng3NodeParameterScan(
       parameter: params.parameter,
       observables,
       provenance: response.provenance,
+    };
+  } finally {
+    client.releaseHandle(sessionHandle);
+  }
+}
+
+export async function bng3NodeGenerateNetwork(
+  bnglSource: string,
+  options?: {
+    maxSpecies?: number;
+    maxReactions?: number;
+    maxIterations?: number;
+    maxAgg?: number;
+  },
+): Promise<{
+  speciesCount: number;
+  reactionCount: number;
+  speciesNames: string[];
+  netText: string;
+  provenance: Bng3Provenance;
+}> {
+  const client = await getBng3NodeClient('bng3_finite');
+  const openResp = client.call<SessionOpenResponse>({
+    op: 'session_open',
+    bngl_source: bnglSource,
+    source_name: 'mcp.bngl',
+  }).response;
+  if (!openResp.ok || !openResp.session_handle) {
+    throw new Error(formatBng3Error(openResp));
+  }
+  const sessionHandle = openResp.session_handle;
+  try {
+    const netResp = client.call<SessionGenerateNetworkResponse>({
+      op: 'session_generate_network',
+      session_handle: sessionHandle,
+      ...(options?.maxSpecies !== undefined ? { max_species: options.maxSpecies } : {}),
+      ...(options?.maxReactions !== undefined ? { max_reactions: options.maxReactions } : {}),
+      ...(options?.maxIterations !== undefined ? { max_iterations: options.maxIterations } : {}),
+      ...(options?.maxAgg !== undefined ? { max_agg: options.maxAgg } : {}),
+    }).response;
+    if (!netResp.ok) {
+      throw new Error(formatBng3Error(netResp));
+    }
+    if (netResp.status === 'limit' || netResp.provenance?.truncated) {
+      throw new Error(
+        `Network generation limit exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ` +
+        `generated ${netResp.species_count} species and ${netResp.reaction_count} reactions.`,
+      );
+    }
+    const { response: exportResp, buffers } = client.call<{
+      ok: boolean;
+      status: any;
+      text?: string;
+      buffers: any[];
+      error?: Bng3HostError;
+      diagnostics: any[];
+      provenance: Bng3Provenance;
+      op: string;
+      abi_version: number;
+      warnings: any[];
+    }>({
+      op: 'session_export_text',
+      session_handle: sessionHandle,
+      format: 'net',
+    });
+    if (!exportResp.ok) {
+      throw new Error(formatBng3Error(exportResp));
+    }
+    let netText = exportResp.text ?? '';
+    if (!netText) {
+      const txt = buffers.get('text');
+      if (typeof txt === 'string') netText = txt;
+      else {
+        for (const buf of buffers.values()) {
+          if (typeof buf === 'string') {
+            netText = buf;
+            break;
+          }
+        }
+      }
+    }
+    return {
+      speciesCount: netResp.species_count,
+      reactionCount: netResp.reaction_count,
+      speciesNames: netResp.species_names ?? [],
+      netText,
+      provenance: netResp.provenance,
     };
   } finally {
     client.releaseHandle(sessionHandle);

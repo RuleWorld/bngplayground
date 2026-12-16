@@ -27,7 +27,7 @@ import { mergeSimulationOptionsWithModelActionDefaults } from '../bnglWorker';
 import { applyParameterOverrides } from './applyParameterOverrides';
 import { isRecord } from './guards';
 import type { JobState } from './types';
-import { assertSupportedSolver } from '../legacySolverGuard';
+import { assertSupportedSolver, resolveSupportedFiniteSolver } from '../legacySolverGuard';
 import {
   runFiniteActionsWithBng3,
   runNfWithBng3,
@@ -263,6 +263,14 @@ export async function handleSimulate(
       }
     }
 
+    const hasNfPhase = isNF || phases.some((ph) => {
+      const m = String(ph.method ?? '').toLowerCase();
+      return m === 'nf' || m === 'nfsim';
+    });
+    if (hasNfPhase && !bnglSource) {
+      throw new Error('NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.');
+    }
+
     // Delegate to appropriate simulator
     const results: SimulationResults = await (async () => {
       if (isNF && !hasMixedMethods) {
@@ -300,7 +308,7 @@ export async function handleSimulate(
         const phaseOptions: FinitePhaseOptions | undefined = mode === 'one_phase'
           ? {
               method: effectiveMethod as FinitePhaseOptions['method'],
-              solver: (options.solver === 'cvode_sparse' ? 'cvode_sparse' : options.solver === 'rk4' ? 'rk4' : options.solver === 'cvode' ? 'cvode' : 'auto'),
+              solver: resolveSupportedFiniteSolver(options.solver, options.sparse),
               t_end: options.t_end ?? 100,
               n_steps: options.n_steps ?? 100,
               ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),

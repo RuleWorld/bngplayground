@@ -48,14 +48,18 @@ export async function handleSimulate(args: ToolArgs, signal?: AbortSignal): Prom
             atol: simulationOptions.atol,
             rtol: simulationOptions.rtol,
             max_steps: simulationOptions.maxSteps,
+            max_events: parsedArgs.max_events,
             seed: simulationOptions.seed,
             sparse: simulationOptions.sparse,
             includeSpeciesData,
             includeExpandedNetwork: false,
+            recordFirings: parsedArgs.record_firings,
+            maxFiringEvents: parsedArgs.max_firing_events,
             maxSpecies: parsedArgs.max_agents,
             maxReactions: parsedArgs.max_reactions,
             maxIterations: parsedArgs.max_iterations,
             maxAgg: parsedArgs.max_agg,
+            ...(parsedArgs.method === 'default' ? { authoredActions: true } : {}),
         });
         throwIfAborted(signal);
 
