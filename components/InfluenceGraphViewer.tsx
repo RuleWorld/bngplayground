@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { escapeXml } from '@bngplayground/engine';
+import { escapeXml } from '../services/historical';
 import { useTheme } from '../hooks/useTheme';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';

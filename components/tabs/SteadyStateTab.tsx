@@ -62,6 +62,7 @@ export const SteadyStateTab: React.FC<SteadyStateTabProps> = ({ model, results, 
   const handleRun = () => {
     onSimulate({
       method: 'ode',
+      solver: 'cvode',
       t_end: 2000,
       n_steps: 800,
       steadyState: true,

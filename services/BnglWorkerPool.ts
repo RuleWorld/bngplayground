@@ -8,6 +8,8 @@
 import { BNGLModel, SharedSimulationOutputDescriptor, SimulationOptions, SimulationResults, WorkerRequest, WorkerResponse } from '../types';
 import { toError } from './workerErrorUtils';
 import { materializeSimulationResult, type SimulationResultPayload } from './workerResultTransport';
+import { assertSupportedSolver } from './legacySolverGuard';
+import { getRegisteredModelSource } from './modelSourceRegistry';
 
 export interface SharedEnsembleResultsHandle {
     kind: 'shared';
@@ -213,10 +215,14 @@ export class BnglWorkerPool {
                 if (req) {
                     this.removePendingRequest(worker, id);
                     req.reject(err);
+                    if (/wasm|oom|out of memory|unreachable|trap|memory/i.test(err.message)) {
+                        this.replaceWorker(worker, workerIdx);
+                    }
                     return;
                 }
             }
             this.rejectAllPendingOnWorker(worker, err);
+            this.replaceWorker(worker, workerIdx);
             return;
         }
 
@@ -314,34 +320,52 @@ export class BnglWorkerPool {
         });
     }
 
+    private spawnWorkerAt(workerIdx: number): Worker {
+        const worker = new Worker(new URL('./bnglWorker.ts', import.meta.url), { type: 'module' });
+        this.pendingWorkerRequests.set(worker, new Map());
+
+        const responseHandler = (event: MessageEvent<WorkerResponse>) => {
+            this.dispatchWorkerResponse(worker, workerIdx, event);
+        };
+        this.workerResponseHandlers.set(worker, responseHandler);
+        worker.addEventListener('message', responseHandler);
+
+        worker.addEventListener('error', (err) => {
+            console.error(`[Pool] Worker ${workerIdx} global error:`, err);
+            const errorMsg = err instanceof Error ? err.message : (err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err));
+            this.rejectAllPendingOnWorker(worker, new Error(`Worker global error: ${errorMsg}`));
+        });
+
+        worker.addEventListener('messageerror', (event) => {
+            console.error(`[Pool] Worker ${workerIdx} deserialization error:`, event.data);
+            this.rejectAllPendingOnWorker(worker, new Error('Worker posted an unserializable message'));
+        });
+
+        return worker;
+    }
+
+    private replaceWorker(deadWorker: Worker, workerIdx: number): void {
+        if (this.workers[workerIdx] !== deadWorker) return;
+        const responseHandler = this.workerResponseHandlers.get(deadWorker);
+        if (responseHandler) {
+            deadWorker.removeEventListener('message', responseHandler);
+        }
+        this.pendingWorkerRequests.delete(deadWorker);
+        this.workerResponseHandlers.delete(deadWorker);
+        try {
+            deadWorker.terminate();
+        } catch {
+            // ignore terminate failure on dead worker
+        }
+        this.workers[workerIdx] = this.spawnWorkerAt(workerIdx);
+    }
+
     async initialize(workerCount = this.poolSize): Promise<void> {
         const targetWorkerCount = Math.max(1, Math.min(this.poolSize, Math.floor(workerCount)));
         if (this.workers.length >= targetWorkerCount) return;
 
         for (let i = this.workers.length; i < targetWorkerCount; i++) {
-            // Use the same worker as BnglService
-            const worker = new Worker(new URL('./bnglWorker.ts', import.meta.url), { type: 'module' });
-            this.pendingWorkerRequests.set(worker, new Map());
-
-            const responseHandler = (event: MessageEvent<WorkerResponse>) => {
-                this.dispatchWorkerResponse(worker, i, event);
-            };
-            this.workerResponseHandlers.set(worker, responseHandler);
-            worker.addEventListener('message', responseHandler);
-            
-            // Add global error handler to catch worker crashes
-            worker.addEventListener('error', (err) => {
-                console.error(`[Pool] Worker ${i} global error:`, err);
-                const errorMsg = err instanceof Error ? err.message : (err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err));
-                this.rejectAllPendingOnWorker(worker, new Error(`Worker global error: ${errorMsg}`));
-            });
-
-            // Add global messageerror handler to catch deserialization/serialization failures
-            worker.addEventListener('messageerror', (event) => {
-                console.error(`[Pool] Worker ${i} deserialization error:`, event.data);
-                this.rejectAllPendingOnWorker(worker, new Error('Worker posted an unserializable message'));
-            });
-            this.workers.push(worker);
+            this.workers.push(this.spawnWorkerAt(i));
         }
         this.isInitialized = true;
     }
@@ -350,6 +374,7 @@ export class BnglWorkerPool {
      * Run a single simulation on a specific worker or the next available one.
      */
     async simulate(model: BNGLModel, options: SimulationOptions, workerIdx?: number): Promise<SimulationResults> {
+        assertSupportedSolver(options?.solver);
         if (!this.isInitialized) await this.initialize(1);
 
         const idx = workerIdx ?? (this.nextWorkerIdx++ % this.workers.length);
@@ -376,8 +401,13 @@ export class BnglWorkerPool {
         model: BNGLModel,
         options: SimulationOptions,
         count: number,
-        onProgress?: (index: number) => void
+        onProgress?: (index: number) => void,
+        signal?: AbortSignal,
     ): Promise<SimulationResults[] | SharedEnsembleResultsHandle> {
+        assertSupportedSolver(options?.solver);
+        if (signal?.aborted) {
+            throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+        }
         const desiredWorkers = Math.min(count, estimateSimulationWorkerCount(model, this.poolSize));
         if (this.workers.length < desiredWorkers) await this.initialize(desiredWorkers);
         const workers = this.workers.slice(0, desiredWorkers);
@@ -411,7 +441,9 @@ export class BnglWorkerPool {
                     const result = await this.simulateCachedOnWorker(
                         workers[taskIdx],
                         modelIds[taskIdx],
-                        { ...options, seed: taskIdx }
+                        { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
+                        undefined,
+                        signal,
                     );
                     initialResults[taskIdx] = result;
                     completed++;
@@ -450,15 +482,21 @@ export class BnglWorkerPool {
                 await this.runBoundedEnsembleTasks(workers, count, initialWaveCount, async (workerIdx, taskIdx) => {
                     const worker = workers[workerIdx];
                     const modelId = modelIds[workerIdx];
-                    await this.simulateCachedOnWorkerShared(worker, modelId, { ...options, seed: taskIdx }, {
-                        slot: taskIdx,
-                        runCount: shared.runCount,
-                        rowCount: shared.rowCount,
-                        columnCount: shared.columnCount,
-                        headers: shared.headers,
-                        valuesBuffer: shared.values.buffer as SharedArrayBuffer,
-                        completionBuffer: shared.completion.buffer as SharedArrayBuffer
-                    });
+                    await this.simulateCachedOnWorkerShared(
+                        worker,
+                        modelId,
+                        { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
+                        {
+                            slot: taskIdx,
+                            runCount: shared.runCount,
+                            rowCount: shared.rowCount,
+                            columnCount: shared.columnCount,
+                            headers: shared.headers,
+                            valuesBuffer: shared.values.buffer as SharedArrayBuffer,
+                            completionBuffer: shared.completion.buffer as SharedArrayBuffer
+                        },
+                        signal,
+                    );
                     completed++;
                     onProgress?.(completed);
                 });
@@ -475,7 +513,13 @@ export class BnglWorkerPool {
                 const worker = workers[workerIdx];
                 const modelId = modelIds[workerIdx];
 
-                const res = await this.simulateCachedOnWorker(worker, modelId, { ...options, seed: taskIdx });
+                const res = await this.simulateCachedOnWorker(
+                    worker,
+                    modelId,
+                    { ...options, seed: options.seed !== undefined ? options.seed + taskIdx : taskIdx },
+                    undefined,
+                    signal,
+                );
                 results[taskIdx] = res;
                 completed++;
                 onProgress?.(completed);
@@ -483,7 +527,11 @@ export class BnglWorkerPool {
 
             return results;
         } finally {
-            await Promise.all(workers.map((w, i) => this.releaseModelOnWorker(w, modelIds[i])));
+            if (signal?.aborted) {
+                workers.forEach((w, idx) => this.replaceWorker(w, idx));
+            } else {
+                await Promise.all(workers.map((w, i) => this.releaseModelOnWorker(w, modelIds[i]).catch(() => undefined)));
+            }
         }
     }
 
@@ -495,6 +543,7 @@ export class BnglWorkerPool {
         signal?: AbortSignal,
         onProgress?: (completed: number) => void,
     ): Promise<SimulationResults[]> {
+        assertSupportedSolver(options?.solver);
         if (overrides.length === 0) return [];
         const workerCount = Math.min(overrides.length, estimateSimulationWorkerCount(model, this.poolSize));
         if (this.workers.length < workerCount) await this.initialize(workerCount);
@@ -564,9 +613,14 @@ export class BnglWorkerPool {
     }
 
     private prepareModelOnWorker(worker: Worker, model: BNGLModel): Promise<number> {
+        const source = getRegisteredModelSource(model);
         return this.requestOnWorker(
             worker,
-            (messageId) => ({ id: messageId, type: 'cache_model', payload: { model } }),
+            (messageId) => ({
+                id: messageId,
+                type: 'cache_model',
+                payload: (source !== undefined ? { model, source } : { model }) as unknown as { model: BNGLModel },
+            }),
             'cache_model_success',
             'cache_model_error',
             'Failed to cache model',
@@ -598,7 +652,8 @@ export class BnglWorkerPool {
         worker: Worker,
         modelId: number,
         options: SimulationOptions,
-        sharedOutput: SharedSimulationOutputDescriptor
+        sharedOutput: SharedSimulationOutputDescriptor,
+        signal?: AbortSignal,
     ): Promise<void> {
         return this.requestOnWorker(
             worker,
@@ -610,7 +665,9 @@ export class BnglWorkerPool {
             'simulate_shared_success',
             'simulate_error',
             'Simulation failed',
-            () => undefined
+            () => undefined,
+            'simulate_error',
+            signal,
         );
     }
 

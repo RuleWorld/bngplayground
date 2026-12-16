@@ -796,4 +796,25 @@ describe('BnglWorkerPool class', () => {
         expect(mockWorkerInsts.every(worker => worker.releaseWhileActive === false)).toBe(true);
         expect(mockWorkerInsts.every(worker => worker.activeSimulations === 0)).toBe(true);
     });
+
+    it('respawns crashed workers after fatal worker_internal_error so subsequent runs succeed', async () => {
+        const pool = new BnglWorkerPool(1);
+        await pool.initialize();
+        const deadWorker = mockWorkerInsts[0];
+
+        const firstPromise = pool.simulate({} as any, {} as any);
+        await new Promise(r => setTimeout(r, 0));
+        deadWorker.trigger({ id: -1, type: 'worker_internal_error', payload: { message: 'Fatal WASM trap' } });
+        await expect(firstPromise).rejects.toThrow(/Fatal WASM trap/);
+        expect(deadWorker.terminate).toHaveBeenCalled();
+        expect(mockWorkerInsts.length).toBe(2);
+
+        const freshWorker = mockWorkerInsts[1];
+        const nextPromise = pool.simulate({} as any, {} as any);
+        await new Promise(r => setTimeout(r, 0));
+        const nextId = freshWorker.postMessage.mock.calls[0][0].id;
+        freshWorker.trigger({ id: nextId, type: 'simulate_success', payload: { headers: ['time'], data: [{ time: 0 }] } });
+        await expect(nextPromise).resolves.toEqual({ headers: ['time'], data: [{ time: 0 }] });
+        pool.terminate();
+    });
 });

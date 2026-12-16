@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { gdatFromResults } from '@bngplayground/engine';
+import { gdatFromResults } from './historical';
 import type {
   SimulationOptions,
   SimulationResults,
