@@ -919,4 +919,78 @@ end model`;
 
     expect(engine.generateExpandedNetwork).toHaveBeenCalledTimes(2);
   });
+
+  it('routes atomize, bng3_interchange_export, JSON graphs, and analyse_network through BNG3 WASMs', async () => {
+    const BNG_SOURCE = `begin model
+begin parameters
+  kf 0.1
+  kr 0.01
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+end molecule types
+begin seed species
+  A(b) 100
+  B(a) 50
+end seed species
+begin observables
+  Molecules BoundAB A(b!1).B(a!1)
+end observables
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1) kf, kr
+end reaction rules
+end model`;
+    const getMsg = (msgId: number) =>
+      mockPostMessage.mock.calls.map((c: any[]) => c[0]).find((m: any) => m?.id === msgId);
+
+    await sendAndWait(401, 'bng3_interchange_export', {
+      source: BNG_SOURCE,
+      format: 'sbml',
+    }, 'bng3_interchange_export_success');
+    const sbmlXml = (getMsg(401).payload as { text: string }).text;
+    expect(sbmlXml).toContain('<sbml');
+
+    await sendAndWait(402, 'bng3_interchange_export', {
+      source: BNG_SOURCE,
+      format: 'omex',
+    }, 'bng3_interchange_export_success');
+    expect((getMsg(402).payload as { files: Array<{ path: string }> }).files.map((f) => f.path)).toContain('experiment.sedml');
+
+    await sendAndWait(403, 'atomize', sbmlXml, 'atomize_success');
+    expect((getMsg(403).payload as { success: boolean; bngl: string }).success).toBe(true);
+    expect((getMsg(403).payload as { bngl: string }).bngl).toContain('begin reaction rules');
+
+    const compSbml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true"><model id="m"/></sbml>`;
+    await sendAndWait(404, 'atomize', compSbml, 'atomize_success');
+    expect(getMsg(404).payload).toMatchObject({
+      success: false,
+      code: 'UNSUPPORTED_SBML_PACKAGE',
+      unsupportedPackages: ['comp'],
+      nativeRouteHint: 'bionetgen.from_sbml()',
+    });
+
+    await sendAndWait(405, 'bng3_export_text', {
+      source: BNG_SOURCE,
+      format: 'contactmap',
+      outputFormat: 'json',
+    }, 'bng3_export_text_success');
+    expect(JSON.parse((getMsg(405).payload as { text: string }).text).nodes.length).toBeGreaterThan(0);
+
+    await sendAndWait(406, 'bng3_export_text', {
+      source: BNG_SOURCE,
+      format: 'rinf',
+      outputFormat: 'json',
+    }, 'bng3_export_text_success');
+    expect(Array.isArray(JSON.parse((getMsg(406).payload as { text: string }).text).nodes)).toBe(true);
+
+    await sendAndWait(407, 'analyse_network', {
+      graphType: 'species',
+      nodeLabels: ['A', 'B', 'C'],
+      edges: [{ from: 0, to: 1 }, { from: 1, to: 2 }],
+      directed: true,
+    }, 'analyse_network_success');
+    expect((getMsg(407).payload as { nodeCount: number; edgeCount: number }).nodeCount).toBe(3);
+    expect((getMsg(407).payload as { edgeCount: number }).edgeCount).toBe(2);
+  });
 });

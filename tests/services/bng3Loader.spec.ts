@@ -13,6 +13,10 @@ import {
   parameterScanWithBng3,
   exportTextWithBng3,
   runNfWithBng3,
+  sbmlToBnglWithBng3,
+  bnglToExportWithBng3,
+  analyzeWithBng3,
+  Bng3UnsupportedSbmlError,
 } from '../../services/bng3Loader';
 
 const SIMPLE_BNGL = `begin model
@@ -42,6 +46,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
   afterEach(() => {
     setBng3ModuleFactoryOverride('bng3_finite', null);
     setBng3ModuleFactoryOverride('bng3_nf', null);
+    setBng3ModuleFactoryOverride('bng3_interchange', null);
     setBng3Manifest(null);
     resetBng3Loaders();
   });
@@ -166,5 +171,53 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     expect(nf.provenance?.network_free).toBe(true);
     expect(nf.provenance?.xml_bypassed).toBe(true);
     expect(nf.provenance?.fallback_used).toBe(false);
+  });
+
+  it('verifies bng3_interchange manifest + executes export, SBML round-trip, unsupported SBML refusal, JSON graphs, and analyze ops', async () => {
+    const manifest = getPinnedBng3Manifest();
+    expect(manifest.modules.bng3_interchange?.js.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(manifest.modules.bng3_interchange?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const cmJson = await exportTextWithBng3({
+      bnglSource: SIMPLE_BNGL,
+      format: 'contactmap',
+      outputFormat: 'json',
+    });
+    const cm = JSON.parse(cmJson);
+    expect(Array.isArray(cm.nodes)).toBe(true);
+    expect(Array.isArray(cm.edges)).toBe(true);
+
+    const sbmlExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'sbml' });
+    expect(sbmlExport.text).toContain('<sbml');
+
+    const omexExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'omex' });
+    expect(omexExport.files.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['manifest.xml', 'model.bngl', 'experiment.sedml']),
+    );
+
+    const imported = await sbmlToBnglWithBng3({ sbmlXml: sbmlExport.text, atomize: false });
+    expect(imported.bnglSource).toContain('begin model');
+    expect(imported.bnglSource).toContain('begin reaction rules');
+
+    const compSbml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true"><model id="m"/></sbml>`;
+    await expect(sbmlToBnglWithBng3({ sbmlXml: compSbml })).rejects.toMatchObject({
+      name: 'Bng3UnsupportedSbmlError',
+      code: 'UNSUPPORTED_SBML_PACKAGE',
+      nativeRouteHint: 'bionetgen.from_sbml()',
+      unsupportedPackages: ['comp'],
+    });
+    expect(Bng3UnsupportedSbmlError).toBeTypeOf('function');
+
+    const crnt = await analyzeWithBng3({ analysis: 'crnt', bnglSource: SIMPLE_BNGL });
+    expect(crnt.result.deficiency).toBe(0);
+
+    const metrics = await analyzeWithBng3({ analysis: 'network_metrics', bnglSource: SIMPLE_BNGL });
+    expect(metrics.result.numNodes).toBeGreaterThanOrEqual(3);
+
+    const nca = await analyzeWithBng3({
+      analysis: 'nca',
+      options: { times: [0, 1, 2, 4, 8], concentrations: [10, 8, 5, 2, 0.5], dose: 10 },
+    });
+    expect(nca.result.cmax).toBe(10);
   });
 });

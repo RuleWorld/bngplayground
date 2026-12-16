@@ -23,14 +23,17 @@ import {
   parseBNGLWithANTLR,
   CVODESolver
 } from '@bngplayground/engine';
-import { analyseGraph } from './igraphLoader';
+import { tsAnalyseGraph } from './tsNetworkAnalysis';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides, canReuseExpandedNetworkForOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
 import { assertSupportedSolver } from './legacySolverGuard';
 import {
+  Bng3UnsupportedSbmlError,
   Bng3WorkerSessionManager,
+  analyzeWithBng3,
+  bnglToExportWithBng3,
   evalObservableWithBng3,
   exportTextWithBng3,
   formatBng3HostError,
@@ -41,7 +44,10 @@ import {
   runFiniteActionsWithBng3,
   runFiniteActionsWithSession,
   runNfWithBng3,
+  sbmlToBnglWithBng3,
   validateBnglWithBng3,
+  type Bng3AnalysisKind,
+  type Bng3InterchangeExportFormat,
   type Bng3SimulationResults,
   type FinitePhaseOptions,
   type SessionParameterScanAxis,
@@ -597,20 +603,60 @@ if (typeof ctx.addEventListener === 'function') {
       workerVerboseLog(`[Worker] Received atomize request ${id}`);
       registerJob(id);
       try {
-        const { Atomizer } = await import('../src/lib/atomizer');
-        const sbml = typeof payload === 'string' ? payload : '';
-        const atomizer = new Atomizer();
-        workerVerboseLog('[Worker] Initializing atomizer...');
-        await atomizer.initialize();
-        workerVerboseLog('[Worker] Starting atomization...');
-        const result = await atomizer.atomize(sbml);
-        workerVerboseLog('[Worker] Atomization complete', id, 'success=', result.success);
-        const response: WorkerResponse = { id, type: 'atomize_success', payload: result };
+        const rawPayload = payload as unknown;
+        const sbmlXml = typeof rawPayload === 'string'
+          ? rawPayload
+          : (isRecord(rawPayload) && typeof rawPayload.sbmlXml === 'string' ? rawPayload.sbmlXml : '');
+        const atomizeOpt = isRecord(rawPayload) && typeof rawPayload.atomize === 'boolean'
+          ? rawPayload.atomize
+          : false;
+        const sourceName = isRecord(rawPayload) && typeof rawPayload.sourceName === 'string'
+          ? rawPayload.sourceName
+          : 'model.sbml';
+
+        if (!sbmlXml.trim()) {
+          throw new Error('SBML XML input is empty');
+        }
+
+        const imported = await sbmlToBnglWithBng3({
+          sbmlXml,
+          atomize: atomizeOpt,
+          sourceName,
+        });
+        const response: WorkerResponse = {
+          id,
+          type: 'atomize_success',
+          payload: {
+            success: true,
+            bngl: imported.bnglSource,
+            warnings: imported.warnings,
+            diagnostics: imported.diagnostics,
+            provenance: imported.provenance,
+          } as unknown as import('../types').AtomizerResult,
+        };
         ctx.postMessage(response);
       } catch (error) {
-        console.error('[Worker] Atomize error for job', id, error);
-        const response: WorkerResponse = { id, type: 'atomize_error', payload: serializeError(error) };
-        ctx.postMessage(response);
+        if (error instanceof Bng3UnsupportedSbmlError) {
+          const response: WorkerResponse = {
+            id,
+            type: 'atomize_success',
+            payload: {
+              success: false,
+              bngl: '',
+              error: error.message,
+              code: error.code,
+              status: error.status,
+              unsupportedPackages: error.unsupportedPackages,
+              nativeRouteHint: error.nativeRouteHint,
+              diagnostics: error.diagnostics,
+            } as unknown as import('../types').AtomizerResult,
+          };
+          ctx.postMessage(response);
+        } else {
+          console.error('[Worker] Atomize error for job', id, error);
+          const response: WorkerResponse = { id, type: 'atomize_error', payload: serializeError(error) };
+          ctx.postMessage(response);
+        }
       } finally {
         markJobComplete(id);
       }
@@ -1276,14 +1322,88 @@ if (typeof ctx.addEventListener === 'function') {
         const bnglSource = extractBnglSource(p, undefined, modelId);
         if (!bnglSource) throw new Error('bng3_export_text requires original BNGL source');
         const format = String(p.format ?? 'bngl') as SessionTextExportFormat;
+        const outputFormat = p.outputFormat === 'json' || p.outputFormat === 'gml'
+          ? p.outputFormat
+          : undefined;
+        const parameterOverrides = isRecord(p.parameterOverrides)
+          ? (p.parameterOverrides as Record<string, number>)
+          : undefined;
         const text = await exportTextWithBng3({
           bnglSource,
           sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'inline.bngl',
           format,
+          ...(outputFormat ? { outputFormat } : {}),
+          ...(parameterOverrides ? { parameterOverrides } : {}),
         });
         safePostMessage({ id, type: 'bng3_export_text_success', payload: { format, text } });
       } catch (error) {
         safePostMessage({ id, type: 'bng3_export_text_error', payload: serializeError(error) });
+      } finally {
+        markJobComplete(id);
+      }
+      return;
+    }
+
+    if ((type as string) === 'bng3_interchange_export') {
+      registerJob(id);
+      try {
+        if (!isRecord(payload)) throw new Error('bng3_interchange_export payload missing');
+        const p = payload as Record<string, unknown>;
+        const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
+        const bnglSource = extractBnglSource(p, undefined, modelId);
+        if (!bnglSource) throw new Error('bng3_interchange_export requires original BNGL source');
+        const format = String(p.format ?? 'sbml') as Bng3InterchangeExportFormat;
+        const result = await bnglToExportWithBng3({
+          bnglSource,
+          sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'model.bngl',
+          format,
+          parameterOverrides: isRecord(p.parameterOverrides)
+            ? (p.parameterOverrides as Record<string, number>)
+            : undefined,
+          speciesOverrides: isRecord(p.speciesOverrides)
+            ? (p.speciesOverrides as Record<string, number>)
+            : undefined,
+          compartmentOverrides: isRecord(p.compartmentOverrides)
+            ? (p.compartmentOverrides as Record<string, number>)
+            : undefined,
+          options: isRecord(p.options) ? p.options : undefined,
+        });
+        safePostMessage({ id, type: 'bng3_interchange_export_success', payload: result });
+      } catch (error) {
+        safePostMessage({ id, type: 'bng3_interchange_export_error', payload: serializeError(error) });
+      } finally {
+        markJobComplete(id);
+      }
+      return;
+    }
+
+    if ((type as string) === 'bng3_analyze') {
+      registerJob(id);
+      try {
+        if (!isRecord(payload)) throw new Error('bng3_analyze payload missing');
+        const p = payload as Record<string, unknown>;
+        const analysis = String(p.analysis ?? '') as Bng3AnalysisKind | string;
+        if (!analysis) throw new Error('bng3_analyze requires analysis kind');
+        const modelId = typeof p.modelId === 'number' ? p.modelId : undefined;
+        const bnglSource = extractBnglSource(p, undefined, modelId);
+        const result = await analyzeWithBng3({
+          analysis,
+          ...(bnglSource ? { bnglSource } : {}),
+          sourceName: typeof p.sourceName === 'string' ? p.sourceName : 'model.bngl',
+          parameterOverrides: isRecord(p.parameterOverrides)
+            ? (p.parameterOverrides as Record<string, number>)
+            : undefined,
+          speciesOverrides: isRecord(p.speciesOverrides)
+            ? (p.speciesOverrides as Record<string, number>)
+            : undefined,
+          compartmentOverrides: isRecord(p.compartmentOverrides)
+            ? (p.compartmentOverrides as Record<string, number>)
+            : undefined,
+          options: isRecord(p.options) ? p.options : undefined,
+        });
+        safePostMessage({ id, type: 'bng3_analyze_success', payload: result });
+      } catch (error) {
+        safePostMessage({ id, type: 'bng3_analyze_error', payload: serializeError(error) });
       } finally {
         markJobComplete(id);
       }
@@ -1404,7 +1524,29 @@ if (typeof ctx.addEventListener === 'function') {
         if (!analysisPayload || !Array.isArray(analysisPayload.nodeLabels)) {
           throw new Error('analyse_network: invalid or missing NetworkAnalysisPayload');
         }
-        const result = await analyseGraph(analysisPayload);
+        const { result: bng3Metrics } = await analyzeWithBng3({
+          analysis: 'network_metrics',
+          options: {
+            node_labels: analysisPayload.nodeLabels,
+            edges: analysisPayload.edges.map((e) => [e.from, e.to]),
+            directed: analysisPayload.directed,
+            compute_centrality: true,
+          },
+        });
+        const perNode = tsAnalyseGraph(analysisPayload);
+        const numConnected = Number(bng3Metrics.numConnectedComponents ?? perNode.components);
+        const result: import('../types').IgraphAnalysisResult = {
+          ...perNode,
+          nodeCount: Number(bng3Metrics.numNodes ?? perNode.nodeCount),
+          edgeCount: Number(bng3Metrics.numEdges ?? perNode.edgeCount),
+          globalClustering: Number(bng3Metrics.globalClustering ?? perNode.globalClustering),
+          diameter: Number(bng3Metrics.diameter ?? perNode.diameter),
+          avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? perNode.avgPathLength),
+          communityCount: Number(bng3Metrics.numCommunities ?? perNode.communityCount),
+          modularity: Number(bng3Metrics.modularity ?? perNode.modularity),
+          components: numConnected,
+          isConnected: numConnected <= 1,
+        };
         const response: WorkerResponse = { id, type: 'analyse_network_success', payload: result };
         safePostMessage(response);
       } catch (error) {

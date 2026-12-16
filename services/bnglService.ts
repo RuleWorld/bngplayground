@@ -30,6 +30,10 @@ import { materializeSimulationResult, type SimulationResultPayload } from './wor
 import { assertSupportedSolver } from './legacySolverGuard';
 import { getRegisteredModelSource, registerModelSource as registerSharedModelSource } from './modelSourceRegistry';
 import type {
+  Bng3AnalysisKind,
+  Bng3AnalyzeResult,
+  Bng3InterchangeExportFormat,
+  Bng3InterchangeExportResult,
   Bng3ParameterScanResults,
   Bng3SimulationResults,
   FinitePhaseOptions,
@@ -195,7 +199,9 @@ class BnglService {
         (type as string) === 'bng3_validate_success' ||
         (type as string) === 'bng3_eval_observable_success' ||
         (type as string) === 'bng3_parameter_scan_success' ||
-        (type as string) === 'bng3_export_text_success'
+        (type as string) === 'bng3_export_text_success' ||
+        (type as string) === 'bng3_interchange_export_success' ||
+        (type as string) === 'bng3_analyze_success'
       ) {
         pending.resolve(payload);
         return;
@@ -219,7 +225,9 @@ class BnglService {
         (type as string) === 'bng3_validate_error' ||
         (type as string) === 'bng3_eval_observable_error' ||
         (type as string) === 'bng3_parameter_scan_error' ||
-        (type as string) === 'bng3_export_text_error'
+        (type as string) === 'bng3_export_text_error' ||
+        (type as string) === 'bng3_interchange_export_error' ||
+        (type as string) === 'bng3_analyze_error'
       ) {
         const errType = type === 'parse_error' ? 'parse'
           : type === 'simulate_error' ? 'simulate'
@@ -228,6 +236,8 @@ class BnglService {
           : (type as string) === 'bng3_eval_observable_error' ? 'bng3_eval_observable'
           : (type as string) === 'bng3_parameter_scan_error' ? 'bng3_parameter_scan'
           : (type as string) === 'bng3_export_text_error' ? 'bng3_export_text'
+          : (type as string) === 'bng3_interchange_export_error' ? 'bng3_interchange_export'
+          : (type as string) === 'bng3_analyze_error' ? 'bng3_analyze'
           : type === 'atomize_error' ? 'atomize'
           : type === 'generate_network_error' ? 'generate_network'
           : type === 'analyse_network_error' ? 'analyse_network'
@@ -603,17 +613,24 @@ class BnglService {
 
   public exportText(
     format: SessionTextExportFormat,
-    requestOptions?: RequestOptions,
+    requestOptions?: RequestOptions & {
+      outputFormat?: 'gml' | 'json';
+      parameterOverrides?: Record<string, number>;
+    },
     bnglSource?: string,
   ): Promise<{ format: SessionTextExportFormat; text: string }> {
     const source = bnglSource ?? this.retainedSource;
     const modelId = this.lastCachedModelId;
+    const outputFormat = requestOptions?.outputFormat;
+    const parameterOverrides = requestOptions?.parameterOverrides ?? this.retainedParameterOverrides;
     return this.postMessage<{ format: SessionTextExportFormat; text: string }>(
       'bng3_export_text' as WorkerRequest['type'],
       {
         ...(source ? { source } : {}),
         ...(typeof modelId === 'number' ? { modelId } : {}),
         format,
+        ...(outputFormat ? { outputFormat } : {}),
+        ...(parameterOverrides ? { parameterOverrides } : {}),
       } as unknown as WorkerRequest['payload'],
       {
         ...requestOptions,
@@ -622,8 +639,93 @@ class BnglService {
     );
   }
 
-  public atomize(sbmlCode: string, requestOptions?: RequestOptions): Promise<import('../types').AtomizerResult> {
-    return this.postMessage<import('../types').AtomizerResult>('atomize', sbmlCode, {
+  public interchangeExport(
+    format: Bng3InterchangeExportFormat,
+    options?: {
+      bnglSource?: string;
+      sourceName?: string;
+      parameterOverrides?: Record<string, number>;
+      speciesOverrides?: Record<string, number>;
+      compartmentOverrides?: Record<string, number>;
+      exportOptions?: Record<string, unknown>;
+    },
+    requestOptions?: RequestOptions,
+  ): Promise<Bng3InterchangeExportResult> {
+    const source = options?.bnglSource ?? this.retainedSource;
+    const modelId = this.lastCachedModelId;
+    return this.postMessage<Bng3InterchangeExportResult>(
+      'bng3_interchange_export' as WorkerRequest['type'],
+      {
+        ...(source ? { source } : {}),
+        ...(typeof modelId === 'number' ? { modelId } : {}),
+        ...(options?.sourceName ? { sourceName: options.sourceName } : {}),
+        format,
+        parameterOverrides: options?.parameterOverrides ?? this.retainedParameterOverrides,
+        ...(options?.speciesOverrides ? { speciesOverrides: options.speciesOverrides } : {}),
+        ...(options?.compartmentOverrides ? { compartmentOverrides: options.compartmentOverrides } : {}),
+        ...(options?.exportOptions ? { options: options.exportOptions } : {}),
+      } as unknown as WorkerRequest['payload'],
+      {
+        ...requestOptions,
+        description: requestOptions?.description ?? `BNG3 interchange export (${format})`,
+      },
+    );
+  }
+
+  public analyze<TResult extends Record<string, unknown> = Record<string, unknown>>(
+    analysis: Bng3AnalysisKind | string,
+    options?: {
+      bnglSource?: string;
+      sourceName?: string;
+      parameterOverrides?: Record<string, number>;
+      speciesOverrides?: Record<string, number>;
+      compartmentOverrides?: Record<string, number>;
+      analysisOptions?: Record<string, unknown>;
+    },
+    requestOptions?: RequestOptions,
+  ): Promise<Bng3AnalyzeResult<TResult>> {
+    const source = options?.bnglSource ?? this.retainedSource;
+    const modelId = this.lastCachedModelId;
+    return this.postMessage<Bng3AnalyzeResult<TResult>>(
+      'bng3_analyze' as WorkerRequest['type'],
+      {
+        analysis,
+        ...(source ? { source } : {}),
+        ...(typeof modelId === 'number' ? { modelId } : {}),
+        ...(options?.sourceName ? { sourceName: options.sourceName } : {}),
+        parameterOverrides: options?.parameterOverrides ?? this.retainedParameterOverrides,
+        ...(options?.speciesOverrides ? { speciesOverrides: options.speciesOverrides } : {}),
+        ...(options?.compartmentOverrides ? { compartmentOverrides: options.compartmentOverrides } : {}),
+        ...(options?.analysisOptions ? { options: options.analysisOptions } : {}),
+      } as unknown as WorkerRequest['payload'],
+      {
+        ...requestOptions,
+        description: requestOptions?.description ?? `BNG3 analyze (${analysis})`,
+      },
+    );
+  }
+
+  public atomize(
+    sbmlCode: string,
+    requestOptions?: RequestOptions & { atomize?: boolean; sourceName?: string },
+  ): Promise<import('../types').AtomizerResult & {
+    code?: string;
+    unsupportedPackages?: string[];
+    nativeRouteHint?: string;
+  }> {
+    const payload =
+      requestOptions?.atomize !== undefined || requestOptions?.sourceName
+        ? {
+            sbmlXml: sbmlCode,
+            ...(requestOptions.atomize !== undefined ? { atomize: requestOptions.atomize } : {}),
+            ...(requestOptions.sourceName ? { sourceName: requestOptions.sourceName } : {}),
+          }
+        : sbmlCode;
+    return this.postMessage<import('../types').AtomizerResult & {
+      code?: string;
+      unsupportedPackages?: string[];
+      nativeRouteHint?: string;
+    }>('atomize', payload as string, {
       ...requestOptions,
       description: requestOptions?.description ?? 'Atomize SBML',
     });

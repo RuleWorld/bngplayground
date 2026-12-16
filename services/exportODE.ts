@@ -511,3 +511,17 @@ export async function exportModelToODE(
   lines.push('');
   return lines.join('\n');
 }
+
+export async function exportModelToODEWithBng3(
+  bnglSource: string,
+  modelName = 'model',
+  parameterOverrides?: Record<string, number>,
+): Promise<string> {
+  const { bnglService } = await import('./bnglService');
+  const res = await bnglService.interchangeExport('ode', {
+    bnglSource,
+    parameterOverrides,
+    exportOptions: { model_name: modelName },
+  });
+  return res.text;
+}
