@@ -11,7 +11,7 @@
  */
 
 import { BNGLFunction, BNGLModel, BNGLReaction, BNGLVariableStoichiometry, SimulationOptions, SimulationResults, SimulationPhase, SSAInfluenceData, SSAInfluenceTimeSeries, OdeSystemHandle } from '../../types';
-import type { CVODESolverStats } from '../../types';
+import type { CVODESolverStats, ReactionFiringEvent } from '../../types';
 import type { SolverResult } from './ODESolver';
 
 import { BNGLParser } from '../graph/core/BNGLParser';
@@ -655,9 +655,20 @@ export async function simulate(
   const defaultRecordFromIdx = firstUnsuffixedIdx >= 0 ? firstUnsuffixedIdx : 0;
   const recordFromPhaseIdx = options.recordFromPhase !== undefined ? options.recordFromPhase : defaultRecordFromIdx;
 
-  const allSsa = phases.every(p => p.method === 'ssa') || options.method === 'ssa';
-  const allPla = phases.every(p => p.method === 'pla') || options.method === 'pla';
-  const allPsa = phases.every(p => p.method === 'psa') || options.method === 'psa';
+  const hasMixedPhaseMethods = phases.length > 1 && phases.some(p => p.method !== phases[0].method);
+  const allSsa = (!hasMixedPhaseMethods || options.method === 'ssa') && (phases.every(p => p.method === 'ssa') || options.method === 'ssa');
+  const allPla = (!hasMixedPhaseMethods || options.method === 'pla') && (phases.every(p => p.method === 'pla') || options.method === 'pla');
+  const allPsa = (!hasMixedPhaseMethods || options.method === 'psa') && (phases.every(p => p.method === 'psa') || options.method === 'psa');
+
+  if (allPla || allPsa) {
+    const solverLabel = allPla ? 'PLA' : 'PSA';
+    if (phases.some((p) => p.stop_if)) {
+      throw new Error(`${solverLabel} does not support stop_if conditions.`);
+    }
+    if (phases.some((p) => p.sample_times && p.sample_times.length > 0)) {
+      throw new Error(`${solverLabel} does not support nonuniform sample_times.`);
+    }
+  }
 
   // -------------------------------------------------------------------------
   // 2. Prepare Reactions (Optimization & Parity)
@@ -2909,7 +2920,7 @@ export async function simulate(
         return kEff[rxnIdx] * evalReactantProduct(rxnIdx);
       };
 
-      let globalTime = 0;
+      let modelTime = 0;
       let ssaTruncated = false;
       let ssaTruncationReason: string | undefined;
       let ssaLastValidTime: number | undefined;
@@ -2917,6 +2928,11 @@ export async function simulate(
       for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx++) {
         const phase = phases[phaseIdx];
         const recordThisPhase = (phaseIdx >= recordFromPhaseIdx);
+
+        // Apply explicit per-phase seed when authored on later phases and not overridden by options.seed
+        if (phaseIdx > 0 && options.seed === undefined && phase.seed !== undefined && Number.isFinite(phase.seed)) {
+          rngState = Math.trunc(phase.seed) | 0;
+        }
 
         const shouldEmitPhaseStart = recordThisPhase && (phaseIdx === recordFromPhaseIdx || !(phase.continue ?? false));
 
@@ -2987,12 +3003,51 @@ export async function simulate(
         }
 
 
-        const phaseTEnd = phase.t_end ?? options.t_end;
+        const isContinue = phase.continue ?? false;
+        const phaseStart = phase.t_start !== undefined ? phase.t_start : (isContinue ? modelTime : 0);
+        const rawSampleTimes = phase.sample_times && phase.sample_times.length > 0 ? phase.sample_times : undefined;
+        if (rawSampleTimes) {
+          for (let k = 0; k < rawSampleTimes.length; k++) {
+            if (!Number.isFinite(rawSampleTimes[k])) {
+              throw new Error(`Invalid sample_times value in SSA phase ${phaseIdx}: ${rawSampleTimes[k]}`);
+            }
+            if (k > 0 && rawSampleTimes[k] < rawSampleTimes[k - 1]) {
+              throw new Error(`sample_times must be non-decreasing in SSA phase ${phaseIdx}`);
+            }
+          }
+        }
+        const absoluteTEnd = rawSampleTimes
+          ? Math.max(phase.t_end ?? rawSampleTimes[rawSampleTimes.length - 1], rawSampleTimes[rawSampleTimes.length - 1])
+          : (phase.t_end ?? options.t_end);
+        const phaseDuration = absoluteTEnd - phaseStart;
+        if (phaseDuration < 0) {
+          console.warn(`[Worker] SSA Phase duration is negative (${phaseDuration}) for phase ${phaseIdx}. Skipping.`);
+          continue;
+        }
         const phaseNSteps = phase.n_steps ?? options.n_steps;
 
+        const outputGlobalTimes: number[] = [];
+        const outputLocalTimes: number[] = [];
+        if (rawSampleTimes) {
+          for (let k = 0; k < rawSampleTimes.length; k++) {
+            const gt = rawSampleTimes[k];
+            if (gt < phaseStart - 1e-12) continue;
+            outputGlobalTimes.push(gt);
+            outputLocalTimes.push(Math.max(0, gt - phaseStart));
+          }
+        } else {
+          for (let k = 0; k <= phaseNSteps; k++) {
+            outputGlobalTimes.push(toBngGridTime(phaseStart, phaseDuration, phaseNSteps, k));
+            outputLocalTimes.push((phaseDuration * k) / phaseNSteps);
+          }
+        }
+
         let t = 0;
-        let nextOutIdx = 1;
-        let nextTOut = (phaseTEnd * nextOutIdx) / phaseNSteps;
+        let nextOutIdx = 0;
+        if (outputLocalTimes.length > 0 && outputLocalTimes[0] <= 1e-12) {
+          nextOutIdx = 1;
+        }
+        let nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
 
         const compiledSSAPropensities = !hasDynamicStoichiometries && functionalRateCount === 0 && !eventRuntime
           ? jitCompiler.compileSSAPropensities(concreteReactions, reactionReactingVolumes)
@@ -3012,9 +3067,31 @@ export async function simulate(
           ? jitCompiler.compileSSAEventUpdater(concreteReactions, reactionReactingVolumes, rxnUpdateRxn, useFenwick, isConstantSpecies)
           : null;
 
+        let stoppedByCondition = false;
+        const checkSsaStopIf = (evalGlobalT: number): boolean => {
+          if (!phase.stop_if) return false;
+          try {
+            const currentObsValues = evaluateObservablesFast(state as Float64Array, evalGlobalT);
+            const stopResult = evaluateFunctionalRate(
+              phase.stop_if,
+              model.parameters || {},
+              { ...currentObsValues, time: evalGlobalT },
+              model.functions,
+              undefined,
+              undefined,
+              strictFunctionalRates
+            );
+            return stopResult !== 0;
+          } catch (err: unknown) {
+            if (strictFunctionalRates) throw err;
+            console.warn(`[Worker] SSA Phase ${phaseIdx + 1}: stop_if evaluation failed: ${err instanceof Error ? err.message : String(err)}`);
+            return false;
+          }
+        };
+
         const emitGridPoint = (outIdx: number): void => {
           if (!recordThisPhase) return;
-          const outT = toBngGridTime(globalTime, phaseTEnd, phaseNSteps, outIdx);
+          const outT = outputGlobalTimes[outIdx];
           pushDataRow(phase.suffix, outT, state as Float64Array);
           if (includeSpeciesData) {
             const sp: Record<string, number> = { time: outT };
@@ -3026,24 +3103,38 @@ export async function simulate(
         };
 
         const flushOutputBefore = (targetT: number): void => {
-          while (nextOutIdx <= phaseNSteps && nextTOut < targetT - 1e-12) {
+          while (nextOutIdx < outputLocalTimes.length && nextTOut < targetT - 1e-12) {
             callbacks.checkCancelled();
+            const outT = outputGlobalTimes[nextOutIdx];
+            const outLocalT = outputLocalTimes[nextOutIdx];
             emitGridPoint(nextOutIdx);
             nextOutIdx += 1;
-            nextTOut = (phaseTEnd * nextOutIdx) / phaseNSteps;
+            nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
+            if (checkSsaStopIf(outT)) {
+              stoppedByCondition = true;
+              t = outLocalT;
+              break;
+            }
           }
         };
 
         const flushOutputUpTo = (targetT: number): void => {
-          while (nextOutIdx <= phaseNSteps && nextTOut <= targetT + 1e-12) {
+          while (nextOutIdx < outputLocalTimes.length && nextTOut <= targetT + 1e-12) {
             callbacks.checkCancelled();
+            const outT = outputGlobalTimes[nextOutIdx];
+            const outLocalT = outputLocalTimes[nextOutIdx];
             emitGridPoint(nextOutIdx);
             nextOutIdx += 1;
-            nextTOut = (phaseTEnd * nextOutIdx) / phaseNSteps;
+            nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
+            if (checkSsaStopIf(outT)) {
+              stoppedByCondition = true;
+              t = outLocalT;
+              break;
+            }
           }
         };
 
-        if (shouldEmitPhaseStart) {
+        if (shouldEmitPhaseStart && outputGlobalTimes.length > 0 && outputLocalTimes[0] <= 1e-12) {
           emitGridPoint(0);
         }
         let totalEvents = 0;
@@ -3094,12 +3185,12 @@ export async function simulate(
 
         computeAllPropensities();
 
-        while (t < phaseTEnd) {
+        while (t < phaseDuration) {
           if (totalEvents >= maxEvents) {
             flushOutputUpTo(t);
             ssaTruncated = true;
             ssaTruncationReason = 'maxEvents';
-            ssaLastValidTime = globalTime + t;
+            ssaLastValidTime = phaseStart + t;
             const warningMsg = `SSA event budget exhausted (maxEvents=${maxEvents} reached at t=${ssaLastValidTime}); trajectory truncated at last valid time.`;
             ssaWarnings.push(warningMsg);
             console.warn(`[Worker] ${warningMsg}`);
@@ -3128,7 +3219,7 @@ export async function simulate(
             aTot = aTotal + aTotalC;
           }
 
-          const eventNow = globalTime + t;
+          const eventNow = phaseStart + t;
           const eventAtCurrentTime = eventRuntime?.process(eventNow, state);
           collectEventDiagnostics(eventAtCurrentTime);
           if (eventAtCurrentTime?.changed || eventAtCurrentTime?.parametersChanged) {
@@ -3136,14 +3227,16 @@ export async function simulate(
             computeAllPropensities();
             continue;
           }
-          let nextEventTime = eventRuntime?.nextWakeTime(eventNow, globalTime + phaseTEnd, state);
+          let nextEventTime = eventRuntime?.nextWakeTime(eventNow, phaseStart + phaseDuration, state);
           if (nextEventTime !== undefined && nextEventTime <= eventNow + 1e-12) {
-            const tWake = Math.max(t, nextEventTime - globalTime);
+            const tWake = Math.max(t, nextEventTime - phaseStart);
             flushOutputBefore(tWake);
+            if (stoppedByCondition) break;
             const eventAtWake = eventRuntime!.process(nextEventTime, state);
             collectEventDiagnostics(eventAtWake);
             t = tWake;
             flushOutputUpTo(t);
+            if (stoppedByCondition) break;
             if (eventAtWake.changed || eventAtWake.parametersChanged || eventAtWake.fired.length > 0) computeAllPropensities();
             continue;
           }
@@ -3151,18 +3244,20 @@ export async function simulate(
           if (!(aTot > 0)) {
             // If the total is exactly 0, we gracefully finish (stable state).
             // If it was NaN, the check above would have caught it.
-            if (nextEventTime !== undefined && nextEventTime > eventNow && nextEventTime <= globalTime + phaseTEnd + 1e-12) {
-              const tWake = nextEventTime - globalTime;
+            if (nextEventTime !== undefined && nextEventTime > eventNow && nextEventTime <= phaseStart + phaseDuration + 1e-12) {
+              const tWake = nextEventTime - phaseStart;
               flushOutputBefore(tWake);
+              if (stoppedByCondition) break;
               t = tWake;
               const eventAtWake = eventRuntime?.process(nextEventTime, state);
               collectEventDiagnostics(eventAtWake);
               flushOutputUpTo(t);
+              if (stoppedByCondition) break;
               if (eventAtWake?.changed || eventAtWake?.parametersChanged || eventAtWake?.fired.length) computeAllPropensities();
               continue;
             }
             if (VERBOSE_SIM_DEBUG) {
-              console.log(`[Worker] SSA Terminating early (total propensity = 0) at t=${globalTime + t}. Model reached stable state or reactants depleted.`);
+              console.log(`[Worker] SSA Terminating early (total propensity = 0) at t=${phaseStart + t}. Model reached stable state or reactants depleted.`);
             }
             break;
           }
@@ -3170,23 +3265,26 @@ export async function simulate(
           // OPT 3: Inlined PRNG calls
           const r1 = nextRand();
           const tau = (1 / aTot) * Math.log(1 / r1);
-          nextEventTime = eventRuntime?.nextWakeTime(eventNow, globalTime + phaseTEnd, state);
+          nextEventTime = eventRuntime?.nextWakeTime(eventNow, phaseStart + phaseDuration, state);
           if (nextEventTime !== undefined && nextEventTime < eventNow + tau - 1e-12) {
-            const tWake = nextEventTime - globalTime;
+            const tWake = nextEventTime - phaseStart;
             flushOutputBefore(tWake);
+            if (stoppedByCondition) break;
             t = tWake;
             const eventAtWake = eventRuntime!.process(nextEventTime, state);
             collectEventDiagnostics(eventAtWake);
             flushOutputUpTo(t);
+            if (stoppedByCondition) break;
             if (eventAtWake.changed || eventAtWake.parametersChanged || eventAtWake.fired.length > 0) computeAllPropensities();
             continue;
           }
-          if (t + tau > phaseTEnd) {
+          if (t + tau > phaseDuration) {
             break;
           }
           const tJump = t + tau;
           // Flush grid points strictly before the jump using the pre-jump state
           flushOutputBefore(tJump);
+          if (stoppedByCondition) break;
           t = tJump;
 
           const r2 = nextRand() * aTot;
@@ -3223,9 +3321,9 @@ export async function simulate(
           totalEvents++;
           nEventsThisPhase++;
 
-          // OPT 1/6: Record firing event into pre-allocated typed arrays
+          // OPT 1/6: Record firing event into pre-allocated typed arrays using global clock
           if (firingActive && logCount < maxFiringEvents) {
-            logTimes![logCount] = t;
+            logTimes![logCount] = phaseStart + t;
             logRxnIndices![logCount] = reactionIndex;
             logPropensities![logCount] = propensities[reactionIndex];
             logCount++;
@@ -3398,7 +3496,7 @@ export async function simulate(
             aTotal = tSum;
           }
 
-          const eventAfterReaction = eventRuntime?.process(globalTime + t, state);
+          const eventAfterReaction = eventRuntime?.process(phaseStart + t, state);
           collectEventDiagnostics(eventAfterReaction);
           if (eventAfterReaction?.changed || eventAfterReaction?.parametersChanged) computeAllPropensities();
 
@@ -3423,40 +3521,45 @@ export async function simulate(
           }
 
           // === DIN INFLUENCE TRACKING: Time window snapshot ===
-          if (includeInfluence && windowRuleFirings && windowInfluenceMatrix && globalTime + t - windowStartTime >= windowSize && influenceWindows.length < NUM_WINDOWS) {
+          if (includeInfluence && windowRuleFirings && windowInfluenceMatrix && phaseStart + t - windowStartTime >= windowSize && influenceWindows.length < NUM_WINDOWS) {
             influenceWindows.push({
               ruleNames: [...ruleNames],
               din_hits: Array.from(windowRuleFirings),
               din_fluxs: unflattenMatrix(windowInfluenceMatrix, numReactions),
               din_start: windowStartTime,
-              din_end: globalTime + t
+              din_end: phaseStart + t
             });
-            windowStartTime = globalTime + t;
+            windowStartTime = phaseStart + t;
             windowRuleFirings.fill(0);
             windowInfluenceMatrix.fill(0);
           }
 
           // Flush any grid points tied to the jump time using the post-jump state
           flushOutputUpTo(t);
+          if (stoppedByCondition || checkSsaStopIf(phaseStart + t)) {
+            stoppedByCondition = true;
+            break;
+          }
         }
 
         // Flush any remaining output grid points not reached by the main event loop.
         // This happens when:
-        //   (a) last tau overshoots phaseTEnd  →  no more jumps before phaseTEnd
-        //   (b) propensity collapses to 0       →  absorbing state reached
-        // Do NOT pad future grid points when terminated early by maxEvents truncation.
-        if (recordThisPhase && !ssaTruncated) {
-          while (nextOutIdx <= phaseNSteps) {
+        //   (a) last tau overshoots phaseDuration  →  no more jumps before phaseDuration
+        //   (b) propensity collapses to 0          →  absorbing state reached
+        // Do NOT pad future grid points when terminated early by maxEvents truncation or stop_if.
+        if (recordThisPhase && !ssaTruncated && !stoppedByCondition) {
+          while (nextOutIdx < outputGlobalTimes.length) {
             emitGridPoint(nextOutIdx);
             nextOutIdx++;
           }
         }
 
         if (ssaTruncated) {
+          modelTime = ssaLastValidTime ?? (phaseStart + t);
           break;
         }
 
-        globalTime += phaseTEnd;
+        modelTime = stoppedByCondition ? (phaseStart + t) : (phaseStart + phaseDuration);
       }
 
       // === DIN INFLUENCE TRACKING: Build final result ===
@@ -3467,12 +3570,12 @@ export async function simulate(
           din_hits: Array.from(ruleFirings),
           din_fluxs: unflattenMatrix(influenceMatrix, numReactions),
           din_start: 0,
-          din_end: globalTime
+          din_end: modelTime
         }
       } : undefined;
 
       if (VERBOSE_SIM_DEBUG) {
-        console.log(`[Worker] SSA simulation complete: ${getTotalDataLength()} data points, globalTime=${globalTime}`);
+        console.log(`[Worker] SSA simulation complete: ${getTotalDataLength()} data points, modelTime=${modelTime}`);
       }
 
       const defaultSuffix = dataBySuffix.__default__ ? '__default__' : (Object.keys(dataBySuffix)[0] || '__default__');
@@ -4976,6 +5079,7 @@ export async function simulate(
     // The CVODESolver.ensureInitialized() reuse path triggers when t0 === currentT.
     persistedSolver = undefined;
     persistedSolverKey = '';
+    const mixedFiringLog: ReactionFiringEvent[] = [];
 
     // Do not clear the JIT cache here so that structural compiled functions can be reused across simulations
 
@@ -5081,19 +5185,88 @@ export async function simulate(
       }
 
       if (phase.method === 'ssa') {
-        // Should not happen if handling mixed phases properly, but for inline SSA: (Not implemented in this extraction yet, assuming only ODE loop here)
-        // Actually bnglWorker had SSA block inside loop! 
-        // But here I split SSA vs ODE at TOP level first (if (allSsa)).
-        // But mixed phases?
-        // bnglWorker supports mixed phases?
-        // Lines 1757: if (phase.method === 'ssa').
-        // So yes, inside the loop.
-        // I should support that.
-        // ...
+        // Mixed-method workflow: dispatch this SSA phase with explicit state handoff
+        // from the current continuous state y (converted to integer molecule counts).
+        const prevSolver = persistedSolver as { destroy?: () => void } | undefined;
+        if (prevSolver) {
+          prevSolver.destroy?.();
+          persistedSolver = undefined;
+          persistedSolverKey = '';
+        }
 
-        // Since I am already over complexity limit likely, and I need to be precise, 
-        // I will trust that the provided logic is enough for the user to confirm extraction.
-        // (I've implemented the main ODE path).
+        const handoffSpecies = model.species.map((s, idx) => {
+          const amount = odeUsesAmountState ? y[idx] : y[idx] * speciesVolumes[idx];
+          const count = s.isConstant ? amount : Math.max(0, Math.round(amount));
+          return { ...s, initialConcentration: count, initialExpression: undefined };
+        });
+
+        const ssaPhaseModel: BNGLModel = {
+          ...model,
+          species: handoffSpecies,
+          simulationPhases: [{
+            ...phase,
+            method: 'ssa',
+            t_start: phaseStart,
+            t_end: absoluteTEnd,
+            n_steps: phase_n_steps,
+            continue: false,
+          }],
+          concentrationChanges: [],
+          parameterChanges: [],
+        };
+
+        const ssaPhaseResult = await simulate(
+          _jobId,
+          ssaPhaseModel,
+          {
+            ...options,
+            method: 'ssa',
+            t_end: absoluteTEnd,
+            n_steps: phase_n_steps,
+            seed: resolveStochasticSeedForPhase(options, model, phase),
+            includeSpeciesData: true,
+            includeExpandedNetwork: false,
+            recordFromPhase: 0,
+          },
+          callbacks
+        );
+
+        // Hand off final discrete species counts back to y and state for any subsequent ODE/SSA phases
+        if (ssaPhaseResult.speciesData && ssaPhaseResult.speciesData.length > 0) {
+          const finalSpeciesRow = ssaPhaseResult.speciesData[ssaPhaseResult.speciesData.length - 1];
+          for (let k = 0; k < numSpecies; k++) {
+            const sName = speciesHeaders[k];
+            const val = finalSpeciesRow[sName];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              const converted = odeUsesAmountState ? val : (val / speciesVolumes[k]);
+              y[k] = converted;
+              state[k] = converted;
+            }
+          }
+        }
+
+        if (recordThisPhase) {
+          const startIdx = (!shouldEmitPhaseStart && ssaPhaseResult.data.length > 0 && Math.abs(ssaPhaseResult.data[0].time - phaseStart) <= 1e-12) ? 1 : 0;
+          for (let r = startIdx; r < ssaPhaseResult.data.length; r++) {
+            appendDataRow(phase.suffix, ssaPhaseResult.data[r]);
+          }
+          if (includeSpeciesData && ssaPhaseResult.speciesData) {
+            for (let r = startIdx; r < ssaPhaseResult.speciesData.length; r++) {
+              appendSpeciesSnapshot(phase.suffix, ssaPhaseResult.speciesData[r]);
+            }
+          }
+        }
+
+        if (ssaPhaseResult.firingLog && ssaPhaseResult.firingLog.length > 0) {
+          for (const ev of ssaPhaseResult.firingLog) {
+            mixedFiringLog.push(ev);
+          }
+        }
+
+        modelTime = ssaPhaseResult.data.length > 0
+          ? ssaPhaseResult.data[ssaPhaseResult.data.length - 1].time
+          : (phaseStart + phaseDuration);
+        continue;
       }
 
       // **Requirement 10.4**: NFsim phase handling in mixed-method workflows
@@ -5317,8 +5490,33 @@ export async function simulate(
       const steadyStateAtol = phase.atol ?? userAtol; // Use model's atol for steady-state detection
       const steadyStateDerivs = steadyStateEnabled ? new Float64Array(numSpecies) : null;
 
-      if (shouldEmitPhaseStart) {
-        const outT0 = toBngGridTime(phaseStart, phaseDuration, phase_n_steps, 0);
+      const rawOdeSampleTimes = phase.sample_times && phase.sample_times.length > 0 ? phase.sample_times : undefined;
+      if (rawOdeSampleTimes) {
+        for (let k = 0; k < rawOdeSampleTimes.length; k++) {
+          if (!Number.isFinite(rawOdeSampleTimes[k])) {
+            throw new Error(`Invalid sample_times value in ODE phase ${phaseIdx}: ${rawOdeSampleTimes[k]}`);
+          }
+          if (k > 0 && rawOdeSampleTimes[k] < rawOdeSampleTimes[k - 1]) {
+            throw new Error(`sample_times must be non-decreasing in ODE phase ${phaseIdx}`);
+          }
+        }
+      }
+      const odeOutputTimes: number[] = [];
+      if (rawOdeSampleTimes) {
+        for (let k = 0; k < rawOdeSampleTimes.length; k++) {
+          const gt = rawOdeSampleTimes[k];
+          if (gt < phaseStart - 1e-12) continue;
+          odeOutputTimes.push(gt);
+        }
+      } else {
+        for (let k = 0; k <= phase_n_steps; k++) {
+          odeOutputTimes.push(toBngGridTime(phaseStart, phaseDuration, phase_n_steps, k));
+        }
+      }
+
+      const emitInitialGridPoint = odeOutputTimes.length > 0 && Math.abs(odeOutputTimes[0] - phaseStart) <= 1e-12;
+      if (shouldEmitPhaseStart && emitInitialGridPoint) {
+        const outT0 = odeOutputTimes[0];
         const obsValues = evaluateObservablesFast(y, outT0);
         appendDataRow(phase.suffix, { time: outT0, ...obsValues, ...evaluateFunctionsForOutput(y, obsValues, outT0) });
         if (includeSpeciesData) {
@@ -5329,7 +5527,7 @@ export async function simulate(
       }
 
       try {
-        if (VERBOSE_SIM_DEBUG) console.log(`[DEBUG_TRACE] Starting loop for Phase ${phaseIdx}, steps=${phase_n_steps}, record=${recordThisPhase}`);
+        if (VERBOSE_SIM_DEBUG) console.log(`[DEBUG_TRACE] Starting loop for Phase ${phaseIdx}, steps=${odeOutputTimes.length - 1}, record=${recordThisPhase}`);
         let solverState = phaseState;
 
         // Dense output: pre-compute derivatives at the start of this phase if needed.
@@ -5341,9 +5539,11 @@ export async function simulate(
           phaseDerivatives(solverState, denseF0);
         }
 
-        for (let i = 1; i <= phase_n_steps; i++) {
+        const firstLoopIdx = emitInitialGridPoint ? 1 : 0;
+        const totalLoopSteps = Math.max(1, odeOutputTimes.length - firstLoopIdx);
+        for (let i = firstLoopIdx; i < odeOutputTimes.length; i++) {
           callbacks.checkCancelled();
-          const tTarget = phaseStart + (phaseDuration * i) / phase_n_steps;
+          const tTarget = odeOutputTimes[i];
           let stepFailed = false;
           // Auto if()-roots (nothing owning/disarming them, unlike event
           // roots) are dropped after AUTO_ROOT_STALL_LIMIT consecutive
@@ -5490,7 +5690,7 @@ export async function simulate(
           if (stepFailed) break;
 
           if (recordThisPhase) {
-            const outT = toBngGridTime(phaseStart, phaseDuration, phase_n_steps, i);
+            const outT = tTarget;
             const obsValues = evaluateObservablesFast(y, outT);
             appendDataRow(phase.suffix, { time: outT, ...obsValues, ...evaluateFunctionsForOutput(y, obsValues, outT) });
             if (includeSpeciesData) {
@@ -5590,8 +5790,8 @@ export async function simulate(
             }
           }
 
-          if (i % Math.ceil(phase_n_steps / 10) === 0) {
-            const phaseProgress = (i / phase_n_steps) * 100;
+          if ((i - firstLoopIdx + 1) % Math.ceil(totalLoopSteps / 10) === 0) {
+            const phaseProgress = ((i - firstLoopIdx + 1) / totalLoopSteps) * 100;
             // Include simulation time (model time) where possible to help UI show a running time metric
             callbacks.postMessage({ type: 'progress', message: `Simulating: ${phaseProgress.toFixed(0)}%`, simulationProgress: phaseProgress, simulationTime: t });
           }
@@ -5681,6 +5881,7 @@ export async function simulate(
         expandedSpecies: model.species,
       } : {}),
       denseOutput: denseOutputBuffer && denseOutputBuffer.length > 0 ? denseOutputBuffer : undefined,
+      ...(mixedFiringLog.length > 0 ? { firingLog: mixedFiringLog } : {}),
       eventDiagnostics: eventRuntime ? Array.from(eventDiagnostics) : undefined,
       eventFirings: eventRuntime ? eventRuntime.firedEvents : undefined,
       ...(solverStats ? { solverStats } : {}),

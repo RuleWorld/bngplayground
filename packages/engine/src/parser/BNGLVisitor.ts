@@ -1179,11 +1179,32 @@ export class BNGLVisitor extends AbstractParseTreeVisitor<BNGLModel> implements 
     const parsedContinue = args.continue !== undefined
       ? (Number(String(args.continue).trim()) !== 0 || String(args.continue).trim().toLowerCase() === 'true')
       : undefined;
+    const parsedStopIf = args.stop_if !== undefined
+      ? String(args.stop_if).trim().replace(/^["']|["']$/g, '').trim()
+      : undefined;
+    let parsedSampleTimes: number[] | undefined;
+    if (args.sample_times !== undefined) {
+      const raw = String(args.sample_times).trim().replace(/^["']|["']$/g, '').trim();
+      const inner = raw.replace(/^\[|\]$/g, '').trim();
+      if (inner.length === 0) {
+        throw new Error('Invalid sample_times argument: list must not be empty');
+      }
+      const nums = inner.split(',').map((tok) => evalNumericArg(tok.trim(), NaN));
+      if (nums.some((v) => !Number.isFinite(v))) {
+        throw new Error(`Invalid sample_times argument: ${args.sample_times}`);
+      }
+      for (let i = 1; i < nums.length; i++) {
+        if (nums[i] < nums[i - 1]) {
+          throw new Error(`Invalid sample_times argument: times must be non-decreasing (${args.sample_times})`);
+        }
+      }
+      parsedSampleTimes = nums;
+    }
     const phase: SimulationPhase = {
       method,
       t_start: args.t_start !== undefined ? evalNumericArg(args.t_start, 0) : undefined,
-      t_end: evalNumericArg(args.t_end, 100),
-      n_steps: args.n_steps !== undefined ? evalIntArg(args.n_steps, 100) : 100,
+      t_end: evalNumericArg(args.t_end, parsedSampleTimes ? parsedSampleTimes[parsedSampleTimes.length - 1] : 100),
+      n_steps: args.n_steps !== undefined ? evalIntArg(args.n_steps, 100) : (parsedSampleTimes ? Math.max(1, parsedSampleTimes.length - 1) : 100),
       continue: parsedContinue,
       atol: args.atol !== undefined ? evalNumericArg(args.atol, 1e-8) : (args.atoll !== undefined ? evalNumericArg(args.atoll, 1e-8) : undefined),
       rtol: args.rtol !== undefined ? evalNumericArg(args.rtol, 1e-8) : undefined,
@@ -1193,6 +1214,8 @@ export class BNGLVisitor extends AbstractParseTreeVisitor<BNGLModel> implements 
         ? (args.sparse === '1' || args.sparse === 'true')
         : undefined,
       steady_state: args.steady_state === '1' || args.steady_state === 'true',
+      stop_if: parsedStopIf || undefined,
+      sample_times: parsedSampleTimes,
       print_functions: args.print_functions !== undefined
         ? (String(args.print_functions).trim() === '1' || String(args.print_functions).trim().toLowerCase() === 'true')
         : undefined,
