@@ -1,8 +1,6 @@
 import {
     analyzeReactionInformation,
     compareCausalGraphs,
-    simulate,
-    loadEvaluator,
     buildStructuralEdges,
 } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
@@ -12,10 +10,9 @@ import {
     parseArgs,
     parseModelOrThrow,
     expandModel,
-    cloneExpandedModel,
-    updateMassActionRates,
 } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 /**
  * reaction_information_flow
@@ -44,7 +41,6 @@ import { structureError } from '../services/errors.js';
 export async function handleReactionInformationFlow(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('reaction_information_flow', reactionInformationFlowArgsSchema, args);
-        await loadEvaluator();
 
         if (!parsedArgs.code || parsedArgs.code.trim() === '') {
             return createToolResult(structureError(
@@ -53,26 +49,22 @@ export async function handleReactionInformationFlow(args: ToolArgs): Promise<Too
         }
 
         const model = parseModelOrThrow(parsedArgs.code);
-        const expanded = await expandModel(model);
-
-        const reactions = expanded.reactions ?? [];
-        if (reactions.length === 0) {
+        if (!model.reactionRules || model.reactionRules.length === 0) {
             return createToolResult(structureError(
-                new Error('Expanded model has no reactions — cannot analyze information flow'),
+                new Error('Model has no reactions. Cannot analyze reaction information flow.'),
             ));
         }
+        const expanded = parsedArgs.compare_structural_graph ? await expandModel(model) : model;
+        const reactions = expanded.reactions ?? [];
 
-        const runModel = cloneExpandedModel(expanded);
-        updateMassActionRates(runModel);
-
-        const simResult = await simulate(0, runModel, {
+        const simResult = await bng3NodeSimulate(parsedArgs.code, {
             method: 'ssa',
             t_end: parsedArgs.t_end,
             n_steps: parsedArgs.n_steps,
             seed: parsedArgs.seed,
             recordFirings: true,
             maxFiringEvents: parsedArgs.max_firing_events ?? 100000,
-        } as any, { checkCancelled: () => {}, postMessage: () => {} });
+        });
 
         if (!simResult.firingLog || simResult.firingLog.length === 0) {
             return createToolResult(structureError(
@@ -83,23 +75,33 @@ export async function handleReactionInformationFlow(args: ToolArgs): Promise<Too
             ));
         }
 
-        if (simResult.firingLog.length < 50) {
+        const firingLog = simResult.firingLog.map((e) => ({
+            time: e.time,
+            reactionIndex: e.reactionIndex,
+            propensity: 1,
+        }));
+        const nReactions = reactions.length > 0
+            ? reactions.length
+            : (Math.max(...firingLog.map((e) => e.reactionIndex), -1) + 1);
+
+        if (firingLog.length < 50) {
             return createToolResult({
-                warning: `Only ${simResult.firingLog.length} firing events recorded. ` +
+                warning: `Only ${firingLog.length} firing events recorded. ` +
                          `Information-theoretic estimates below ~50 events are unreliable; ` +
                          `increase t_end or initial species counts.`,
-                nFiringEvents: simResult.firingLog.length,
+                nFiringEvents: firingLog.length,
                 entropy: [],
                 mutualInformation: [],
                 transferEntropy: [],
                 phaseLocking: [],
                 empiricalCausalGraph: [],
+                provenance: simResult.provenance,
             });
         }
 
         const analysis = analyzeReactionInformation({
-            firingLog: simResult.firingLog,
-            nReactions: reactions.length,
+            firingLog,
+            nReactions,
             binWidth: parsedArgs.bin_width,
             nShuffles: parsedArgs.n_shuffles,
             historyLength: parsedArgs.history_length,
@@ -114,8 +116,8 @@ export async function handleReactionInformationFlow(args: ToolArgs): Promise<Too
 
         return createToolResult({
             summary: {
-                nFiringEvents: simResult.firingLog.length,
-                nReactions: reactions.length,
+                nFiringEvents: firingLog.length,
+                nReactions,
                 nSignificantMI: analysis.mutualInformation.filter((m) => m.pValue < 0.05).length,
                 nSignificantTE: analysis.transferEntropy.filter((t) => t.pValue < 0.05).length,
                 nPhaseLocked: analysis.phaseLocking.filter((p) => p.isLocked).length,
@@ -125,6 +127,7 @@ export async function handleReactionInformationFlow(args: ToolArgs): Promise<Too
             transferEntropy: analysis.transferEntropy,
             phaseLocking: analysis.phaseLocking,
             empiricalCausalGraph: analysis.empiricalCausalGraph,
+            provenance: simResult.provenance,
             ...(structuralComparison ? {
                 structuralComparison: {
                     nConcordant: structuralComparison.concordant.length,

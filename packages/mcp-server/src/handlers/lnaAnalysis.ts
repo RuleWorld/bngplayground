@@ -2,7 +2,7 @@ import {
     computeLNATimeCourse,
     loadEvaluator,
 } from '@bngplayground/engine';
-import { bng3NodeAnalyze, bng3NodeSimulate } from '../bng3NodeClient.js';
+import { bng3NodeAnalyze, bng3NodeSimulate, getBng3NodeProvenance } from '../bng3NodeClient.js';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { lnaAnalysisArgsSchema } from '../schemas/index.js';
 import {
@@ -114,6 +114,7 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
                 variances,
                 isStable: lnaRes.isStable,
                 isCovariancePsd: lnaRes.isCovariancePsd,
+                provenance: ssSim.provenance ?? (await getBng3NodeProvenance()),
                 ...(parsedArgs.include_covariance_matrix !== false
                     ? { covariance }
                     : {}),
@@ -138,6 +139,7 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
             times: result.times,
             means: result.means,
             variances: result.variances,
+            provenance: await getBng3NodeProvenance(),
             ...(parsedArgs.include_covariance_matrix !== false
                 ? { covariances: result.covariances }
                 : {}),

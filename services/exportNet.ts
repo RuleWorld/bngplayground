@@ -10,7 +10,10 @@ export const exportToNetWithBng3 = async (
     bnglSource,
     parameterOverrides,
   });
-  return res.text;
+  const provLine = res.provenance?.bng3_commit
+    ? `# BNG3 commit: ${res.provenance.bng3_commit} (abi_version=${res.provenance.abi_version})\n`
+    : '';
+  return provLine && !res.text.includes('BNG3 commit:') ? `${provLine}${res.text}` : res.text;
 };
 
 export const exportToNet = async (model: BNGLModel, evalParamMap?: Map<string, number>): Promise<string> => {

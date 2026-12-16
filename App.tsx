@@ -7,6 +7,7 @@ import { exportToSBML, exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
+import { getPinnedBng3Manifest } from './services/bng3Loader';
 import { exportToNet, exportToNetWithBng3 } from './services/exportNet';
 import { exportToSedML, exportToSedMLWithBng3 } from './services/exportSedML';
 import { exportToOMEX, exportToOMEXWithBng3 } from './services/exportOMEX';
@@ -1328,7 +1329,10 @@ function App() {
       return;
     }
     try {
-      const blob = new Blob([code], { type: 'text/plain' });
+      const manifest = getPinnedBng3Manifest();
+      const bnglHeader = `# BNG3 commit: ${manifest.bng3_commit} (abi_version=${manifest.abi_version})\n`;
+      const content = code.includes('BNG3 commit:') ? code : `${bnglHeader}${code}`;
+      const blob = new Blob([content], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

@@ -523,5 +523,8 @@ export async function exportModelToODEWithBng3(
     parameterOverrides,
     exportOptions: { model_name: modelName },
   });
-  return res.text;
+  const provLine = res.provenance?.bng3_commit
+    ? `# BNG3 commit: ${res.provenance.bng3_commit} (abi_version=${res.provenance.abi_version})\n`
+    : '';
+  return provLine && !res.text.includes('BNG3 commit:') ? `${provLine}${res.text}` : res.text;
 }

@@ -1,9 +1,10 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel } from '../services/engine.js';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { simulate, loadEvaluator, enumerateRules, structureSearch } from '@bngplayground/engine';
+import { enumerateRules, structureSearch } from '@bngplayground/engine';
 import type { CandidateRule } from '@bngplayground/engine';
 import { searchStructureArgsSchema } from '../schemas/index.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 interface SimulatorOptions {
   method?: 'ode' | 'ssa' | 'nf' | 'default';
@@ -35,18 +36,20 @@ export async function handleSearchStructure(args: ToolArgs): Promise<ToolResult<
   try {
     const parsedArgs = parseArgs('search_structure', searchStructureArgsSchema, args);
     const model = parseModelOrThrow(parsedArgs.code);
-    await loadEvaluator();
 
     // Enumerate candidate rules
     const candidates = enumerateRules(model.moleculeTypes || []);
 
-    // Set up simulator function for structure search
+    // Set up simulator function for structure search via BNG3
     const simulatorFn = async (code: string, options: SimulatorOptions) => {
-      const m = parseModelOrThrow(code);
-      const expanded = await expandModel(m);
-      return await simulate(0, expanded, {
-        method: 'ode', t_end: 100, n_steps: 200, ...options,
-      }, { checkCancelled: () => {}, postMessage: () => {} });
+      const sim = await bng3NodeSimulate(code, {
+        method: (options?.method ?? 'ode') as any,
+        t_end: options?.t_end ?? 100,
+        n_steps: options?.n_steps ?? 200,
+        includeSpeciesData: false,
+        includeExpandedNetwork: false,
+      });
+      return { headers: sim.headers, data: sim.data };
     };
 
     // Run structure search

@@ -35,6 +35,7 @@ export async function handleExportOmex(args: ToolArgs): Promise<ToolResult<any>>
             format: 'COMBINE/OMEX',
             size_bytes: archive.length,
             contents: exported.files.map((f) => f.path),
+            provenance: exported.provenance,
         });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));

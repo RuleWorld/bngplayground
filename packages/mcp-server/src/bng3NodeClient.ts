@@ -121,6 +121,17 @@ export async function loadPinnedMcpManifest(): Promise<Bng3WasmManifest> {
   return cachedManifestPromise;
 }
 
+export async function getBng3NodeProvenance(): Promise<{
+  bng3_commit: string;
+  abi_version: number;
+}> {
+  const manifest = await loadPinnedMcpManifest();
+  return {
+    bng3_commit: manifest.bng3_commit,
+    abi_version: manifest.abi_version,
+  };
+}
+
 function sha256HexSync(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -713,6 +724,7 @@ export async function bng3NodeParameterScan(
   parameter: string;
   parameter2?: string;
   observables: Record<string, number[] | number[][]>;
+  provenance: Bng3Provenance;
 }> {
   assertSupportedMcpSolver(params.solver);
 
@@ -794,6 +806,7 @@ export async function bng3NodeParameterScan(
         parameter: params.parameter,
         parameter2: params.parameter2,
         observables,
+        provenance: response.provenance,
       };
     }
 
@@ -810,6 +823,7 @@ export async function bng3NodeParameterScan(
       xValues: axis1.values,
       parameter: params.parameter,
       observables,
+      provenance: response.provenance,
     };
   } finally {
     client.releaseHandle(sessionHandle);
@@ -896,6 +910,7 @@ export async function bng3NodeInterchangeExport(
   text: string;
   files: Bng3ExportArchiveFile[];
   archive?: Uint8Array;
+  provenance: Bng3Provenance;
 }> {
   const client = await getBng3NodeClient('bng3_interchange');
   const req: BnglToExportRequest = {
@@ -928,7 +943,7 @@ export async function bng3NodeInterchangeExport(
     }
     archive = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   }
-  return { text, files, archive };
+  return { text, files, archive, provenance: response.provenance };
 }
 
 export async function bng3NodeAnalyze<TResult extends Record<string, unknown> = Record<string, unknown>>(

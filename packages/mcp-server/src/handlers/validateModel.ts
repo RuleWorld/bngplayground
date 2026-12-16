@@ -3,7 +3,7 @@ import { ToolArgs, ToolResult, ValidateModelResult, MCPErrorResult } from '../ty
 import { validateModelArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, validateModel } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { bng3NodeValidate } from '../bng3NodeClient.js';
+import { bng3NodeValidate, getBng3NodeProvenance } from '../bng3NodeClient.js';
 
 export async function handleValidateModel(args: ToolArgs): Promise<ToolResult<ValidateModelResult | MCPErrorResult>> {
     try {
@@ -60,7 +60,10 @@ export async function handleValidateModel(args: ToolArgs): Promise<ToolResult<Va
         } catch {
             // Keep base validation if BNG3 validation fails on partial model
         }
-        return createToolResult(baseValidation);
+        return createToolResult({
+            ...baseValidation,
+            provenance: await getBng3NodeProvenance(),
+        });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);

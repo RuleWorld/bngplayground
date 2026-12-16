@@ -222,14 +222,15 @@ export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
           population,
           obsName,
           async (code: string, paramOverrides: Record<string, number>) => {
-            const patientModel = parseModelOrThrow(code);
-            const patientExpanded = await expandModel(patientModel);
-            const updatedPatient = applyPreparedModelOverrides(patientExpanded, paramOverrides);
-            return simulate(0, updatedPatient, {
+            const sim = await bng3NodeSimulate(code, {
               method: 'ode',
               t_end: 200,
               n_steps: 100,
-            }, { checkCancelled: () => {}, postMessage: () => {} });
+              parameterOverrides: paramOverrides,
+              includeSpeciesData: false,
+              includeExpandedNetwork: false,
+            });
+            return { headers: sim.headers, data: sim.data };
           },
         );
 

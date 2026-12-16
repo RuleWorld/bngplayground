@@ -1,10 +1,11 @@
-import { fitParameters, pruneModel, simulate, loadEvaluator } from '@bngplayground/engine';
+import { fitParameters, pruneModel } from '@bngplayground/engine';
 import { z } from 'zod';
 import type { ParamBounds, ExperimentalDataPoint, RegularizationConfig } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { reduceModelArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel, withDataOnlySimulationOutput, applyPreparedModelOverrides } from '../services/engine.js';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 type ReduceModelArgs = z.infer<typeof reduceModelArgsSchema>;
 
@@ -12,7 +13,6 @@ export async function handleReduceModel(args: ToolArgs): Promise<ToolResult<any>
     try {
         const parsedArgs = parseArgs('reduce_model', reduceModelArgsSchema, args) as ReduceModelArgs;
         const model = parseModelOrThrow(parsedArgs.code);
-        const expandedModel = await expandModel(model);
 
         const paramBounds: ParamBounds[] = Object.entries(parsedArgs.parameters).map(([name, bound]) => ({
             name,
@@ -33,18 +33,22 @@ export async function handleReduceModel(args: ToolArgs): Promise<ToolResult<any>
         };
 
         const tEnd = Math.max(...parsedArgs.data.map((datum) => datum.time));
-        await loadEvaluator();
 
         const fitResult = await fitParameters({
-            model: expandedModel,
+            model,
             paramBounds,
             experimentalData,
             simulate: async (overrides, options) => {
-                const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-                return simulate(0, runModel, withDataOnlySimulationOutput({ ...options, method: parsedArgs.method, t_end: tEnd, n_steps: 100 }), {
-                    checkCancelled: () => { },
-                    postMessage: () => { },
+                const sim = await bng3NodeSimulate(parsedArgs.code, {
+                    method: (parsedArgs.method ?? options?.method ?? 'ode') as any,
+                    solver: options?.solver,
+                    t_end: tEnd,
+                    n_steps: 100,
+                    parameterOverrides: overrides,
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
                 });
+                return { headers: sim.headers ?? [], data: sim.data };
             },
             algorithm: 'sbplx',
             maxEval: parsedArgs.max_iterations,

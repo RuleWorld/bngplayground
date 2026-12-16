@@ -1,22 +1,22 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { createToolResult, parseModelOrThrow, expandModel } from '../services/engine.js';
+import { createToolResult } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { simulate, loadEvaluator, compareModels } from '@bngplayground/engine';
+import { compareModels } from '@bngplayground/engine';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleCompareModels(args: ToolArgs): Promise<ToolResult<any>> {
   const parsedArgs = (args ?? {}) as any;
   try {
-    await loadEvaluator();
-
     const simulatorFn = async (code: string, options: any) => {
-      const model = parseModelOrThrow(code);
-      const expanded = await expandModel(model);
-      return await simulate(0, expanded, {
-        method: 'ode',
-        t_end: parsedArgs.t_end || 100,
-        n_steps: parsedArgs.n_steps || 200,
-        ...options,
-      }, { checkCancelled: () => {}, postMessage: () => {} });
+      const sim = await bng3NodeSimulate(code, {
+        method: (options?.method ?? 'ode') as any,
+        solver: options?.solver,
+        t_end: options?.t_end ?? parsedArgs.t_end ?? 100,
+        n_steps: options?.n_steps ?? parsedArgs.n_steps ?? 200,
+        includeSpeciesData: false,
+        includeExpandedNetwork: false,
+      });
+      return { headers: sim.headers, data: sim.data };
     };
 
     const result = await compareModels(

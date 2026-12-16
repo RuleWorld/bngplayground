@@ -19,7 +19,12 @@ export async function handleExportSedml(args: ToolArgs): Promise<ToolResult<any>
             ...(parsedArgs.rtol !== undefined ? { rtol: parsedArgs.rtol } : {}),
         });
 
-        return createToolResult({ sedml: exported.text, format: 'SED-ML L1V4', size: exported.text.length });
+        return createToolResult({
+            sedml: exported.text,
+            format: 'SED-ML L1V4',
+            size: exported.text.length,
+            provenance: exported.provenance,
+        });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);

@@ -1,17 +1,14 @@
-import { abcSMC, simulate, loadEvaluator, type ABCSMCConfig } from '@bngplayground/engine';
+import { abcSMC, type ABCSMCConfig } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { bayesianInferenceArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, expandModel, buildSimulationOptions, withDataOnlySimulationOutput, applyPreparedModelOverrides } from '../services/engine.js';
+import { createToolResult, parseArgs, buildSimulationOptions } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleBayesianInference(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('bayesian_inference', bayesianInferenceArgsSchema, args);
-        const model = applyNetworkOptions(parseModelOrThrow(parsedArgs.code), parsedArgs);
-        const expandedModel = await expandModel(model);
-
-        const simOptions = withDataOnlySimulationOutput(buildSimulationOptions(parsedArgs));
-        await loadEvaluator();
+        const simOptions = buildSimulationOptions(parsedArgs);
 
         const experimentalData = parsedArgs.data.map((d: any) => ({
             time: d.time,
@@ -20,11 +17,16 @@ export async function handleBayesianInference(args: ToolArgs): Promise<ToolResul
 
         const result = await abcSMC({
             simulate: async (overrides) => {
-                const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-                return simulate(0, runModel, simOptions, {
-                    checkCancelled: () => { },
-                    postMessage: () => { },
+                const sim = await bng3NodeSimulate(parsedArgs.code, {
+                    method: simOptions.method === 'nf' || simOptions.method === 'nfsim' ? 'ode' : simOptions.method,
+                    solver: simOptions.solver,
+                    t_end: simOptions.t_end,
+                    n_steps: simOptions.n_steps,
+                    parameterOverrides: overrides,
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
                 });
+                return { data: sim.data };
             },
             priors: parsedArgs.priors as ABCSMCConfig['priors'],
             experimentalData,
