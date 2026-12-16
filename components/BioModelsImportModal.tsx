@@ -51,7 +51,11 @@ export const BioModelsImportModal: React.FC<BioModelsImportModalProps> = ({ isOp
         <div className="mb-3">
           <Input value={id} onChange={(e) => setId(e.target.value)} placeholder="BioModels ID" aria-label="BioModels model ID" />
         </div>
-        {error && <div className="text-sm text-red-600 mb-3">{error}</div>}
+        {error && (
+          <div role="alert" className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded p-2.5 mb-3">
+            {error}
+          </div>
+        )}
         <div className="flex gap-2 justify-end">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button onClick={fetchFromBioModels} disabled={loading}>{loading ? 'Fetching...' : 'Fetch & Import'}</Button>

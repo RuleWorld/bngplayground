@@ -3,13 +3,13 @@ import { EditorPanel } from './components/EditorPanel';
 import { DesignerPanel } from './components/DesignerPanel';
 import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
-import { exportToSBML } from './services/exportSBML';
+import { exportToSBML, exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
-import { exportToNet } from './services/exportNet';
-import { exportToSedML } from './services/exportSedML';
-import { exportToOMEX } from './services/exportOMEX';
+import { exportToNet, exportToNetWithBng3 } from './services/exportNet';
+import { exportToSedML, exportToSedMLWithBng3 } from './services/exportSedML';
+import { exportToOMEX, exportToOMEXWithBng3 } from './services/exportOMEX';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
 import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type CatalogExample } from './services/modelCatalog';
@@ -1112,7 +1112,8 @@ function App() {
       );
       const result = await bnglService.atomize(text, {
         timeoutMs: SBML_IMPORT_TIMEOUT_MS,
-        description: `SBML import atomize (${file.name})`,
+        description: `SBML import (${file.name})`,
+        sourceName: file.name,
       });
       if (result.success && result.bngl) {
         handleCodeChange(result.bngl);
@@ -1125,7 +1126,15 @@ function App() {
         console.log(`[App][SBML Import] success in ${Math.round(performance.now() - startedAt)} ms`);
         setStatus({ type: 'success', message: 'SBML imported successfully!' });
       } else {
-        setStatus({ type: 'error', message: `Import failed: ${result.error || 'Unknown error'}` });
+        const pkgs = result.unsupportedPackages?.length
+          ? ` Unsupported SBML packages: ${result.unsupportedPackages.join(', ')}.`
+          : '';
+        const hint = result.nativeRouteHint
+          ? ` Use native Python: ${result.nativeRouteHint}`
+          : '';
+        const detail = `${result.error || 'Unknown error'}${pkgs}${hint}`;
+        setStatus({ type: 'error', message: `Import failed: ${detail}` });
+        throw new Error(detail);
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -1152,7 +1161,9 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SBML...' });
     try {
-      const xml = await exportToSBML(model);
+      const xml = code?.trim()
+        ? await exportToSBMLWithBng3(code, preparedParameterOverridesRef.current)
+        : await exportToSBML(model);
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1174,10 +1185,14 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating NET file...' });
     try {
-      const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
-        description: 'Retrieve prepared network for NET export',
-      }, model);
-      const netString = await exportToNet(generatedModel);
+      const netString = code?.trim()
+        ? await exportToNetWithBng3(code, preparedParameterOverridesRef.current)
+        : await (async () => {
+            const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
+              description: 'Retrieve prepared network for NET export',
+            }, model);
+            return exportToNet(generatedModel);
+          })();
       const blob = new Blob([netString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1199,16 +1214,25 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating ODE (.ode) file...' });
     try {
-      const { exportModelToODE } = await import('./services/exportODE');
-      const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
-        description: 'Retrieve prepared network for ODE export',
-      }, model);
-      const odeString = await exportModelToODE(generatedModel, loadedModelName?.replace(/\s+/g, '_') || 'model');
+      const modelSlug = loadedModelName?.replace(/\s+/g, '_') || 'model';
+      const odeString = code?.trim()
+        ? await (await import('./services/exportODE')).exportModelToODEWithBng3(
+            code,
+            modelSlug,
+            preparedParameterOverridesRef.current,
+          )
+        : await (async () => {
+            const { exportModelToODE } = await import('./services/exportODE');
+            const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
+              description: 'Retrieve prepared network for ODE export',
+            }, model);
+            return exportModelToODE(generatedModel, modelSlug);
+          })();
       const blob = new Blob([odeString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${loadedModelName?.replace(/\s+/g, '_') || 'model'}.ode`;
+      a.download = `${modelSlug}.ode`;
       a.click();
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'ODE (.ode) export generated.' });
@@ -1225,11 +1249,22 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SED-ML...' });
     try {
-      const xml = exportToSedML(model, {
-        t_end: simOptions?.t_end || 100,
-        n_steps: simOptions?.n_steps || 100,
-        method: (simOptions?.method as any) || 'ode'
-      });
+      const xml = code?.trim()
+        ? await exportToSedMLWithBng3(
+            code,
+            {
+              modelName: loadedModelName || 'model',
+              t_end: simOptions?.t_end || 100,
+              n_steps: simOptions?.n_steps || 100,
+              method: (simOptions?.method as string) || 'ode',
+            },
+            preparedParameterOverridesRef.current,
+          )
+        : exportToSedML(model, {
+            t_end: simOptions?.t_end || 100,
+            n_steps: simOptions?.n_steps || 100,
+            method: (simOptions?.method as any) || 'ode'
+          });
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1251,14 +1286,27 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating OMEX archive...' });
     try {
-      const data = exportToOMEX(model, code, {
-        modelName: loadedModelName || 'model',
-        simulationOptions: {
-          t_end: simOptions?.t_end || 100,
-          n_steps: simOptions?.n_steps || 100,
-          method: (simOptions?.method as any) || 'ode'
-        }
-      });
+      const data = code?.trim()
+        ? await exportToOMEXWithBng3(
+            code,
+            {
+              modelName: loadedModelName || 'model',
+              simulationOptions: {
+                t_end: simOptions?.t_end || 100,
+                n_steps: simOptions?.n_steps || 100,
+                method: (simOptions?.method as string) || 'ode',
+              },
+            },
+            preparedParameterOverridesRef.current,
+          )
+        : exportToOMEX(model, code, {
+            modelName: loadedModelName || 'model',
+            simulationOptions: {
+              t_end: simOptions?.t_end || 100,
+              n_steps: simOptions?.n_steps || 100,
+              method: (simOptions?.method as any) || 'ode'
+            }
+          });
       // Convert to Blob; slice(0) ensures we have a standard ArrayBuffer, avoiding SharedArrayBuffer type mismatches.
       const blob = new Blob([data.slice(0)], { type: 'application/omex+zip' });
       const url = URL.createObjectURL(blob);

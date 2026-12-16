@@ -17,7 +17,6 @@ import fcose from 'cytoscape-fcose';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import type { BNGLModel, IgraphAnalysisResult, NetworkAnalysisPayload } from '../../types';
 import { buildGraphPayload } from '../../services/igraphNetworkAnalysis';
-import { tsAnalyseGraph } from '../../services/tsNetworkAnalysis';
 import { bnglService } from '../../services/bnglService';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
@@ -186,7 +185,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
     });
   }, [model, hasReactionNetwork, hasMolecules]); // graphType intentionally omitted
 
-  // Run analysis (sends payload to igraph WASM worker)
+  // Run analysis (sends payload to BNG3 network_metrics via worker)
   const runAnalysis = useCallback(async () => {
     if (!model) return;
     setIsLoading(true);
@@ -195,54 +194,56 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
     setExpansionWarning(null);
     setLayoutDone(false);
     try {
-      // Auto-expand reaction network if needed
-      let sourceModel = graphType === 'reaction' && expandedReactionModel ? expandedReactionModel : model;
-      if (graphType === 'reaction' && (sourceModel.reactions?.length ?? 0) === 0) {
-        setIsExpandingNetwork(true);
+      let payload: NetworkAnalysisPayload | null = null;
+      if (graphType === 'reaction' && bnglText && typeof Worker !== 'undefined' && typeof bnglService?.exportText === 'function') {
         try {
-          sourceModel = await bnglService.generateNetwork(sourceModel, {}, {
-            timeoutMs: 120_000,
-            description: 'Network expansion for Reaction graph',
-          });
-          setExpandedReactionModel(sourceModel);
-          // A capped expansion returns a usable but truncated network: say so instead
-          // of letting the graph below look like the model's real reaction network.
-          setExpansionWarning(sourceModel.networkWarning ?? null);
-        } catch (expandErr: unknown) {
-          const msg = expandErr instanceof Error ? expandErr.message : String(expandErr);
-          throw new Error(`Network expansion failed: ${msg}`, { cause: expandErr });
-        } finally {
-          setIsExpandingNetwork(false);
+          const { text } = await bnglService.exportText(
+            'reaction_network',
+            { outputFormat: 'json', description: 'BNG3 Reaction Network Graph' },
+            bnglText,
+          );
+          const raw = JSON.parse(text) as {
+            directed?: boolean;
+            nodes?: Array<{ id: number; label?: string }>;
+            edges?: Array<{ source: number; target: number; label?: string }>;
+          };
+          if (Array.isArray(raw?.nodes) && Array.isArray(raw?.edges)) {
+            payload = {
+              graphType: 'reaction',
+              nodeLabels: raw.nodes.map((n) => String(n.label ?? n.id)),
+              edges: raw.edges.map((e) => ({ from: Number(e.source), to: Number(e.target) })),
+              directed: raw.directed ?? true,
+            };
+          }
+        } catch {
+          // Fall back below if BNG3 reaction_network export is unavailable
         }
       }
-      const payload = buildGraphPayload(sourceModel, graphType);
-      let analysisResult;
-      try {
-        analysisResult = await bnglService.analyseNetwork(payload, {
-          timeoutMs: 60_000,
-          description: `igraph analysis (${graphType})`,
-        });
-      } catch (igraphErr: unknown) {
-        const msg = igraphErr instanceof Error ? igraphErr.message : String(igraphErr);
-        if (
-          msg.includes('igraph_loader') ||
-          msg.includes('igraph.wasm') ||
-          msg.includes('Failed to resolve') ||
-          msg.includes('WASM not built') ||
-          // WebAssembly.RuntimeError from WASM trap (e.g. Louvain RNG call_indirect crash)
-          msg.includes('index out of bounds') ||
-          msg.includes('RuntimeError') ||
-          msg.includes('WebAssembly') ||
-          msg.includes('memory access') ||
-          msg.includes('unreachable')
-        ) {
-          // igraph WASM not available or crashed — use pure-TypeScript fallback
-          setWasmMissing(true);
-          analysisResult = tsAnalyseGraph(payload);
-        } else {
-          throw igraphErr;
+      if (!payload) {
+        // Auto-expand reaction network if needed
+        let sourceModel = graphType === 'reaction' && expandedReactionModel ? expandedReactionModel : model;
+        if (graphType === 'reaction' && (sourceModel.reactions?.length ?? 0) === 0) {
+          setIsExpandingNetwork(true);
+          try {
+            sourceModel = await bnglService.generateNetwork(sourceModel, {}, {
+              timeoutMs: 120_000,
+              description: 'Network expansion for Reaction graph',
+            });
+            setExpandedReactionModel(sourceModel);
+            setExpansionWarning(sourceModel.networkWarning ?? null);
+          } catch (expandErr: unknown) {
+            const msg = expandErr instanceof Error ? expandErr.message : String(expandErr);
+            throw new Error(`Network expansion failed: ${msg}`, { cause: expandErr });
+          } finally {
+            setIsExpandingNetwork(false);
+          }
         }
+        payload = buildGraphPayload(sourceModel, graphType);
       }
+      const analysisResult = await bnglService.analyseNetwork(payload, {
+        timeoutMs: 60_000,
+        description: `BNG3 network analysis (${graphType})`,
+      });
       setCurrentPayload(payload);
       setResult(analysisResult);
       setCompletedModelSource(bnglText || null);

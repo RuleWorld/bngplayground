@@ -17,11 +17,16 @@ import {
   getBufferDescriptor,
   type ActionYield,
   type ActionYieldNfPhase,
+  type AnalyzeRequest,
+  type AnalyzeResponse,
+  type Bng3AnalysisKind,
   type Bng3BufferDescriptor,
   type Bng3Diagnostic,
+  type Bng3ExportArchiveFile,
   type Bng3HostError,
   type Bng3HostRequest,
   type Bng3HostResponseBase,
+  type Bng3InterchangeExportFormat,
   type Bng3PhaseSummary,
   type Bng3Provenance,
   type Bng3TerminalState,
@@ -30,10 +35,15 @@ import {
   type Bng3WasmManifest,
   type BngHostEmscriptenModule,
   type BngHostModuleKind,
+  type BnglToExportRequest,
+  type BnglToExportResponse,
   type FinitePhaseOptions,
   type HelloResponse,
   type NfRunRequest,
   type NfRunResponse,
+  type SbmlToBnglOptions,
+  type SbmlToBnglRequest,
+  type SbmlToBnglResponse,
   type SessionEvalObservableRequest,
   type SessionEvalObservableResponse,
   type SessionExportTextRequest,
@@ -586,9 +596,30 @@ export class Bng3HostClient {
   }
 
   public sessionExportText(
-    req: Omit<SessionExportTextRequest, 'op'>,
+    req: Omit<SessionExportTextRequest, 'op'> & { output_format?: 'gml' | 'json'; graph_format?: 'gml' | 'json' },
   ): Bng3HostCallResult<SessionExportTextResponse> {
-    return this.call<SessionExportTextResponse>({ op: 'session_export_text', ...req });
+    return this.call<SessionExportTextResponse>({
+      op: 'session_export_text',
+      ...req,
+    } as SessionExportTextRequest);
+  }
+
+  public sbmlToBngl(
+    req: Omit<SbmlToBnglRequest, 'op'>,
+  ): Bng3HostCallResult<SbmlToBnglResponse> {
+    return this.call<SbmlToBnglResponse>({ op: 'sbml_to_bngl', ...req });
+  }
+
+  public bnglToExport(
+    req: Omit<BnglToExportRequest, 'op'>,
+  ): Bng3HostCallResult<BnglToExportResponse> {
+    return this.call<BnglToExportResponse>({ op: 'bngl_to_export', ...req });
+  }
+
+  public analyze<TResult extends Record<string, unknown> = Record<string, unknown>>(
+    req: Omit<AnalyzeRequest, 'op'>,
+  ): Bng3HostCallResult<AnalyzeResponse<TResult>> {
+    return this.call<AnalyzeResponse<TResult>>({ op: 'analyze', ...req });
   }
 }
 
@@ -1319,6 +1350,11 @@ export async function exportTextWithBng3(
     bnglSource: string;
     sourceName?: string;
     format: SessionTextExportFormat;
+    outputFormat?: 'gml' | 'json';
+    generateNetwork?: boolean;
+    maxSpecies?: number;
+    maxReactions?: number;
+    maxIterations?: number;
     parameterOverrides?: Record<string, number>;
     speciesOverrides?: Record<string, number>;
     compartmentOverrides?: Record<string, number>;
@@ -1337,18 +1373,218 @@ export async function exportTextWithBng3(
     throw new Error(formatBng3HostError(opened));
   }
   try {
+    const needsNetwork =
+      params.generateNetwork ??
+      (params.format === 'net' ||
+        params.format === 'rinf' ||
+        params.format === 'reaction_network' ||
+        params.format === 'process');
+    if (needsNetwork) {
+      const netResp = client.sessionGenerateNetwork({
+        session_handle: opened.session_handle,
+        ...(params.maxSpecies !== undefined ? { max_species: params.maxSpecies } : {}),
+        ...(params.maxReactions !== undefined ? { max_reactions: params.maxReactions } : {}),
+        ...(params.maxIterations !== undefined ? { max_iterations: params.maxIterations } : {}),
+      });
+      if (!netResp.ok) {
+        throw new Error(formatBng3HostError(netResp));
+      }
+    }
     const { response, buffers } = client.sessionExportText({
       session_handle: opened.session_handle,
       format: params.format,
+      ...(params.outputFormat ? { output_format: params.outputFormat } : {}),
     });
     if (!response.ok) {
       throw new Error(formatBng3HostError(response));
     }
     const textBuf = buffers.get('text');
-    return typeof textBuf === 'string' ? textBuf : (response.text ?? '');
+    if (typeof textBuf === 'string') return textBuf;
+    for (const buf of buffers.values()) {
+      if (typeof buf === 'string') return buf;
+    }
+    return response.text ?? '';
   } finally {
     client.releaseHandle(opened.session_handle);
   }
+}
+
+export class Bng3UnsupportedSbmlError extends Error {
+  public readonly code: string;
+  public readonly status: string;
+  public readonly unsupportedPackages: string[];
+  public readonly nativeRouteHint?: string;
+  public readonly diagnostics: Bng3Diagnostic[];
+
+  constructor(response: Pick<SbmlToBnglResponse, 'status' | 'error' | 'diagnostics' | 'unsupported_packages' | 'native_route_hint'>) {
+    const baseMsg = response.error?.message || 'SBML construct is unsupported in browser WASM';
+    const hintSuffix = response.native_route_hint
+      ? ` Native Python route: ${response.native_route_hint}`
+      : '';
+    super(`${baseMsg}${hintSuffix}`);
+    this.name = 'Bng3UnsupportedSbmlError';
+    this.code = response.error?.code || 'UNSUPPORTED_SBML_FEATURE';
+    this.status = response.status;
+    this.unsupportedPackages = [...(response.unsupported_packages ?? [])];
+    this.nativeRouteHint = response.native_route_hint;
+    this.diagnostics = [...(response.diagnostics ?? [])];
+  }
+}
+
+export interface Bng3SbmlImportResult {
+  bnglSource: string;
+  warnings: string[];
+  diagnostics: Bng3Diagnostic[];
+  provenance: Bng3Provenance;
+}
+
+export async function sbmlToBnglWithBng3(
+  params: {
+    sbmlXml: string;
+    atomize?: boolean;
+    sourceName?: string;
+    bng2Dialect?: boolean;
+  },
+  loadOptions?: Bng3LoadOptions,
+): Promise<Bng3SbmlImportResult> {
+  const client = await getBng3Client('bng3_interchange', loadOptions);
+  const options: SbmlToBnglOptions = {
+    ...(params.atomize !== undefined ? { atomize: params.atomize } : {}),
+    ...(params.sourceName ? { source_name: params.sourceName } : {}),
+    ...(params.bng2Dialect !== undefined ? { bng2_dialect: params.bng2Dialect } : {}),
+  };
+  const { response, buffers } = client.sbmlToBngl({
+    sbml_xml: params.sbmlXml,
+    ...(Object.keys(options).length > 0 ? { options } : {}),
+  });
+  if (!response.ok || response.status === 'failed' || response.status === 'unsupported') {
+    if (
+      response.status === 'unsupported' ||
+      response.native_route_hint ||
+      (response.unsupported_packages && response.unsupported_packages.length > 0)
+    ) {
+      throw new Bng3UnsupportedSbmlError(response);
+    }
+    throw new Error(formatBng3HostError(response));
+  }
+  const bufBngl = buffers.get('bngl');
+  const bnglSource = response.bngl_source ?? (typeof bufBngl === 'string' ? bufBngl : '');
+  if (!bnglSource.trim()) {
+    throw new Error('BNG3 sbml_to_bngl returned empty BNGL source');
+  }
+  return {
+    bnglSource,
+    warnings: [...(response.warnings ?? [])],
+    diagnostics: [...(response.diagnostics ?? [])],
+    provenance: response.provenance,
+  };
+}
+
+export interface Bng3InterchangeExportResult {
+  format: Bng3InterchangeExportFormat | string;
+  text: string;
+  files: Bng3ExportArchiveFile[];
+  warnings: string[];
+  diagnostics: Bng3Diagnostic[];
+  provenance: Bng3Provenance;
+}
+
+export async function bnglToExportWithBng3(
+  params: {
+    bnglSource: string;
+    sourceName?: string;
+    format: Bng3InterchangeExportFormat;
+    parameterOverrides?: Record<string, number>;
+    speciesOverrides?: Record<string, number>;
+    compartmentOverrides?: Record<string, number>;
+    options?: Record<string, unknown>;
+  },
+  loadOptions?: Bng3LoadOptions,
+): Promise<Bng3InterchangeExportResult> {
+  const client = await getBng3Client('bng3_interchange', loadOptions);
+  const { response, buffers } = client.bnglToExport({
+    bngl_source: params.bnglSource,
+    source_name: params.sourceName ?? 'model.bngl',
+    format: params.format,
+    ...(params.parameterOverrides ? { parameter_overrides: params.parameterOverrides } : {}),
+    ...(params.speciesOverrides ? { species_overrides: params.speciesOverrides } : {}),
+    ...(params.compartmentOverrides ? { compartment_overrides: params.compartmentOverrides } : {}),
+    ...(params.options ? { options: params.options } : {}),
+  });
+  if (!response.ok || response.status === 'failed' || response.status === 'unsupported') {
+    throw new Error(formatBng3HostError(response));
+  }
+  let text = response.text ?? '';
+  if (!text) {
+    for (const buf of buffers.values()) {
+      if (typeof buf === 'string') {
+        text = buf;
+        break;
+      }
+    }
+  }
+  return {
+    format: response.format,
+    text,
+    files: [...(response.files ?? [])],
+    warnings: [...(response.warnings ?? [])],
+    diagnostics: [...(response.diagnostics ?? [])],
+    provenance: response.provenance,
+  };
+}
+
+export interface Bng3AnalyzeResult<TResult extends Record<string, unknown> = Record<string, unknown>> {
+  analysis: Bng3AnalysisKind | string;
+  result: TResult;
+  warnings: string[];
+  diagnostics: Bng3Diagnostic[];
+  provenance: Bng3Provenance;
+}
+
+export async function analyzeWithBng3<
+  TResult extends Record<string, unknown> = Record<string, unknown>,
+>(
+  params: {
+    analysis: Bng3AnalysisKind | string;
+    bnglSource?: string;
+    sourceName?: string;
+    parameterOverrides?: Record<string, number>;
+    speciesOverrides?: Record<string, number>;
+    compartmentOverrides?: Record<string, number>;
+    options?: Record<string, unknown>;
+  },
+  loadOptions?: Bng3LoadOptions,
+): Promise<Bng3AnalyzeResult<TResult>> {
+  const client = await getBng3Client('bng3_interchange', loadOptions);
+  const { response, buffers } = client.analyze<TResult>({
+    analysis: params.analysis,
+    ...(params.bnglSource !== undefined ? { bngl_source: params.bnglSource } : {}),
+    ...(params.sourceName ? { source_name: params.sourceName } : {}),
+    ...(params.parameterOverrides ? { parameter_overrides: params.parameterOverrides } : {}),
+    ...(params.speciesOverrides ? { species_overrides: params.speciesOverrides } : {}),
+    ...(params.compartmentOverrides ? { compartment_overrides: params.compartmentOverrides } : {}),
+    ...(params.options ? { options: params.options } : {}),
+  });
+  if (!response.ok || response.status === 'failed' || response.status === 'unsupported') {
+    throw new Error(formatBng3HostError(response));
+  }
+  let result = response.result;
+  if (!result) {
+    const raw = buffers.get('result');
+    if (typeof raw === 'string' && raw.trim()) {
+      result = JSON.parse(raw) as TResult;
+    }
+  }
+  if (!result) {
+    throw new Error(`BNG3 analyze('${params.analysis}') returned empty result`);
+  }
+  return {
+    analysis: response.analysis,
+    result,
+    warnings: [...(response.warnings ?? [])],
+    diagnostics: [...(response.diagnostics ?? [])],
+    provenance: response.provenance,
+  };
 }
 
 export interface RetainedSessionState {
