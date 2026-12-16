@@ -16,7 +16,8 @@ import {
   generateExpandedNetwork as generateExpandedNetworkService,
   loadEvaluator,
 } from '@bngplayground/engine';
-import { analyseGraph } from '../igraphLoader';
+import { analyzeWithBng3 } from '../bng3Loader';
+import { tsAnalyseGraph } from '../tsNetworkAnalysis';
 import type { JobState } from './types';
 
 // ---- Shared context contract ------------------------------------------------
@@ -152,7 +153,29 @@ export async function handleAnalyseNetwork(
     if (!analysisPayload || !Array.isArray(analysisPayload.nodeLabels)) {
       throw new Error('analyse_network: invalid or missing NetworkAnalysisPayload');
     }
-    const result = await analyseGraph(analysisPayload);
+    const { result: bng3Metrics } = await analyzeWithBng3({
+      analysis: 'network_metrics',
+      options: {
+        node_labels: analysisPayload.nodeLabels,
+        edges: analysisPayload.edges.map((e) => [e.from, e.to]),
+        directed: analysisPayload.directed,
+        compute_centrality: true,
+      },
+    });
+    const perNode = tsAnalyseGraph(analysisPayload);
+    const numConnected = Number(bng3Metrics.numConnectedComponents ?? perNode.components);
+    const result = {
+      ...perNode,
+      nodeCount: Number(bng3Metrics.numNodes ?? perNode.nodeCount),
+      edgeCount: Number(bng3Metrics.numEdges ?? perNode.edgeCount),
+      globalClustering: Number(bng3Metrics.globalClustering ?? perNode.globalClustering),
+      diameter: Number(bng3Metrics.diameter ?? perNode.diameter),
+      avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? perNode.avgPathLength),
+      communityCount: Number(bng3Metrics.numCommunities ?? perNode.communityCount),
+      modularity: Number(bng3Metrics.modularity ?? perNode.modularity),
+      components: numConnected,
+      isConnected: numConnected <= 1,
+    };
     const response: WorkerResponse = {
       id,
       type: 'analyse_network_success',

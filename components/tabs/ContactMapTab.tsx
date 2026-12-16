@@ -1,11 +1,14 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { BNGLModel, SimulationResults } from '../../types';
 import { ContactMapViewer } from '../ContactMapViewer';
+import type { ContactMap } from '../../types/visualization';
 import { buildContactMap } from '../../services/visualization/contactMapBuilder';
 import { buildRuleOverlays } from '../../services/visualization/buildRuleOverlays';
 import type { RuleOverlay } from '../../services/visualization/ruleOverlay';
 import { buildContactMapSnapshots, ContactMapSnapshot } from '../../services/visualization/dynamicContactMap';
 import { getRuleId, getRuleLabel } from '../../services/ruleIdentity';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 interface ContactMapTabProps {
     model: BNGLModel | null;
@@ -21,7 +24,7 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
     const [dynamicEnabled, setDynamicEnabled] = useState(false);
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-    const contactMap = useMemo(() => {
+    const localContactMap = useMemo<ContactMap>(() => {
         if (!model) {
             return { nodes: [], edges: [] };
         }
@@ -30,6 +33,38 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
             getRuleLabel,
         });
     }, [model]);
+
+    const [bng3ContactMap, setBng3ContactMap] = useState<ContactMap | null>(null);
+
+    useEffect(() => {
+        if (!model || typeof Worker === 'undefined' || typeof bnglService?.exportText !== 'function') {
+            setBng3ContactMap(null);
+            return;
+        }
+        const source = getRegisteredModelSource(model);
+        if (!source) {
+            setBng3ContactMap(null);
+            return;
+        }
+        let cancelled = false;
+        void bnglService
+            .exportText('contactmap', { outputFormat: 'json', description: 'BNG3 Contact Map' }, source)
+            .then(({ text }) => {
+                if (cancelled || !text.trim()) return;
+                const parsed = JSON.parse(text) as ContactMap;
+                if (Array.isArray(parsed?.nodes) && Array.isArray(parsed?.edges)) {
+                    setBng3ContactMap(parsed);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setBng3ContactMap(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [model]);
+
+    const contactMap = bng3ContactMap ?? localContactMap;
 
     const ruleOverlays = useMemo(() => {
         const reactionRules = model?.reactionRules ?? [];

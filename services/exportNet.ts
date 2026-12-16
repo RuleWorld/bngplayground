@@ -1,5 +1,17 @@
 import { BNGLParser, GraphCanonicalizer, NetworkExporter, Species, Rxn } from '@bngplayground/engine';
 import type { BNGLModel, BNGLSpecies } from '../types';
+import { bnglService } from './bnglService';
+
+export const exportToNetWithBng3 = async (
+  bnglSource: string,
+  parameterOverrides?: Record<string, number>,
+): Promise<string> => {
+  const res = await bnglService.interchangeExport('net', {
+    bnglSource,
+    parameterOverrides,
+  });
+  return res.text;
+};
 
 export const exportToNet = async (model: BNGLModel, evalParamMap?: Map<string, number>): Promise<string> => {
   const expandedSpecies = model.species ?? [];
