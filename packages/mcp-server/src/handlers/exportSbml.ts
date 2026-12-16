@@ -17,6 +17,7 @@ export async function handleExportSbml(args: ToolArgs): Promise<ToolResult<any>>
             isNetworkExpanded: true,
             size: exported.text.length,
             note: 'Exported via BNG3 native SBML writer.',
+            provenance: exported.provenance,
         });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));

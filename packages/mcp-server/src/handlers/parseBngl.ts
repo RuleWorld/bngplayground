@@ -3,12 +3,13 @@ import { ToolArgs, ToolResult } from '../types/index.js';
 import { parseBnglArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { bng3NodeExportText } from '../bng3NodeClient.js';
+import { bng3NodeExportText, getBng3NodeProvenance } from '../bng3NodeClient.js';
 
 export async function handleParseBngl(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('parse_bngl', parseBnglArgsSchema, args);
         const result = parseBNGLWithANTLR(parsedArgs.code);
+        const provenance = await getBng3NodeProvenance();
         if (result.success && result.model) {
             try {
                 const regText = await bng3NodeExportText(parsedArgs.code, 'regulatory', { outputFormat: 'json', generateNetwork: false });
@@ -23,6 +24,7 @@ export async function handleParseBngl(args: ToolArgs): Promise<ToolResult<any>> 
                 };
                 return createToolResult({
                     ...result,
+                    provenance,
                     regulatoryGraph: regRaw?.nodes && regRaw?.edges ? {
                         nodes: regRaw.nodes.map((n) => ({
                             id: String(n.id),
@@ -54,7 +56,7 @@ export async function handleParseBngl(args: ToolArgs): Promise<ToolResult<any>> 
                 // Fall back to base parse result if graph export fails on incomplete snippets
             }
         }
-        return createToolResult(result);
+        return createToolResult({ ...result, provenance });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);

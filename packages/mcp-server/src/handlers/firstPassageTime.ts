@@ -1,15 +1,13 @@
-import { computeFirstPassageTimes, simulate, loadEvaluator } from '@bngplayground/engine';
+import { computeFirstPassageTimes } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { firstPassageTimeArgsSchema } from '../schemas/index.js';
 import {
     createToolResult,
     parseArgs,
     parseModelOrThrow,
-    expandModel,
-    cloneExpandedModel,
-    updateMassActionRates,
 } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 /**
  * first_passage_time
@@ -36,7 +34,6 @@ import { structureError } from '../services/errors.js';
 export async function handleFirstPassageTime(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('first_passage_time', firstPassageTimeArgsSchema, args);
-        await loadEvaluator();
 
         if (!parsedArgs.code || parsedArgs.code.trim() === '') {
             return createToolResult(structureError(
@@ -76,12 +73,10 @@ export async function handleFirstPassageTime(args: ToolArgs): Promise<ToolResult
         }
 
         const model = parseModelOrThrow(parsedArgs.code);
-        const expanded = await expandModel(model);
 
-        const reactions = expanded.reactions ?? [];
-        if (reactions.length === 0) {
+        if ((model.reactionRules?.length ?? 0) === 0 && (model.reactions?.length ?? 0) === 0) {
             return createToolResult(structureError(
-                new Error('Expanded model has no reactions — cannot run SSA simulation for first passage time'),
+                new Error('Model has no reactions — cannot run SSA simulation for first passage time'),
             ));
         }
 
@@ -100,14 +95,14 @@ export async function handleFirstPassageTime(args: ToolArgs): Promise<ToolResult
 
         for (let i = 0; i < parsedArgs.n_trajectories; i++) {
             try {
-                const runModel = cloneExpandedModel(expanded);
-                updateMassActionRates(runModel);
-                const simResult = await simulate(0, runModel, {
+                const simResult = await bng3NodeSimulate(parsedArgs.code, {
                     method: 'ssa',
                     t_end: parsedArgs.t_end,
                     n_steps: parsedArgs.n_steps,
                     seed: baseSeed + i,
-                } as any, { checkCancelled: () => {}, postMessage: () => {} });
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
+                });
 
                 const times = simResult.data.map((d) => Number(d.time));
                 const values: Record<string, number[]> = {};

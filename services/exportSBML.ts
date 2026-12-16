@@ -13,6 +13,12 @@ export const exportToSBMLWithBng3 = async (
     parameterOverrides,
     exportOptions: options,
   });
+  if (res.provenance?.bng3_commit && !res.text.includes('BNG3 commit:')) {
+    const comment = `<!-- BNG3 commit: ${res.provenance.bng3_commit} (abi_version=${res.provenance.abi_version}) -->\n`;
+    return res.text.startsWith('<?xml')
+      ? res.text.replace(/(<\?xml[^>]*>\s*)/i, `$1${comment}`)
+      : `${comment}${res.text}`;
+  }
   return res.text;
 };
 

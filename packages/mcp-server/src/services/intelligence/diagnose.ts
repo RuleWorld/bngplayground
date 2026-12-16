@@ -3,21 +3,17 @@ import {
     analyzeReactionInformation,
     computeFIM,
     profileLikelihood,
-    simulate,
     sobolSensitivity,
-    loadEvaluator,
 } from '@bngplayground/engine';
 import {
     parseModelOrThrow,
     validateModel,
-    cloneExpandedModel,
-    applyPreparedModelOverrides,
-    updateMassActionRates,
     expandModel,
     buildSimulationOptions,
     withDataOnlySimulationOutput,
     findUnreachableRules,
 } from '../../services/engine.js';
+import { bng3NodeSimulate } from '../../bng3NodeClient.js';
 import { handleSimulate } from '../../handlers/simulate.js';
 import { handleGetContactMap } from '../../handlers/getContactMap.js';
 import {
@@ -220,12 +216,11 @@ export async function diagnoseModelDeep(args: {
             n_steps: args.n_steps,
         }));
 
-        await loadEvaluator();
         const simulateWithOverrides = async (overrides: Record<string, number>) => {
-            const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-            return simulate(0, runModel, simOptions, {
-                checkCancelled: () => { },
-                postMessage: () => { },
+            return bng3NodeSimulate(args.code!, {
+                ...simOptions,
+                method: simOptions.method === 'nf' || simOptions.method === 'nfsim' ? 'ode' : simOptions.method,
+                parameterOverrides: overrides,
             });
         };
 
@@ -464,17 +459,20 @@ export async function diagnoseModelDeep(args: {
                 try {
                     const reactions = expandedModel.reactions ?? [];
                     if (reactions.length > 0) {
-                        const runModel = cloneExpandedModel(expandedModel);
-                        updateMassActionRates(runModel);
-                        const simRes = await simulate(0, runModel, {
+                        const simRes = await bng3NodeSimulate(args.code!, {
                             method: 'ssa',
                             t_end: args.t_end ?? 100,
                             n_steps: args.n_steps ?? 100,
                             seed: 42,
                             recordFirings: true,
                             maxFiringEvents: 100000,
-                        } as any, { checkCancelled: () => {}, postMessage: () => {} });
-                        const firingLog = simRes.firingLog ?? [];
+                        });
+                        const firingLog = (simRes.firingLog ?? []).map((ev) => ({
+                            time: ev.time,
+                            reactionIndex: ev.reactionIndex,
+                            propensity: 1,
+                            ruleName: reactions[ev.reactionIndex]?.name,
+                        }));
                         if (firingLog.length >= 50) {
                             const analysis = analyzeReactionInformation({ firingLog, nReactions: reactions.length });
                             const reactionRule = buildReactionRuleMap(firingLog);

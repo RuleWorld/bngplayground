@@ -1,15 +1,13 @@
-import { perturbationScreen, estimatePerturbationSimulations, simulate, loadEvaluator } from '@bngplayground/engine';
+import { perturbationScreen, estimatePerturbationSimulations } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { perturbationScreenArgsSchema } from '../schemas/index.js';
 import {
     createToolResult,
     parseArgs,
     parseModelOrThrow,
-    expandModel,
-    cloneExpandedModel,
-    updateMassActionRates,
 } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 /**
  * perturbation_screen
@@ -41,8 +39,6 @@ export async function handlePerturbationScreen(args: ToolArgs): Promise<ToolResu
                 new Error('max_pairwise > 1000 is not supported to avoid excessive execution times.'),
             ));
         }
-
-        await loadEvaluator();
 
         // Validate up-front that the BNGL parses, so the user gets a clean
         // error before we spawn N background simulations.
@@ -83,19 +79,15 @@ export async function handlePerturbationScreen(args: ToolArgs): Promise<ToolResu
             metric: parsedArgs.metric,
             maxPairwise: parsedArgs.max_pairwise,
             runSimulation: async (bnglCode, t_end, n_steps) => {
-                // Each perturbed variant needs the full parse → expand pipeline
-                // because commented-out rules change the expanded network.
-                const model = parseModelOrThrow(bnglCode);
-                const expanded = await expandModel(model);
-                const runModel = cloneExpandedModel(expanded);
-                updateMassActionRates(runModel);
-                return simulate(0, runModel, {
+                const sim = await bng3NodeSimulate(bnglCode, {
                     method: parsedArgs.method ?? 'ode',
                     t_end,
                     n_steps,
-                    strictFunctionalRates: true,
                     ...(parsedArgs.solver ? { solver: parsedArgs.solver } : {}),
-                }, { checkCancelled: () => {}, postMessage: () => {} });
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
+                });
+                return { headers: sim.headers, data: sim.data };
             },
         });
 
