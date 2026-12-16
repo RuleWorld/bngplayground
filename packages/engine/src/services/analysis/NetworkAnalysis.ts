@@ -50,6 +50,12 @@ export interface NetworkAnalysis {
   boundarySpecies: number[];
   /** Floating species (appear both as reactants and products) */
   floatingSpecies: number[];
+  /** True if any reaction has a non-positive or non-finite mass-action rate constant */
+  hasInactiveReactions?: boolean;
+  /** True if any reaction uses non-mass-action/functional rate kinetics */
+  hasNonMassActionRates?: boolean;
+  /** Weak reversibility of the active subnetwork (only reactions with strictly positive rate > 0) */
+  isActiveWeaklyReversible?: boolean;
 }
 
 /**
@@ -360,6 +366,28 @@ export function analyzeNetwork(reactions: Rxn[], nSpecies: number): NetworkAnaly
     }
   }
 
+  // Check active kinetics (Deficiency Zero Theorem requires strictly positive mass-action rates)
+  const hasInactiveReactions = reactions.some(
+    (rxn) => typeof rxn.rate !== 'number' || !Number.isFinite(rxn.rate) || rxn.rate <= 0
+  );
+  const hasNonMassActionRates = reactions.some(
+    (rxn) => Boolean((rxn as unknown as { isFunctionalRate?: boolean; rateExpression?: string }).isFunctionalRate)
+  );
+  let isActiveWeaklyReversible = isWeaklyReversible;
+  if (hasInactiveReactions) {
+    const activeReactions = reactions.filter(
+      (rxn) => typeof rxn.rate === 'number' && Number.isFinite(rxn.rate) && rxn.rate > 0
+    );
+    if (activeReactions.length === 0) {
+      isActiveWeaklyReversible = false;
+    } else {
+      const activeComplexes = findComplexes(activeReactions);
+      const activeGraph = buildComplexGraph(activeReactions, activeComplexes);
+      const activeLinkageClasses = findLinkageClasses(activeComplexes, activeGraph);
+      isActiveWeaklyReversible = checkWeaklyReversible(activeGraph, activeLinkageClasses);
+    }
+  }
+
   // Classify species
   const { boundary, floating } = classifySpecies(reactions, nSpecies);
 
@@ -378,14 +406,18 @@ export function analyzeNetwork(reactions: Rxn[], nSpecies: number): NetworkAnaly
     isWeaklyReversible,
     isReversible,
     boundarySpecies: boundary,
-    floatingSpecies: floating
+    floatingSpecies: floating,
+    hasInactiveReactions,
+    hasNonMassActionRates,
+    isActiveWeaklyReversible,
   };
 }
 
 /**
  * Check Deficiency Zero Theorem conditions
  * 
- * If deficiency = 0 and network is weakly reversible, then:
+ * If deficiency = 0 and network is weakly reversible with strictly positive
+ * mass-action rates, then:
  * - There exists a unique positive steady state in each stoichiometric compatibility class
  * - The steady state is asymptotically stable
  */
@@ -394,11 +426,27 @@ export function checkDeficiencyZeroTheorem(analysis: NetworkAnalysis): {
   hasUniqueStableSSS: boolean;
   explanation: string;
 } {
+  if (analysis.hasNonMassActionRates) {
+    return {
+      applies: false,
+      hasUniqueStableSSS: false,
+      explanation: 'Deficiency Zero Theorem requires mass-action kinetics; network contains non-mass-action/functional rates.'
+    };
+  }
+
+  if (analysis.hasInactiveReactions && analysis.isActiveWeaklyReversible === false) {
+    return {
+      applies: false,
+      hasUniqueStableSSS: false,
+      explanation: 'Deficiency Zero Theorem requires strictly positive mass-action rates for all reactions; inactive (rate <= 0) reactions break weak reversibility.'
+    };
+  }
+
   if (analysis.deficiency === 0 && analysis.isWeaklyReversible) {
     return {
       applies: true,
       hasUniqueStableSSS: true,
-      explanation: 'Deficiency Zero Theorem: Network has unique, asymptotically stable positive steady state per stoichiometric compatibility class.'
+      explanation: 'Deficiency Zero Theorem (structural result for strictly positive mass-action rates): Network has a unique, asymptotically stable positive steady state per stoichiometric compatibility class.'
     };
   }
 

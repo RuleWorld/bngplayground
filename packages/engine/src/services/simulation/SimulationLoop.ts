@@ -11,7 +11,7 @@
  */
 
 import { BNGLFunction, BNGLModel, BNGLReaction, BNGLVariableStoichiometry, SimulationOptions, SimulationResults, SimulationPhase, SSAInfluenceData, SSAInfluenceTimeSeries, OdeSystemHandle } from '../../types';
-import type { CVODESolverStats } from '../../types';
+import type { CVODESolverStats, ReactionFiringEvent } from '../../types';
 import type { SolverResult } from './ODESolver';
 
 import { BNGLParser } from '../graph/core/BNGLParser';
@@ -2730,7 +2730,8 @@ export async function simulate(
       const rxnReactant0 = new Int32Array(numReactions).fill(-1);
       const rxnReactant1 = new Int32Array(numReactions).fill(-1);
       const rxnReactant2 = new Int32Array(numReactions).fill(-1);
-      const rxnReactantsRemaining = new Array<Int32Array | null>(numReactions).fill(null);
+      const rxnUniqueReactantSpecies = new Array<Int32Array | null>(numReactions).fill(null);
+      const rxnUniqueReactantMult = new Array<Int32Array | null>(numReactions).fill(null);
 
       for (let i = 0; i < numReactions; i++) {
         const reactants = concreteReactions[i].reactants;
@@ -2739,9 +2740,28 @@ export async function simulate(
         if (len > 0) rxnReactant0[i] = reactants[0];
         if (len > 1) rxnReactant1[i] = reactants[1];
         if (len > 2) rxnReactant2[i] = reactants[2];
-        if (len > 3) {
-          rxnReactantsRemaining[i] = reactants.subarray(3);
+        const hasRepeated3 = len === 3 && (reactants[0] === reactants[1] || reactants[0] === reactants[2] || reactants[1] === reactants[2]);
+        if (len > 3 || hasRepeated3) {
+          const multMap = new Map<number, number>();
+          for (let j = 0; j < len; j++) {
+            const idx = reactants[j];
+            multMap.set(idx, (multMap.get(idx) ?? 0) + 1);
+          }
+          const entries = Array.from(multMap.entries());
+          const spArr = new Int32Array(entries.length);
+          const mArr = new Int32Array(entries.length);
+          for (let j = 0; j < entries.length; j++) {
+            spArr[j] = entries[j][0];
+            mArr[j] = entries[j][1];
+          }
+          rxnUniqueReactantSpecies[i] = spArr;
+          rxnUniqueReactantMult[i] = mArr;
         }
+      }
+
+      const isConstantSpecies = new Uint8Array(numSpecies);
+      for (let i = 0; i < numSpecies; i++) {
+        isConstantSpecies[i] = model.species[i]?.isConstant ? 1 : 0;
       }
 
       // Pre-compute coalesced net state changes per reaction for ultra-fast, zero-overhead state updates
@@ -2762,10 +2782,12 @@ export async function simulate(
         const netDelta = new Map<number, number>();
         for (let j = 0; j < rxn.reactants.length; j++) {
           const idx = rxn.reactants[j];
+          if (isConstantSpecies[idx]) continue;
           netDelta.set(idx, (netDelta.get(idx) ?? 0) - 1);
         }
         for (let j = 0; j < rxn.products.length; j++) {
           const idx = rxn.products[j];
+          if (isConstantSpecies[idx]) continue;
           const stoich = rxn.productStoichiometries ? rxn.productStoichiometries[j] : 1;
           netDelta.set(idx, (netDelta.get(idx) ?? 0) + stoich);
         }
@@ -2807,6 +2829,54 @@ export async function simulate(
         }
       }
 
+      // Evaluate reactant product using falling factorials for repeated species
+      // (symmetry factor 1/m! is already folded into propensityFactor / kEff).
+      const evalReactantProduct = (rxnIdx: number): number => {
+        const count = rxnReactantCount[rxnIdx];
+        if (count === 0) return 1;
+        if (count === 1) {
+          const x = state[rxnReactant0[rxnIdx]];
+          return x > 0 ? x : 0;
+        }
+        if (count === 2) {
+          const r0 = rxnReactant0[rxnIdx];
+          const r1 = rxnReactant1[rxnIdx];
+          if (r0 === r1) {
+            const x = state[r0];
+            return x >= 2 ? x * (x - 1) : 0;
+          }
+          const x0 = state[r0];
+          const x1 = state[r1];
+          return x0 > 0 && x1 > 0 ? x0 * x1 : 0;
+        }
+        if (count === 3) {
+          const uniqueSp = rxnUniqueReactantSpecies[rxnIdx];
+          if (!uniqueSp) {
+            const x0 = state[rxnReactant0[rxnIdx]];
+            const x1 = state[rxnReactant1[rxnIdx]];
+            const x2 = state[rxnReactant2[rxnIdx]];
+            return x0 > 0 && x1 > 0 && x2 > 0 ? x0 * x1 * x2 : 0;
+          }
+        }
+        const uniqueSp = rxnUniqueReactantSpecies[rxnIdx]!;
+        const uniqueMult = rxnUniqueReactantMult[rxnIdx]!;
+        let prod = 1;
+        for (let j = 0; j < uniqueSp.length; j++) {
+          const x = state[uniqueSp[j]];
+          const m = uniqueMult[j];
+          if (m === 1) {
+            if (x <= 0) return 0;
+            prod *= x;
+          } else {
+            if (x < m) return 0;
+            for (let d = 0; d < m; d++) {
+              prod *= (x - d);
+            }
+          }
+        }
+        return prod;
+      };
+
       // Helper: calculate propensity for a single reaction
       // OPT 5: Uses ssaObsRecord (live incremental buffer) instead of evaluateObservablesFast
       const calcPropensity = (rxnIdx: number): number => {
@@ -2837,22 +2907,7 @@ export async function simulate(
             } else if (n > 3) {
               a /= Math.pow(volume, n - 1);
             }
-            if (n === 1) {
-              return a * state[rxnReactant0[rxnIdx]];
-            } else if (n === 2) {
-              return a * state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]];
-            } else if (n === 0) {
-              return a;
-            } else if (n === 3) {
-              return a * state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]] * state[rxnReactant2[rxnIdx]];
-            } else {
-              a *= state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]] * state[rxnReactant2[rxnIdx]];
-              const rem = rxnReactantsRemaining[rxnIdx]!;
-              for (let j = 0; j < rem.length; j++) {
-                a *= state[rem[j]];
-              }
-              return a;
-            }
+            return a * evalReactantProduct(rxnIdx);
           } catch (e: unknown) {
             if (strictFunctionalRates) throw e;
             console.error(`[Worker] SSA functional rate evaluation failed for reaction ${rxnIdx}:`, e instanceof Error ? e.message : String(e));
@@ -2860,28 +2915,16 @@ export async function simulate(
           }
         }
 
-        // Mass-action: use precomputed effective rate constant and flat reactant arrays.
+        // Mass-action: use precomputed effective rate constant and falling-factorial reactant product.
         // TotalRate zeroes the statistical factor only, so the reactant product applies.
-        const count = rxnReactantCount[rxnIdx];
-        if (count === 1) {
-          return kEff[rxnIdx] * state[rxnReactant0[rxnIdx]];
-        } else if (count === 2) {
-          return kEff[rxnIdx] * state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]];
-        } else if (count === 0) {
-          return kEff[rxnIdx];
-        } else if (count === 3) {
-          return kEff[rxnIdx] * state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]] * state[rxnReactant2[rxnIdx]];
-        } else {
-          let a = kEff[rxnIdx] * state[rxnReactant0[rxnIdx]] * state[rxnReactant1[rxnIdx]] * state[rxnReactant2[rxnIdx]];
-          const rem = rxnReactantsRemaining[rxnIdx]!;
-          for (let j = 0; j < rem.length; j++) {
-            a *= state[rem[j]];
-          }
-          return a;
-        }
+        return kEff[rxnIdx] * evalReactantProduct(rxnIdx);
       };
 
       let modelTime = 0;
+      let ssaTruncated = false;
+      let ssaTruncationReason: string | undefined;
+      let ssaLastValidTime: number | undefined;
+      const ssaWarnings: string[] = [];
       for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx++) {
         const phase = phases[phaseIdx];
         const recordThisPhase = (phaseIdx >= recordFromPhaseIdx);
@@ -3021,19 +3064,78 @@ export async function simulate(
         // when a parameter change alters a rate constant. useFenwick decides whether
         // the generated code also maintains the Fenwick tree.
         const compiledSSAEventUpdater = !hasDynamicStoichiometries && functionalRateCount === 0 && !eventRuntime
-          ? jitCompiler.compileSSAEventUpdater(concreteReactions, reactionReactingVolumes, rxnUpdateRxn, useFenwick)
+          ? jitCompiler.compileSSAEventUpdater(concreteReactions, reactionReactingVolumes, rxnUpdateRxn, useFenwick, isConstantSpecies)
           : null;
 
-        if (shouldEmitPhaseStart && outputGlobalTimes.length > 0 && outputLocalTimes[0] <= 1e-12) {
-          const outT0 = outputGlobalTimes[0];
-          pushDataRow(phase.suffix, outT0, state as Float64Array);
-          if (includeSpeciesData) {
-            const speciesPoint0: Record<string, number> = { time: outT0 };
-            for (let i = 0; i < safeSpeciesHeaders.length; i++) {
-              setSafeNumberField(speciesPoint0, safeSpeciesHeaders[i], state[safeSpeciesIndices[i]]);
-            }
-            appendSpeciesSnapshot(phase.suffix, speciesPoint0);
+        let stoppedByCondition = false;
+        const checkSsaStopIf = (evalGlobalT: number): boolean => {
+          if (!phase.stop_if) return false;
+          try {
+            const currentObsValues = evaluateObservablesFast(state as Float64Array, evalGlobalT);
+            const stopResult = evaluateFunctionalRate(
+              phase.stop_if,
+              model.parameters || {},
+              { ...currentObsValues, time: evalGlobalT },
+              model.functions,
+              undefined,
+              undefined,
+              strictFunctionalRates
+            );
+            return stopResult !== 0;
+          } catch (err: unknown) {
+            if (strictFunctionalRates) throw err;
+            console.warn(`[Worker] SSA Phase ${phaseIdx + 1}: stop_if evaluation failed: ${err instanceof Error ? err.message : String(err)}`);
+            return false;
           }
+        };
+
+        const emitGridPoint = (outIdx: number): void => {
+          if (!recordThisPhase) return;
+          const outT = outputGlobalTimes[outIdx];
+          pushDataRow(phase.suffix, outT, state as Float64Array);
+          if (includeSpeciesData) {
+            const sp: Record<string, number> = { time: outT };
+            for (let k = 0; k < safeSpeciesHeaders.length; k++) {
+              setSafeNumberField(sp, safeSpeciesHeaders[k], state[safeSpeciesIndices[k]]);
+            }
+            appendSpeciesSnapshot(phase.suffix, sp);
+          }
+        };
+
+        const flushOutputBefore = (targetT: number): void => {
+          while (nextOutIdx < outputLocalTimes.length && nextTOut < targetT - 1e-12) {
+            callbacks.checkCancelled();
+            const outT = outputGlobalTimes[nextOutIdx];
+            const outLocalT = outputLocalTimes[nextOutIdx];
+            emitGridPoint(nextOutIdx);
+            nextOutIdx += 1;
+            nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
+            if (checkSsaStopIf(outT)) {
+              stoppedByCondition = true;
+              t = outLocalT;
+              break;
+            }
+          }
+        };
+
+        const flushOutputUpTo = (targetT: number): void => {
+          while (nextOutIdx < outputLocalTimes.length && nextTOut <= targetT + 1e-12) {
+            callbacks.checkCancelled();
+            const outT = outputGlobalTimes[nextOutIdx];
+            const outLocalT = outputLocalTimes[nextOutIdx];
+            emitGridPoint(nextOutIdx);
+            nextOutIdx += 1;
+            nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
+            if (checkSsaStopIf(outT)) {
+              stoppedByCondition = true;
+              t = outLocalT;
+              break;
+            }
+          }
+        };
+
+        if (shouldEmitPhaseStart && outputGlobalTimes.length > 0 && outputLocalTimes[0] <= 1e-12) {
+          emitGridPoint(0);
         }
         let totalEvents = 0;
         let nEventsThisPhase = 0;
@@ -3083,31 +3185,23 @@ export async function simulate(
 
         computeAllPropensities();
 
-        let stoppedByCondition = false;
-        const checkSsaStopIf = (evalGlobalT: number): boolean => {
-          if (!phase.stop_if) return false;
-          try {
-            const currentObsValues = evaluateObservablesFast(state as Float64Array, evalGlobalT);
-            const stopResult = evaluateFunctionalRate(
-              phase.stop_if,
-              model.parameters || {},
-              { ...currentObsValues, time: evalGlobalT },
-              model.functions,
-              undefined,
-              undefined,
-              strictFunctionalRates
-            );
-            return stopResult !== 0;
-          } catch (err: unknown) {
-            if (strictFunctionalRates) throw err;
-            console.warn(`[Worker] SSA Phase ${phaseIdx + 1}: stop_if evaluation failed: ${err instanceof Error ? err.message : String(err)}`);
-            return false;
-          }
-        };
-
         while (t < phaseDuration) {
           if (totalEvents >= maxEvents) {
-            console.warn(`[Worker] SSA Terminating early (maxEvents=${maxEvents} reached) at t=${(phaseStart + t).toFixed(3)}. Population count may be exploding.`);
+            flushOutputUpTo(t);
+            ssaTruncated = true;
+            ssaTruncationReason = 'maxEvents';
+            ssaLastValidTime = phaseStart + t;
+            const warningMsg = `SSA event budget exhausted (maxEvents=${maxEvents} reached at t=${ssaLastValidTime}); trajectory truncated at last valid time.`;
+            ssaWarnings.push(warningMsg);
+            console.warn(`[Worker] ${warningMsg}`);
+            callbacks.postMessage({
+              type: 'warning',
+              warning: warningMsg,
+              message: warningMsg,
+              code: 'SSA_MAX_EVENTS',
+              lastValidTime: ssaLastValidTime,
+              maxEvents,
+            });
             break;
           }
           // OPT 6: Check cancellation every 1024 events instead of every event
@@ -3129,14 +3223,20 @@ export async function simulate(
           const eventAtCurrentTime = eventRuntime?.process(eventNow, state);
           collectEventDiagnostics(eventAtCurrentTime);
           if (eventAtCurrentTime?.changed || eventAtCurrentTime?.parametersChanged) {
+            flushOutputUpTo(t);
             computeAllPropensities();
             continue;
           }
           let nextEventTime = eventRuntime?.nextWakeTime(eventNow, phaseStart + phaseDuration, state);
           if (nextEventTime !== undefined && nextEventTime <= eventNow + 1e-12) {
+            const tWake = Math.max(t, nextEventTime - phaseStart);
+            flushOutputBefore(tWake);
+            if (stoppedByCondition) break;
             const eventAtWake = eventRuntime!.process(nextEventTime, state);
             collectEventDiagnostics(eventAtWake);
-            t = Math.max(t, nextEventTime - phaseStart);
+            t = tWake;
+            flushOutputUpTo(t);
+            if (stoppedByCondition) break;
             if (eventAtWake.changed || eventAtWake.parametersChanged || eventAtWake.fired.length > 0) computeAllPropensities();
             continue;
           }
@@ -3145,9 +3245,14 @@ export async function simulate(
             // If the total is exactly 0, we gracefully finish (stable state).
             // If it was NaN, the check above would have caught it.
             if (nextEventTime !== undefined && nextEventTime > eventNow && nextEventTime <= phaseStart + phaseDuration + 1e-12) {
-              t = nextEventTime - phaseStart;
+              const tWake = nextEventTime - phaseStart;
+              flushOutputBefore(tWake);
+              if (stoppedByCondition) break;
+              t = tWake;
               const eventAtWake = eventRuntime?.process(nextEventTime, state);
               collectEventDiagnostics(eventAtWake);
+              flushOutputUpTo(t);
+              if (stoppedByCondition) break;
               if (eventAtWake?.changed || eventAtWake?.parametersChanged || eventAtWake?.fired.length) computeAllPropensities();
               continue;
             }
@@ -3162,16 +3267,25 @@ export async function simulate(
           const tau = (1 / aTot) * Math.log(1 / r1);
           nextEventTime = eventRuntime?.nextWakeTime(eventNow, phaseStart + phaseDuration, state);
           if (nextEventTime !== undefined && nextEventTime < eventNow + tau - 1e-12) {
-            t = nextEventTime - phaseStart;
+            const tWake = nextEventTime - phaseStart;
+            flushOutputBefore(tWake);
+            if (stoppedByCondition) break;
+            t = tWake;
             const eventAtWake = eventRuntime!.process(nextEventTime, state);
             collectEventDiagnostics(eventAtWake);
+            flushOutputUpTo(t);
+            if (stoppedByCondition) break;
             if (eventAtWake.changed || eventAtWake.parametersChanged || eventAtWake.fired.length > 0) computeAllPropensities();
             continue;
           }
           if (t + tau > phaseDuration) {
             break;
           }
-          t += tau;
+          const tJump = t + tau;
+          // Flush grid points strictly before the jump using the pre-jump state
+          flushOutputBefore(tJump);
+          if (stoppedByCondition) break;
+          t = tJump;
 
           const r2 = nextRand() * aTot;
           // OPT 7: adaptive selection (linear scan for small R, Fenwick for large R)
@@ -3256,7 +3370,11 @@ export async function simulate(
           const dynamicDelta = dynamicStoichiometricDelta(concreteReactions[reactionIndex], state, t);
           if (dynamicDelta) {
             for (const [sp, d] of dynamicDelta) {
+              if (isConstantSpecies[sp]) continue;
               state[sp] += d;
+              if (state[sp] < 0) {
+                throw new Error(`SSA invariant violation: negative population (${state[sp]}) for species ${sp}`);
+              }
               if (maintainObs) {
                 const end = speciesObsOffsets[sp + 1];
                 for (let k = speciesObsOffsets[sp]; k < end; k++) {
@@ -3287,6 +3405,9 @@ export async function simulate(
               const sp0 = changeSpecies0[reactionIndex];
               const d0 = changeDelta0[reactionIndex];
               state[sp0] += d0;
+              if (d0 < 0 && state[sp0] < 0) {
+                throw new Error(`SSA invariant violation: negative population (${state[sp0]}) for species ${sp0}`);
+              }
               if (maintainObs) {
                 const end = speciesObsOffsets[sp0 + 1];
                 for (let k = speciesObsOffsets[sp0]; k < end; k++) {
@@ -3298,6 +3419,9 @@ export async function simulate(
               const sp1 = changeSpecies1[reactionIndex];
               const d1 = changeDelta1[reactionIndex];
               state[sp1] += d1;
+              if (d1 < 0 && state[sp1] < 0) {
+                throw new Error(`SSA invariant violation: negative population (${state[sp1]}) for species ${sp1}`);
+              }
               if (maintainObs) {
                 const end = speciesObsOffsets[sp1 + 1];
                 for (let k = speciesObsOffsets[sp1]; k < end; k++) {
@@ -3309,6 +3433,9 @@ export async function simulate(
               const sp2 = changeSpecies2[reactionIndex];
               const d2 = changeDelta2[reactionIndex];
               state[sp2] += d2;
+              if (d2 < 0 && state[sp2] < 0) {
+                throw new Error(`SSA invariant violation: negative population (${state[sp2]}) for species ${sp2}`);
+              }
               if (maintainObs) {
                 const end = speciesObsOffsets[sp2 + 1];
                 for (let k = speciesObsOffsets[sp2]; k < end; k++) {
@@ -3320,6 +3447,9 @@ export async function simulate(
               const sp3 = changeSpecies3[reactionIndex];
               const d3 = changeDelta3[reactionIndex];
               state[sp3] += d3;
+              if (d3 < 0 && state[sp3] < 0) {
+                throw new Error(`SSA invariant violation: negative population (${state[sp3]}) for species ${sp3}`);
+              }
               if (maintainObs) {
                 const end = speciesObsOffsets[sp3 + 1];
                 for (let k = speciesObsOffsets[sp3]; k < end; k++) {
@@ -3334,6 +3464,9 @@ export async function simulate(
                 const sp = remSp[j];
                 const d = remDl[j];
                 state[sp] += d;
+                if (d < 0 && state[sp] < 0) {
+                  throw new Error(`SSA invariant violation: negative population (${state[sp]}) for species ${sp}`);
+                }
                 if (maintainObs) {
                   const end = speciesObsOffsets[sp + 1];
                   for (let k = speciesObsOffsets[sp]; k < end; k++) {
@@ -3401,26 +3534,8 @@ export async function simulate(
             windowInfluenceMatrix.fill(0);
           }
 
-          while (nextOutIdx < outputLocalTimes.length && t >= nextTOut) {
-            callbacks.checkCancelled();
-            const outT = outputGlobalTimes[nextOutIdx];
-            if (recordThisPhase) {
-              pushDataRow(phase.suffix, outT, state as Float64Array);
-              if (includeSpeciesData) {
-                const sp: Record<string, number> = { time: outT };
-                for (let k = 0; k < safeSpeciesHeaders.length; k++) {
-                  setSafeNumberField(sp, safeSpeciesHeaders[k], state[safeSpeciesIndices[k]]);
-                }
-                appendSpeciesSnapshot(phase.suffix, sp);
-              }
-            }
-            nextOutIdx += 1;
-            nextTOut = nextOutIdx < outputLocalTimes.length ? outputLocalTimes[nextOutIdx] : Infinity;
-            if (checkSsaStopIf(outT)) {
-              stoppedByCondition = true;
-              break;
-            }
-          }
+          // Flush any grid points tied to the jump time using the post-jump state
+          flushOutputUpTo(t);
           if (stoppedByCondition || checkSsaStopIf(phaseStart + t)) {
             stoppedByCondition = true;
             break;
@@ -3428,19 +3543,20 @@ export async function simulate(
         }
 
         // Flush any remaining output grid points not reached by the main event loop.
-        if (recordThisPhase && !stoppedByCondition) {
+        // This happens when:
+        //   (a) last tau overshoots phaseDuration  →  no more jumps before phaseDuration
+        //   (b) propensity collapses to 0          →  absorbing state reached
+        // Do NOT pad future grid points when terminated early by maxEvents truncation or stop_if.
+        if (recordThisPhase && !ssaTruncated && !stoppedByCondition) {
           while (nextOutIdx < outputGlobalTimes.length) {
-            const outT = outputGlobalTimes[nextOutIdx];
-            pushDataRow(phase.suffix, outT, state as Float64Array);
-            if (includeSpeciesData) {
-              const sp: Record<string, number> = { time: outT };
-              for (let k = 0; k < safeSpeciesHeaders.length; k++) {
-                setSafeNumberField(sp, safeSpeciesHeaders[k], state[safeSpeciesIndices[k]]);
-              }
-              appendSpeciesSnapshot(phase.suffix, sp);
-            }
+            emitGridPoint(nextOutIdx);
             nextOutIdx++;
           }
+        }
+
+        if (ssaTruncated) {
+          modelTime = ssaLastValidTime ?? (phaseStart + t);
+          break;
         }
 
         modelTime = stoppedByCondition ? (phaseStart + t) : (phaseStart + phaseDuration);
@@ -3488,6 +3604,12 @@ export async function simulate(
           : undefined,
         eventDiagnostics: eventRuntime ? Array.from(eventDiagnostics) : undefined,
         eventFirings: eventRuntime ? eventRuntime.firedEvents : undefined,
+        ...(ssaTruncated ? {
+          truncated: true,
+          truncationReason: ssaTruncationReason,
+          lastValidTime: ssaLastValidTime,
+        } : {}),
+        ...(ssaWarnings.length > 0 ? { warnings: ssaWarnings } : {}),
       } satisfies SimulationResults;
     }
 

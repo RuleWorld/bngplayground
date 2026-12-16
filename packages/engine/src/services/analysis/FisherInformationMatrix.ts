@@ -99,6 +99,7 @@ function validateSimulationData(
   label: string,
   expectedObservableNames?: string[],
   expectedLength?: number,
+  expectedTimes?: number[],
 ): Array<Record<string, number>> {
   if (!Array.isArray(data) || data.length === 0) {
     throw new AnalysisDataError(`FIM ${label} simulation returned no trajectory data.`);
@@ -132,6 +133,15 @@ function validateSimulationData(
     if (time < previousTime) {
       throw new AnalysisDataError(`FIM ${label} simulation returned unsorted time points.`);
     }
+    if (expectedTimes !== undefined && index < expectedTimes.length) {
+      const expectedT = expectedTimes[index];
+      const tol = 1e-9 * Math.max(1, Math.abs(expectedT));
+      if (Math.abs(time - expectedT) > tol) {
+        throw new AnalysisDataError(
+          `FIM ${label} simulation returned mismatched time coordinate at row ${index} (expected ${expectedT}, got ${time}).`,
+        );
+      }
+    }
     previousTime = time;
     for (const observable of observableNames) {
       if (!Object.prototype.hasOwnProperty.call(row, observable)) {
@@ -152,6 +162,7 @@ async function simulateValidated(
   label: string,
   expectedObservableNames?: string[],
   expectedLength?: number,
+  expectedTimes?: number[],
 ): Promise<Array<Record<string, number>>> {
   let result: { data: Array<Record<string, number>> };
   try {
@@ -160,7 +171,7 @@ async function simulateValidated(
     if (isAbortError(error)) throw error;
     throw new AnalysisDataError(`FIM ${label} simulation failed: ${errorMessage(error)}`);
   }
-  return validateSimulationData(result?.data, label, expectedObservableNames, expectedLength);
+  return validateSimulationData(result?.data, label, expectedObservableNames, expectedLength, expectedTimes);
 }
 
 function validateConfiguration(
@@ -218,6 +229,8 @@ export async function computeFIM(config: FIMConfig): Promise<FIMResult> {
   // 1. Baseline simulation
   const baseData = await simulateValidated(simulate, parameters, 'baseline');
   const obsNames = Object.keys(baseData[0]).filter((k) => k !== 'time');
+  const baseTimes = allTimepoints ? baseData.map((r) => r.time) : undefined;
+  const baseFinalTime = baseData[baseData.length - 1].time;
   const nT = allTimepoints ? baseData.length : 1;
   const nObs = obsNames.length;
   const totalObs = nT * nObs;
@@ -250,7 +263,16 @@ export async function computeFIM(config: FIMConfig): Promise<FIMResult> {
       `forward sensitivity for "${parameterNames[j]}"`,
       obsNames,
       allTimepoints ? baseData.length : undefined,
+      baseTimes,
     );
+    if (!allTimepoints) {
+      const plusFinalT = dataPlus[dataPlus.length - 1].time;
+      if (Math.abs(plusFinalT - baseFinalTime) > 1e-9 * Math.max(1, Math.abs(baseFinalTime))) {
+        throw new AnalysisDataError(
+          `FIM forward sensitivity for "${parameterNames[j]}" returned mismatched final time (expected ${baseFinalTime}, got ${plusFinalT}).`,
+        );
+      }
+    }
     completed++;
     onProgress?.(completed, total);
 
@@ -263,7 +285,16 @@ export async function computeFIM(config: FIMConfig): Promise<FIMResult> {
       `backward sensitivity for "${parameterNames[j]}"`,
       obsNames,
       allTimepoints ? baseData.length : undefined,
+      baseTimes,
     );
+    if (!allTimepoints) {
+      const minusFinalT = dataMinus[dataMinus.length - 1].time;
+      if (Math.abs(minusFinalT - baseFinalTime) > 1e-9 * Math.max(1, Math.abs(baseFinalTime))) {
+        throw new AnalysisDataError(
+          `FIM backward sensitivity for "${parameterNames[j]}" returned mismatched final time (expected ${baseFinalTime}, got ${minusFinalT}).`,
+        );
+      }
+    }
     completed++;
     onProgress?.(completed, total);
 
@@ -353,25 +384,72 @@ export async function computeFIM(config: FIMConfig): Promise<FIMResult> {
     }
   }
 
-  // 8. Identifiability classification
-  const identifiabilityThreshold = maxEig * 1e-6;
+  // 8. Scale-aware identifiability classification
+  //    (a) Handle zero-rank / zero-information FIM explicitly before relative thresholds.
+  //    (b) Classify active parameters using the column-normalized Gram matrix G_ab = F_ab / sqrt(F_aa F_bb),
+  //        whose nullspace projection is invariant to arbitrary rescaling of rate parameterizations.
+  const identifiabilityThreshold = Math.max(maxEig * 1e-6, 1e-30);
   const identifiableParams: string[] = [];
   const unidentifiableParams: string[] = [];
+
+  const diagNorms = new Array<number>(d);
+  let maxDiagNorm = 0;
   for (let j = 0; j < d; j++) {
-    // Check if any small eigenvalue has significant loading on parameter j
-    let isUnidentifiable = false;
-    for (let k = 0; k < d; k++) {
-      if (Math.abs(sortedEigenvalues[k]) < identifiabilityThreshold) {
-        if (Math.abs(sortedEigenvectors[j]?.[k] ?? 0) > 0.3) {
-          isUnidentifiable = true;
-          break;
+    const norm = Math.sqrt(Math.max(0, fimMatrix[j][j]));
+    diagNorms[j] = norm;
+    if (norm > maxDiagNorm) maxDiagNorm = norm;
+  }
+
+  if (maxEig <= 1e-30 || maxDiagNorm <= 1e-15) {
+    for (let j = 0; j < d; j++) {
+      unidentifiableParams.push(parameterNames[j]);
+    }
+  } else {
+    const zeroNormTol = Math.max(maxDiagNorm * 1e-8, 1e-15);
+    const activeIndices: number[] = [];
+    const unidentifiableSet = new Set<number>();
+
+    for (let j = 0; j < d; j++) {
+      if (diagNorms[j] <= zeroNormTol) {
+        unidentifiableSet.add(j);
+      } else {
+        activeIndices.push(j);
+      }
+    }
+
+    const mActive = activeIndices.length;
+    if (mActive > 1) {
+      // Build scale-invariant Gram matrix G for active parameters
+      const G: number[][] = Array.from({ length: mActive }, (_, a) =>
+        Array.from({ length: mActive }, (_, b) => {
+          const ia = activeIndices[a];
+          const ib = activeIndices[b];
+          return fimMatrix[ia][ib] / (diagNorms[ia] * diagNorms[ib]);
+        }),
+      );
+      const { eigenvalues: gEig, eigenvectors: gVec } = jacobiEigenDecomposition(G);
+      const gMaxEig = Math.max(...gEig.map(Math.abs));
+      const gNullTol = Math.max(gMaxEig * 1e-6, 1e-12);
+      for (let a = 0; a < mActive; a++) {
+        let nullProjSq = 0;
+        for (let k = 0; k < mActive; k++) {
+          if (Math.abs(gEig[k]) <= gNullTol) {
+            const v = gVec[a]?.[k] ?? 0;
+            nullProjSq += v * v;
+          }
+        }
+        if (Math.sqrt(nullProjSq) > 1e-3) {
+          unidentifiableSet.add(activeIndices[a]);
         }
       }
     }
-    if (isUnidentifiable) {
-      unidentifiableParams.push(parameterNames[j]);
-    } else {
-      identifiableParams.push(parameterNames[j]);
+
+    for (let j = 0; j < d; j++) {
+      if (unidentifiableSet.has(j)) {
+        unidentifiableParams.push(parameterNames[j]);
+      } else {
+        identifiableParams.push(parameterNames[j]);
+      }
     }
   }
 
@@ -402,14 +480,15 @@ export async function computeFIM(config: FIMConfig): Promise<FIMResult> {
   }
   const highVIFParams = parameterNames.filter((_, j) => vif[j] > 10);
 
-  // 10. Nullspace combinations (small eigenvalues)
+  // 10. Nullspace combinations (small or zero eigenvalues)
   const nullspaceCombinations: FIMResult['nullspaceCombinations'] = [];
+  const nullspaceTol = Math.max(identifiabilityThreshold * 100, 1e-30);
   for (let k = 0; k < d; k++) {
-    if (Math.abs(sortedEigenvalues[k]) < identifiabilityThreshold * 100) {
+    if (Math.abs(sortedEigenvalues[k]) <= nullspaceTol) {
       const components = parameterNames.map((name, j) => ({
         name,
         loading: sortedEigenvectors[j]?.[k] ?? 0,
-      })).filter((c) => Math.abs(c.loading) > 0.1);
+      })).filter((c) => Math.abs(c.loading) > 1e-6);
       if (components.length > 0) {
         nullspaceCombinations.push({
           eigenvalue: sortedEigenvalues[k],

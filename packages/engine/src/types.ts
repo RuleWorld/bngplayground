@@ -318,6 +318,14 @@ export interface SimulationResults {
     firingLog?: ReactionFiringEvent[];
     /** Dense output buffer for continuous interpolation (only populated when denseOutput=true and method='ode') */
     denseOutput?: import('./services/simulation/DenseOutput').DenseOutputBuffer;
+    /** True if simulation terminated early before reaching the requested end time (e.g. SSA maxEvents budget exhausted) */
+    truncated?: boolean;
+    /** Machine-readable reason for early truncation when truncated is true */
+    truncationReason?: string;
+    /** Last valid simulated time reached before truncation */
+    lastValidTime?: number;
+    /** Non-fatal warnings emitted during simulation */
+    warnings?: string[];
     /** Diagnostics emitted while executing preserved SBML events. */
     eventDiagnostics?: string[];
     /** Event identifiers fired during the simulation, in execution order. */
