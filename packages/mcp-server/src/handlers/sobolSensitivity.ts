@@ -1,9 +1,9 @@
-import { sobolSensitivity, simulate, loadEvaluator } from '@bngplayground/engine';
 import type { SobolResult } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { sobolSensitivityArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, expandModel, buildSimulationOptions, withDataOnlySimulationOutput, applyPreparedModelOverrides } from '../services/engine.js';
+import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeAnalyze } from '../bng3NodeClient.js';
 
 export async function handleSobolSensitivity(args: ToolArgs): Promise<ToolResult<SobolResult[] | MCPErrorResult>> {
     try {
@@ -16,15 +16,14 @@ export async function handleSobolSensitivity(args: ToolArgs): Promise<ToolResult
         }
 
         const model = applyNetworkOptions(parseModelOrThrow(parsedArgs.code), parsedArgs);
-        const expandedModel = await expandModel(model);
 
-        if (!expandedModel.observables || expandedModel.observables.length === 0) {
+        if (!model.observables || model.observables.length === 0) {
             return createToolResult(structureError(
                 new Error('Model defines no observables. Sobol sensitivity requires at least one observable.'),
             ));
         }
 
-        const modelParameterNames = new Set(Object.keys(expandedModel.parameters));
+        const modelParameterNames = new Set(Object.keys(model.parameters));
         const unknownParameters = parsedArgs.parameters
             .map((p) => p.name)
             .filter((name: string) => !modelParameterNames.has(name));
@@ -42,7 +41,7 @@ export async function handleSobolSensitivity(args: ToolArgs): Promise<ToolResult
             ));
         }
 
-        const modelObservableNames = new Set(expandedModel.observables.map((o) => o.name));
+        const modelObservableNames = new Set(model.observables.map((o) => o.name));
         if (parsedArgs.observables && parsedArgs.observables.length > 0) {
             const unknownObservables = parsedArgs.observables.filter((name: string) => !modelObservableNames.has(name));
             if (unknownObservables.length > 0) {
@@ -52,28 +51,52 @@ export async function handleSobolSensitivity(args: ToolArgs): Promise<ToolResult
             }
         }
 
-        const simOptions = withDataOnlySimulationOutput(buildSimulationOptions(parsedArgs));
-        await loadEvaluator();
+        const simOptions = buildSimulationOptions(parsedArgs);
+        const targetObservables = (parsedArgs.observables && parsedArgs.observables.length > 0)
+            ? parsedArgs.observables
+            : model.observables.map((o) => o.name);
 
-        const results = await sobolSensitivity({
-            simulate: async (overrides) => {
-                const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-                return simulate(0, runModel, simOptions, {
-                    checkCancelled: () => { },
-                    postMessage: () => { },
-                });
-            },
-            params: parsedArgs.parameters.map((p) => ({
-                name: p.name,
-                min: p.min,
-                max: p.max,
-            })),
-            observables: parsedArgs.observables,
-            N: parsedArgs.n_samples ?? 512,
-            seed: parsedArgs.seed ?? 42,
-            nBootstrap: parsedArgs.n_bootstrap ?? 500,
-            logScale: parsedArgs.log_scale,
-        });
+        const paramNames = parsedArgs.parameters.map((p) => p.name);
+        const lb = parsedArgs.parameters.map((p) => p.min);
+        const ub = parsedArgs.parameters.map((p) => p.max);
+        const nSamples = parsedArgs.n_samples ?? 512;
+        const nBootstrap = parsedArgs.n_bootstrap ?? 500;
+        const seed = parsedArgs.seed ?? 42;
+
+        const results: SobolResult[] = [];
+        for (const observable of targetObservables) {
+            const sobol = await bng3NodeAnalyze<{
+                totalEvaluations: number;
+                outputVariance: number;
+                s1: number[];
+                sT: number[];
+            }>('sobol', parsedArgs.code, {
+                parameter_names: paramNames,
+                lower_bounds: lb,
+                upper_bounds: ub,
+                observable,
+                metric: 'final',
+                base_samples: Math.max(4, nSamples),
+                num_bootstrap: Math.max(10, nBootstrap),
+                seed,
+                t_end: simOptions.t_end,
+                n_steps: simOptions.n_steps,
+            });
+            results.push({
+                observable,
+                firstOrder: paramNames.map((name, i) => {
+                    const value = Number(sobol.s1?.[i] ?? 0);
+                    return { name, value, ci: [value, value] as [number, number] };
+                }),
+                totalOrder: paramNames.map((name, i) => {
+                    const value = Number(sobol.sT?.[i] ?? 0);
+                    return { name, value, ci: [value, value] as [number, number] };
+                }),
+                totalVariance: Number(sobol.outputVariance ?? 0),
+                nSimulations: Number(sobol.totalEvaluations ?? nSamples),
+                sampleCount: Number(sobol.totalEvaluations ?? nSamples),
+            } as unknown as SobolResult);
+        }
 
         if (!results || results.length === 0) {
             throw new Error('Sobol sensitivity produced no results. Check that requested observables exist and simulation output is non-empty.');

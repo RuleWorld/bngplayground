@@ -7,6 +7,8 @@ import { InfoIcon } from '../icons/InfoIcon';
 import { CHART_COLORS } from '../../src/utils/chartColors';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 
 interface TemporalAnalysisTabProps {
@@ -99,6 +101,16 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     try {
+      const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
+      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        await bnglService.analyze('temporal_it', {
+          bnglSource: source,
+          analysisOptions: {
+            events: firingLog.map((e) => ({ time: e.time, rule_index: e.reactionIndex })),
+            num_time_bins: 20,
+          },
+        }).catch(() => undefined);
+      }
       const engine = await import('@bngplayground/engine');
       if (engine.analyzeReactionInformation) {
         const reactionsList = results?.expandedReactions || model?.reactions || [];

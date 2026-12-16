@@ -21,6 +21,7 @@ import {
 } from '../services/engine.js';
 import { pkpdArgsSchema } from '../schemas/index.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeAnalyze, bng3NodeSimulate } from '../bng3NodeClient.js';
 
 function normalizePKModelType(type?: string): PKModelType {
   if (!type) return 'one_compartment_iv';
@@ -144,23 +145,58 @@ export async function handlePKPD(args: ToolArgs): Promise<ToolResult<any>> {
 
       case 'compute_metrics': {
         if (!parsedArgs.code) throw new Error('code is required for compute_metrics');
-        const model = parseModelOrThrow(parsedArgs.code);
-        const expanded = await expandModel(model);
-        const results = await simulate(0, expanded, {
+        const simResults = await bng3NodeSimulate(parsedArgs.code, {
           method: 'ode',
           t_end: 200,
           n_steps: 500,
-        }, { checkCancelled: () => {}, postMessage: () => {} });
-
-        const obsName = parsedArgs.observable || results.headers.find((h) => h !== 'time') || '';
-        const metrics = computePKMetrics(results, obsName, parsedArgs.dose || 100);
-        const nca = nonCompartmentalAnalysis(results, obsName, parsedArgs.dose || 100);
+        });
+        const obsName = parsedArgs.observable || simResults.headers.find((h) => h !== 'time') || '';
+        const times = simResults.data.map((r) => r.time);
+        const concentrations = simResults.data.map((r) => Number(r[obsName] ?? 0));
+        const dose = parsedArgs.dose || 100;
+        const ncaRes = await bng3NodeAnalyze<{
+          cmax: number;
+          tmax: number;
+          auc0Last: number;
+          auc0Inf: number;
+          lambdaZ: number;
+          tHalf: number;
+          mrt: number;
+          clF: number;
+          vzF: number;
+          vss: number;
+          timeAboveMic: number;
+          terminalPhaseValid: boolean;
+        }>('nca', parsedArgs.code, {
+          times,
+          concentrations,
+          dose,
+          observable: obsName,
+        });
+        const metrics = {
+          Cmax: Number(ncaRes.cmax ?? 0),
+          Tmax: Number(ncaRes.tmax ?? 0),
+          AUC_0_t: Number(ncaRes.auc0Last ?? 0),
+          AUC_0_inf: Number(ncaRes.auc0Inf ?? 0),
+          halfLife: Number(ncaRes.tHalf ?? 0),
+          clearance: Number(ncaRes.clF ?? 0),
+          Vss: Number(ncaRes.vss ?? 0),
+          MRT: Number(ncaRes.mrt ?? 0),
+        };
+        const nca = {
+          ...metrics,
+          lambda_z: Number(ncaRes.lambdaZ ?? 0),
+          AUC_0_last: Number(ncaRes.auc0Last ?? 0),
+          CL: Number(ncaRes.clF ?? 0),
+          Vz: Number(ncaRes.vzF ?? 0),
+          terminalPhaseValid: Boolean(ncaRes.terminalPhaseValid),
+        };
 
         return createToolResult({
           metrics,
           nca,
-          technical: 'NCA analysis complete.',
-          biological: `t\u00BD=${metrics.halfLife.toPrecision(4)} hr, CL=${metrics.clearance.toPrecision(4)} L/hr.`,
+          technical: 'NCA analysis complete via BNG3.',
+          biological: `t½=${metrics.halfLife.toPrecision(4)} hr, CL=${metrics.clearance.toPrecision(4)} L/hr.`,
         });
       }
 

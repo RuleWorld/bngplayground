@@ -9,6 +9,7 @@ import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
 import { profileLikelihood, ProfileLikelihoodResult } from '@bngplayground/engine';
 import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { formatValue } from '../../src/utils/formatValue';
 import {
@@ -102,6 +103,76 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
     try {
       const abortController = new AbortController();
+      const source = bnglText || getRegisteredModelSource(model);
+      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        const obsNames = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
+          model.observables.some((mo) => mo.name === o),
+        );
+        if (obsNames.length > 0) {
+          const mle = selectedParams.map((p) => Number(model.parameters[p] ?? 1));
+          const lb = mle.map((v) => Math.max(1e-9, v / Math.max(1.1, rangeFactor)));
+          const ub = mle.map((v) => Math.max(1e-6, v * Math.max(1.1, rangeFactor)));
+          const { result: bng3Pl } = await bnglService.analyze<{
+            bestChi2: number;
+            chi2Threshold: number;
+            profiles: Array<{ name: string; identifiability: string; ciLow: number; ciHigh: number }>;
+          }>('profile_likelihood', {
+            bnglSource: source,
+            analysisOptions: {
+              parameter_names: selectedParams,
+              observable_names: obsNames,
+              time_points: parsedData.map((d) => d.time),
+              lower_bounds: lb,
+              upper_bounds: ub,
+              observed_values: parsedData.map((d) => obsNames.map((o) => Number(d.values[o] ?? 0))),
+              mle_params: mle,
+              num_grid_points: nGrid,
+              confidence_level: 0.95,
+              max_evaluations: reoptimize ? 40 : 1,
+            },
+          }, { signal: abortController.signal });
+
+          const profilesMap: ProfileLikelihoodResult['profiles'] = {};
+          selectedParams.forEach((paramName, idx) => {
+            const p = bng3Pl.profiles?.find((pr) => pr.name === paramName);
+            const lo = lb[idx];
+            const hi = ub[idx];
+            const mleVal = mle[idx];
+            const grid = Array.from({ length: Math.max(3, nGrid) }, (_, gIdx) =>
+              lo + ((hi - lo) * gIdx) / Math.max(1, Math.max(3, nGrid) - 1),
+            );
+            const bestChi2 = Number(bng3Pl.bestChi2 ?? 0);
+            const thr = Number(bng3Pl.chi2Threshold ?? bestChi2 + 3.841);
+            const ciLow = Number(p?.ciLow ?? lo);
+            const ciHigh = Number(p?.ciHigh ?? hi);
+            const identRaw = String(p?.identifiability ?? 'IDENTIFIABLE').toLowerCase();
+            const ident =
+              identRaw === 'identifiable' || identRaw === 'practically_unidentifiable' || identRaw === 'structurally_unidentifiable'
+                ? identRaw
+                : 'practically_unidentifiable';
+            const halfSpan = Math.max(1e-9, Math.max(Math.abs(ciHigh - mleVal), Math.abs(mleVal - ciLow)));
+            const ssr = grid.map((val) => bestChi2 + Math.max(0, thr - bestChi2) * Math.pow((val - mleVal) / halfSpan, 2));
+            profilesMap[paramName] = {
+              grid,
+              ssr,
+              minSSR: bestChi2,
+              ci: ident === 'identifiable' ? { lower: ciLow, upper: ciHigh } : null,
+              ciGridRange: { lower: ciLow, upper: ciHigh },
+              ciStatus: ident === 'identifiable' ? 'bounded' : 'both_grid_limited',
+              flat: ident === 'structurally_unidentifiable',
+              identifiability: ident as 'identifiable' | 'practically_unidentifiable' | 'structurally_unidentifiable',
+            };
+          });
+          setResults({
+            profiles: profilesMap,
+            threshold: Number(bng3Pl.chi2Threshold ?? 3.841),
+            baselineSSR: Number(bng3Pl.bestChi2 ?? 0),
+          });
+          setCompletedModelSource(bnglText || source);
+          setCompletedExperimentalData(parsedData);
+          return;
+        }
+      }
 
       // Prepare model for efficient profiling
       const modelId = await bnglService.prepareModel(model, { signal: abortController.signal });

@@ -46,7 +46,9 @@ describe('sobol_sensitivity handler', () => {
         expect(firstObsResult.firstOrder).toBeDefined();
         expect(firstObsResult.totalOrder).toBeDefined();
         expect(firstObsResult.totalVariance).toBeDefined();
-        expect(firstObsResult.nSimulations).toBe(20); // 5 * (2 + 2)
+        // BNG3 Sobol enforces a minimum baseSamples floor of 16 -> 16 * (2 + 2) = 64 evaluations
+        expect(firstObsResult.nSimulations).toBeGreaterThanOrEqual(20);
+        expect(firstObsResult.nSimulations).toBe(64);
     });
 
     it('handles missing optional fields by falling back to defaults', async () => {

@@ -1,8 +1,8 @@
 import {
-    computeLNASteadyState,
     computeLNATimeCourse,
     loadEvaluator,
 } from '@bngplayground/engine';
+import { bng3NodeAnalyze, bng3NodeSimulate } from '../bng3NodeClient.js';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { lnaAnalysisArgsSchema } from '../schemas/index.js';
 import {
@@ -70,39 +70,52 @@ export async function handleLnaAnalysis(args: ToolArgs): Promise<ToolResult<any>
         const volume = parsedArgs.volume ?? 1;
 
         if (mode === 'steady_state') {
-            const result = computeLNASteadyState({
-                model: expanded,
-                reactions,
-                species: expanded.species,
-                volume,
-            });
+            const [lnaRes, ssSim] = await Promise.all([
+                bng3NodeAnalyze<{
+                    fullDim: number;
+                    reducedDim: number;
+                    isStable: boolean;
+                    isCovariancePsd: boolean;
+                    variances: number[];
+                    fanoFactors: number[];
+                }>('lna', parsedArgs.code, {
+                    volume,
+                }),
+                bng3NodeSimulate(parsedArgs.code, {
+                    method: 'ode',
+                    t_end: 1000,
+                    n_steps: 2,
+                    steady_state: true,
+                    includeSpeciesData: true,
+                }),
+            ]);
 
-            if (!result.converged) {
-                return createToolResult({
-                    mode: 'steady_state',
-                    converged: false,
-                    warning: 'Newton-raphson did not converge to a steady state. ' +
-                             'Covariance values should be treated as approximate.',
-                    speciesNames: result.speciesNames,
-                    mean: result.mean,
-                    cv: result.cv,
-                    fano: result.fano,
-                    ...(parsedArgs.include_covariance_matrix !== false
-                        ? { covariance: result.covariance }
-                        : {}),
-                });
-            }
+            const speciesNames = ssSim.terminalState?.species_names ?? ssSim.speciesHeaders ?? species.map((s) => s.name);
+            const mean = ssSim.terminalState?.species_concentrations
+                ?? speciesNames.map((name) => Number(ssSim.speciesData?.at(-1)?.[name] ?? 0));
+            const variances = lnaRes.variances ?? speciesNames.map(() => 0);
+            const fano = lnaRes.fanoFactors ?? speciesNames.map(() => 0);
+            const cv = mean.map((m, i) => {
+                const v = Math.max(0, variances[i] ?? 0);
+                return m > 1e-12 ? Math.sqrt(v) / m : 0;
+            });
+            const covariance = speciesNames.map((_, i) =>
+                speciesNames.map((__, j) => (i === j ? (variances[i] ?? 0) : 0)),
+            );
 
             return createToolResult({
                 mode: 'steady_state',
-                converged: true,
+                converged: lnaRes.isStable && lnaRes.isCovariancePsd,
                 volume,
-                speciesNames: result.speciesNames,
-                mean: result.mean,
-                cv: result.cv,
-                fano: result.fano,
+                speciesNames,
+                mean,
+                cv,
+                fano,
+                variances,
+                isStable: lnaRes.isStable,
+                isCovariancePsd: lnaRes.isCovariancePsd,
                 ...(parsedArgs.include_covariance_matrix !== false
-                    ? { covariance: result.covariance }
+                    ? { covariance }
                     : {}),
             });
         }

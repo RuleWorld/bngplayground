@@ -133,60 +133,85 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     }
   }, [modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
 
-  // Compute PK metrics from results
+  // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
   const computeMetrics = useCallback(async () => {
     if (!results || !results.data || results.data.length === 0) return;
-    try {
-      const engine = await import('@bngplayground/engine');
-      if (engine.computePKMetrics) {
-        const obsName = results.headers.find(h => h.toLowerCase().includes('plasma') || h.toLowerCase().includes('c_')) || results.headers[1] || '';
-        const metrics = engine.computePKMetrics(results, obsName, dose);
-        setPkMetrics(metrics);
+    const obsName =
+      results.headers.find(h => h.toLowerCase().includes('plasma') || h.toLowerCase().includes('c_')) ||
+      results.headers.find(h => h !== 'time') ||
+      '';
+    if (!obsName) return;
+
+    const times = results.data.map(d => d.time);
+    const concs = results.data.map(d => Number(d[obsName] ?? 0));
+
+    if (typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+      try {
+        const { result: nca } = await bnglService.analyze<{
+          cmax: number;
+          tmax: number;
+          auc0Last: number;
+          auc0Inf: number;
+          tHalf: number;
+          clF: number;
+          vss: number;
+          mrt: number;
+        }>('nca', {
+          ...(modelSource ? { bnglSource: modelSource } : {}),
+          analysisOptions: {
+            times,
+            concentrations: concs,
+            dose,
+            observable: obsName,
+          },
+        });
+        setPkMetrics({
+          Cmax: Number(nca.cmax ?? 0),
+          Tmax: Number(nca.tmax ?? 0),
+          AUC_0_t: Number(nca.auc0Last ?? 0),
+          AUC_0_inf: Number(nca.auc0Inf ?? 0),
+          halfLife: Number.isFinite(nca.tHalf) && nca.tHalf > 0 ? nca.tHalf : Infinity,
+          clearance: Number(nca.clF ?? 0),
+          Vss: Number(nca.vss ?? 0),
+          MRT: Number(nca.mrt ?? 0),
+        });
+        return;
+      } catch (err) {
+        console.warn('[PKPDTab] BNG3 NCA failed, falling back to basic trapezoidal calculation:', err);
       }
-    } catch (err: any) {
-      // Compute basic metrics manually
-      const obsName = results.headers.find(h => h !== 'time') || '';
-      if (!obsName) return;
-
-      const times = results.data.map(d => d.time);
-      const concs = results.data.map(d => d[obsName] || 0);
-
-      let cmax = 0, tmax = 0;
-      concs.forEach((c, i) => { if (c > cmax) { cmax = c; tmax = times[i]; } });
-
-      // Trapezoidal AUC
-      let auc = 0;
-      for (let i = 1; i < times.length; i++) {
-        auc += (times[i] - times[i - 1]) * (concs[i] + concs[i - 1]) / 2;
-      }
-
-      // Terminal half-life (simple: last 30% of data)
-      const startIdx = Math.max(1, Math.floor(concs.length * 0.7));
-      const termTimes = times.slice(startIdx);
-      const termConcs = concs.slice(startIdx).filter(c => c > 0);
-      let lambdaZ = 0;
-      if (termConcs.length >= 2) {
-        const logConcs = termConcs.map(c => Math.log(c));
-        const n = logConcs.length;
-        const sumT = termTimes.slice(0, n).reduce((a, b) => a + b, 0);
-        const sumLC = logConcs.reduce((a, b) => a + b, 0);
-        const sumTLC = termTimes.slice(0, n).reduce((a, t, i) => a + t * logConcs[i], 0);
-        const sumT2 = termTimes.slice(0, n).reduce((a, t) => a + t * t, 0);
-        lambdaZ = -(n * sumTLC - sumT * sumLC) / (n * sumT2 - sumT * sumT);
-      }
-
-      setPkMetrics({
-        Cmax: cmax,
-        Tmax: tmax,
-        AUC_0_t: auc,
-        AUC_0_inf: lambdaZ > 0 ? auc + concs[concs.length - 1] / lambdaZ : auc,
-        halfLife: lambdaZ > 0 ? Math.LN2 / lambdaZ : Infinity,
-        clearance: lambdaZ > 0 ? dose / (auc + concs[concs.length - 1] / lambdaZ) : 0,
-        Vss: 0,
-        MRT: 0,
-      });
     }
-  }, [results, dose]);
+
+    let cmax = 0, tmax = 0;
+    concs.forEach((c, i) => { if (c > cmax) { cmax = c; tmax = times[i]; } });
+    let auc = 0;
+    for (let i = 1; i < times.length; i++) {
+      auc += (times[i] - times[i - 1]) * (concs[i] + concs[i - 1]) / 2;
+    }
+    const startIdx = Math.max(1, Math.floor(concs.length * 0.7));
+    const termTimes = times.slice(startIdx);
+    const termConcs = concs.slice(startIdx).filter(c => c > 0);
+    let lambdaZ = 0;
+    if (termConcs.length >= 2) {
+      const logConcs = termConcs.map(c => Math.log(c));
+      const n = logConcs.length;
+      const sumT = termTimes.slice(0, n).reduce((a, b) => a + b, 0);
+      const sumLC = logConcs.reduce((a, b) => a + b, 0);
+      const sumTLC = termTimes.slice(0, n).reduce((a, t, i) => a + t * logConcs[i], 0);
+      const sumT2 = termTimes.slice(0, n).reduce((a, t) => a + t * t, 0);
+      lambdaZ = -(n * sumTLC - sumT * sumLC) / (n * sumT2 - sumT * sumT);
+    }
+
+    setPkMetrics({
+      Cmax: cmax,
+      Tmax: tmax,
+      AUC_0_t: auc,
+      AUC_0_inf: lambdaZ > 0 ? auc + concs[concs.length - 1] / lambdaZ : auc,
+      halfLife: lambdaZ > 0 ? Math.LN2 / lambdaZ : Infinity,
+      clearance: lambdaZ > 0 ? dose / (auc + concs[concs.length - 1] / lambdaZ) : 0,
+      Vss: 0,
+      MRT: 0,
+    });
+  }, [results, dose, modelSource]);
 
   // Auto-compute metrics when results change
   React.useEffect(() => { computeMetrics(); }, [computeMetrics]);

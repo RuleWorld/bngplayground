@@ -7,6 +7,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { sobolSensitivity, SobolResult } from '@bngplayground/engine';
 import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { formatValue } from '../../src/utils/formatValue';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
@@ -82,6 +83,43 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
 
     try {
       const abortController = new AbortController();
+      const source = bnglText || getRegisteredModelSource(model);
+      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        const { result: sobol } = await bnglService.analyze<{
+          totalEvaluations: number;
+          outputVariance: number;
+          s1: number[];
+          sT: number[];
+        }>('sobol', {
+          bnglSource: source,
+          analysisOptions: {
+            parameter_names: activeParams.map((p) => p.name),
+            lower_bounds: activeParams.map((p) => p.min),
+            upper_bounds: activeParams.map((p) => p.max),
+            observable: selectedObs,
+            metric: 'final',
+            base_samples: nSamples,
+            num_bootstrap: 50,
+            confidence_level: 0.95,
+          },
+        }, { signal: abortController.signal });
+
+        const mapped: SobolResult[] = [{
+          observable: selectedObs,
+          firstOrder: activeParams.map((p, idx) => {
+            const v = Number(sobol.s1?.[idx] ?? 0);
+            return { name: p.name, value: v, ci: [v, v] as [number, number] };
+          }),
+          totalOrder: activeParams.map((p, idx) => {
+            const v = Number(sobol.sT?.[idx] ?? 0);
+            return { name: p.name, value: v, ci: [v, v] as [number, number] };
+          }),
+          sampleCount: Number(sobol.totalEvaluations ?? nSamples),
+        } as unknown as SobolResult];
+        setResults(mapped);
+        setCompletedModelSource(bnglText || source);
+        return;
+      }
 
       // Prepare model for efficient repeated simulations
       const modelId = await bnglService.prepareModel(model, { signal: abortController.signal });
