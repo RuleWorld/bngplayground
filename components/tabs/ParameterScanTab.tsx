@@ -81,6 +81,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   // Series visibility for 1D chart
   const [visibleObservables, setVisibleObservables] = useState<Set<string>>(new Set());
   const [scanModelSource, setScanModelSource] = useState<string | null>(null);
+  const [scanProvenance, setScanProvenance] = useState<{ bng3_commit?: string; abi_version?: number } | null>(null);
 
   // Use refs for lifecycle-bound cancellers and mounts to avoid setState-after-unmount races
   const scanAbortControllerRef = useRef<AbortController | null>(null);
@@ -459,6 +460,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             setOneDResult(scanResult.oneD);
             setVisibleObservables(new Set([selectedObservable]));
             setScanModelSource(scanSource);
+            setScanProvenance(scanResult.provenance ?? null);
           }
           return;
         }
@@ -466,6 +468,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           if (isMountedRef.current) {
             setTwoDResult(scanResult.twoD);
             setScanModelSource(scanSource);
+            setScanProvenance(scanResult.provenance ?? null);
           }
           return;
         }
@@ -962,7 +965,16 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               ...observableNames.map((name) => formatNumber(entry.observables[name] ?? 0)),
             ])}
           />
-          <div className="flex gap-2 justify-end">
+          <div className="flex gap-2 justify-end items-center">
+            {scanProvenance?.bng3_commit && (
+              <span
+                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
+                data-testid="bng3-scan-provenance-badge"
+              >
+                BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}
             <Button
               variant="subtle"
@@ -993,7 +1005,16 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           <div className="text-xs text-slate-500 dark:text-slate-300">
             Range: {formatNumber(heatmapData.min)} – {formatNumber(heatmapData.max)} ({selectedObservable})
           </div>
-          <div className="flex gap-2 justify-end">
+          <div className="flex gap-2 justify-end items-center">
+            {scanProvenance?.bng3_commit && (
+              <span
+                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
+                data-testid="bng3-scan-provenance-badge"
+              >
+                BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
         </Card>

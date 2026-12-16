@@ -1,14 +1,14 @@
-import { parsePEtab, fitParameters, simulate, loadEvaluator } from '@bngplayground/engine';
+import { parsePEtab, fitParameters } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { importPetabArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel, withDataOnlySimulationOutput, applyPreparedModelOverrides } from '../services/engine.js';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleImportPetab(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('import_petab', importPetabArgsSchema, args);
         const model = parseModelOrThrow(parsedArgs.code);
-        const expandedModel = await expandModel(model);
 
         const files = new Map<string, string>();
         files.set('parameters.tsv', parsedArgs.petab_parameters);
@@ -18,20 +18,23 @@ export async function handleImportPetab(args: ToolArgs): Promise<ToolResult<any>
         }
 
         const petab = parsePEtab(files);
-        await loadEvaluator();
-
         const tEnd = Math.max(...petab.measurements.map((m) => m.time));
 
         const result = await fitParameters({
-            model: expandedModel,
+            model,
             paramBounds: petab.paramBounds,
             experimentalData: petab.measurements,
             simulate: async (overrides, options) => {
-                const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-                return simulate(0, runModel, withDataOnlySimulationOutput({ ...options, method: 'ode', t_end: tEnd, n_steps: 100 }), {
-                    checkCancelled: () => { },
-                    postMessage: () => { },
+                const sim = await bng3NodeSimulate(parsedArgs.code, {
+                    method: 'ode',
+                    solver: options?.solver,
+                    t_end: tEnd,
+                    n_steps: 100,
+                    parameterOverrides: overrides,
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
                 });
+                return { headers: sim.headers ?? [], data: sim.data };
             },
             algorithm: parsedArgs.algorithm as any,
             maxEval: parsedArgs.max_iterations ?? 500,

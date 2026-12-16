@@ -1,9 +1,10 @@
-import { profileLikelihood, simulate, loadEvaluator } from '@bngplayground/engine';
+import { profileLikelihood } from '@bngplayground/engine';
 import type { ProfileLikelihoodResult } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { identifiabilityArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, expandModel, buildSimulationOptions, withDataOnlySimulationOutput, applyPreparedModelOverrides } from '../services/engine.js';
+import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleIdentifiability(args: ToolArgs): Promise<ToolResult<ProfileLikelihoodResult | MCPErrorResult>> {
     try {
@@ -22,7 +23,6 @@ export async function handleIdentifiability(args: ToolArgs): Promise<ToolResult<
         }
 
         const model = applyNetworkOptions(parseModelOrThrow(parsedArgs.code), parsedArgs);
-        const expandedModel = await expandModel(model);
 
         const modelParamKeys = Object.keys(model.parameters);
         if (modelParamKeys.length === 0) {
@@ -47,8 +47,7 @@ export async function handleIdentifiability(args: ToolArgs): Promise<ToolResult<
             }
         }
 
-        const simOptions = withDataOnlySimulationOutput(buildSimulationOptions(parsedArgs));
-        await loadEvaluator();
+        const simOptions = buildSimulationOptions(parsedArgs);
 
         const parameterNames = parsedArgs.parameters ?? modelParamKeys;
         const parameters: Record<string, number> = { ...model.parameters };
@@ -60,11 +59,16 @@ export async function handleIdentifiability(args: ToolArgs): Promise<ToolResult<
 
         const result = await profileLikelihood({
             simulate: async (overrides) => {
-                const runModel = applyPreparedModelOverrides(expandedModel, overrides);
-                return simulate(0, runModel, simOptions, {
-                    checkCancelled: () => { },
-                    postMessage: () => { },
+                const sim = await bng3NodeSimulate(parsedArgs.code, {
+                    method: simOptions.method === 'nf' || simOptions.method === 'nfsim' ? 'ode' : simOptions.method,
+                    solver: simOptions.solver,
+                    t_end: simOptions.t_end,
+                    n_steps: simOptions.n_steps,
+                    parameterOverrides: overrides,
+                    includeSpeciesData: false,
+                    includeExpandedNetwork: false,
                 });
+                return { data: sim.data };
             },
             parameters,
             parameterNames,

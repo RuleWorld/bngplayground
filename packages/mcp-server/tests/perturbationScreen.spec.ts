@@ -256,7 +256,7 @@ describe('perturbation_screen handler', () => {
         });
 
         const body = JSON.parse(result.content[0].text);
-        expect(body.error ?? body.message ?? JSON.stringify(body)).toMatch(/All perturbed simulations failed|evaluated to non-numeric/i);
+        expect(body.error ?? body.message ?? JSON.stringify(body)).toMatch(/All perturbed simulations failed|evaluated to non-numeric|non-finite functional rate/i);
     });
 
     it('ranks results by aggregate score (descending)', async () => {

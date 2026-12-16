@@ -35,6 +35,8 @@ end model`;
 describe('bng3NodeClient offline WASM compat layer', () => {
   it('loads and verifies pinned bng3-wasm-manifest.json in Node', async () => {
     const manifest = await loadPinnedMcpManifest();
+    expect(manifest.bng3_commit).toBe('b273769fa84d6734bd2640859a92b2cfc4fd19c6');
+    expect(manifest.abi_version).toBe(65536);
     expect(manifest.modules.bng3_finite?.js.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_interchange?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -76,18 +78,28 @@ describe('bng3NodeClient offline WASM compat layer', () => {
   });
 
   it('exports OMEX archives and runs CRNT analysis offline via bng3_interchange', async () => {
+    const manifest = await loadPinnedMcpManifest();
     const omex = await handleExportOmex({ code: SIMPLE_MODEL, model_name: 'test_omex' });
-    const omexBody = omex.structuredContent as { archive_base64: string; contents: string[] };
+    const omexBody = omex.structuredContent as {
+      archive_base64: string;
+      contents: string[];
+      provenance?: { bng3_commit?: string; abi_version?: number };
+    };
     expect(omexBody.archive_base64.length).toBeGreaterThan(100);
     expect(omexBody.contents).toContain('experiment.sedml');
+    expect(omexBody.provenance?.bng3_commit).toBe(manifest.bng3_commit);
+    expect(omexBody.provenance?.abi_version).toBe(manifest.abi_version);
 
     const sbml = await bng3NodeInterchangeExport(SIMPLE_MODEL, 'sbml');
     expect(sbml.text).toContain('<sbml');
+    expect(sbml.provenance.bng3_commit).toBe(manifest.bng3_commit);
 
     const crnt = await bng3NodeAnalyze('crnt', SIMPLE_MODEL);
     expect(crnt.deficiency).toBe(0);
 
     const ode = await bng3NodeSimulate(SIMPLE_MODEL, { method: 'ode', t_end: 1, n_steps: 5 });
     expect(ode.data).toHaveLength(6);
+    expect(ode.provenance.bng3_commit).toBe(manifest.bng3_commit);
+    expect(ode.provenance.abi_version).toBe(manifest.abi_version);
   });
 });

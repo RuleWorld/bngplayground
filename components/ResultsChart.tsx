@@ -882,6 +882,15 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         </div>
 
         <div className="flex items-center gap-2">
+          {((results as SimulationResults & { provenance?: { bng3_commit?: string; abi_version?: number } } | null)?.provenance?.bng3_commit) && (
+            <span
+              className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+              title={`BNG3 commit ${(results as any).provenance.bng3_commit} (ABI v${(results as any).provenance.abi_version ?? '?'})`}
+              data-testid="bng3-provenance-badge"
+            >
+              BNG3 {String((results as any).provenance.bng3_commit).slice(0, 8)}
+            </span>
+          )}
           {/* Reset View Button */}
           <button
             onClick={() => { setZoomHistory([]); setSelection(null); onVisibleSpeciesChange(new Set(speciesToPlot)); }}

@@ -53,6 +53,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
 
   it('verifies pinned manifest commit, abi_version, and file SHA-256 digests for bng3_finite and bng3_nf', async () => {
     const manifest = getPinnedBng3Manifest();
+    expect(manifest.bng3_commit).toBe('b273769fa84d6734bd2640859a92b2cfc4fd19c6');
     expect(manifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
     expect(manifest.modules.bng3_finite?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -160,6 +161,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     expect(scan2d.dimensions).toBe(2);
     expect(scan2d.twoD?.grid.Complex).toHaveLength(2);
     expect(scan2d.twoD?.grid.Complex[0]).toHaveLength(2);
+    expect(scan2d.provenance.bng3_commit).toBe(getPinnedBng3Manifest().bng3_commit);
 
     const nf = await runNfWithBng3({
       bngl_source: SIMPLE_BNGL,
@@ -168,6 +170,8 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
       seed: 42,
     });
     expect(nf.data).toHaveLength(6);
+    expect(nf.provenance?.bng3_commit).toBe(getPinnedBng3Manifest().bng3_commit);
+    expect(nf.provenance?.abi_version).toBe(BNG_HOST_ABI_VERSION);
     expect(nf.provenance?.network_free).toBe(true);
     expect(nf.provenance?.xml_bypassed).toBe(true);
     expect(nf.provenance?.fallback_used).toBe(false);
@@ -189,6 +193,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
 
     const sbmlExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'sbml' });
     expect(sbmlExport.text).toContain('<sbml');
+    expect(sbmlExport.provenance.bng3_commit).toBe(manifest.bng3_commit);
 
     const omexExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'omex' });
     expect(omexExport.files.map((f) => f.path)).toEqual(
@@ -210,6 +215,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
 
     const crnt = await analyzeWithBng3({ analysis: 'crnt', bnglSource: SIMPLE_BNGL });
     expect(crnt.result.deficiency).toBe(0);
+    expect(crnt.provenance.bng3_commit).toBe(manifest.bng3_commit);
 
     const metrics = await analyzeWithBng3({ analysis: 'network_metrics', bnglSource: SIMPLE_BNGL });
     expect(metrics.result.numNodes).toBeGreaterThanOrEqual(3);

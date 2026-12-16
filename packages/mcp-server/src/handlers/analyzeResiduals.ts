@@ -1,8 +1,9 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { z } from 'zod';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel, applyPreparedModelOverrides } from '../services/engine.js';
-import { simulate, loadEvaluator, analyzeResiduals } from '@bngplayground/engine';
+import { createToolResult, parseArgs } from '../services/engine.js';
+import { analyzeResiduals } from '@bngplayground/engine';
 import { structureError } from '../services/errors.js';
+import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 const analyzeResidualsArgsSchema = z.object({
     code: z.string().describe('BNGL model code'),
@@ -20,27 +21,23 @@ type AnalyzeResidualsArgs = z.infer<typeof analyzeResidualsArgsSchema>;
 export async function handleAnalyzeResiduals(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('analyze_residuals', analyzeResidualsArgsSchema, args) as AnalyzeResidualsArgs;
-        const model = parseModelOrThrow(parsedArgs.code);
-        const expandedModel = await expandModel(model);
-        const simulationModel = parsedArgs.parameters
-            ? applyPreparedModelOverrides(expandedModel, parsedArgs.parameters)
-            : expandedModel;
-        
         const tEnd = parsedArgs.t_end ?? Math.max(...parsedArgs.experimental_data.map(d => d.time));
-        
-        await loadEvaluator();
-        
-        const simResult = await simulate(0, simulationModel, {
+
+        const simResult = await bng3NodeSimulate(parsedArgs.code, {
             method: parsedArgs.method ?? 'ode',
             t_end: tEnd,
             n_steps: Math.max(100, parsedArgs.experimental_data.length * 2),
-        }, {
-            checkCancelled: () => {},
-            postMessage: () => {},
+            parameterOverrides: parsedArgs.parameters,
+            includeSpeciesData: false,
+            includeExpandedNetwork: false,
         });
-        
-        const result = analyzeResiduals(simResult, parsedArgs.experimental_data, tEnd);
-        return createToolResult(result);
+
+        const result = analyzeResiduals(
+            { headers: simResult.headers ?? [], data: simResult.data },
+            parsedArgs.experimental_data,
+            tEnd,
+        );
+        return createToolResult({ ...result, provenance: simResult.provenance });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);
