@@ -14,6 +14,8 @@ import {
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
 import { toCsvTable } from '../../src/utils/download';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 interface BifurcationTabProps {
   model: BNGLModel | null;
@@ -122,6 +124,70 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     setSelectedBifurcation(null);
 
     try {
+      const source = bnglText || getRegisteredModelSource(model);
+      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        const [{ result: bif }, scanRes] = await Promise.all([
+          bnglService.analyze<{
+            parameterName: string;
+            hasBistability: boolean;
+            hasHopf: boolean;
+            hasSaddleNode: boolean;
+            bifurcations?: Array<{ type: string; branch?: string; paramValue: number; frequency?: number }>;
+          }>('bifurcation_stability', {
+            bnglSource: source,
+            analysisOptions: {
+              parameter_name: selectedParam,
+              param_min: startValue,
+              param_max: endValue,
+              num_steps: maxSteps,
+              bidirectional: true,
+            },
+          }),
+          bnglService.parameterScan({
+            bnglSource: source,
+            parameters: [{
+              name: selectedParam,
+              values: (() => {
+                const count = Math.max(2, Math.min(maxSteps, 60));
+                return Array.from({ length: count }, (_, i) =>
+                  startValue + ((endValue - startValue) * i) / (count - 1),
+                );
+              })(),
+            }],
+            mode: 'one_phase',
+            phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
+            resetState: false,
+            steadyState: true,
+          }),
+        ]);
+
+        const targetObs =
+          (selectedSpecies1 && scanRes.observableNames.includes(selectedSpecies1)
+            ? selectedSpecies1
+            : scanRes.observableNames[0]) || '';
+        const oneDValues = scanRes.oneD?.values ?? [];
+        const points: ContinuationPointUI[] = oneDValues.map((pt) => ({
+          parameterValue: pt.parameterValue,
+          steadyState: Number(pt.observables[targetObs] ?? 0),
+          stable: true,
+          branchId: 0,
+        }));
+        const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
+          parameterValue: Number(b.paramValue ?? 0),
+          type: (b.type === 'hopf' ? 'hopf' : b.type === 'saddle_node' || b.type === 'saddle-node' ? 'saddle-node' : 'transcritical') as BifurcationPointUI['type'],
+          frequency: b.frequency,
+        }));
+        const foldCount = bifurcations.filter((b) => b.type === 'saddle-node' || b.type === 'transcritical').length;
+        setContinuationResult({
+          points,
+          bifurcations,
+          branches: bif.hasBistability ? Math.max(2, foldCount + 1) : foldCount + 1,
+          parameterName: selectedParam,
+        });
+        setCompletedModelSource(bnglText || source);
+        return;
+      }
+
       // Dynamic import to avoid bundling engine in UI
       const engine = await import('@bngplayground/engine');
 

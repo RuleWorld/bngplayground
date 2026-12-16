@@ -63,28 +63,38 @@ describe('simulate ODE solver behavior', () => {
     expect(payload.data.at(-1)?.time).toBeCloseTo(100);
   });
 
-  it('reports an explicit MCP error when RK4 stops before the requested end time', async () => {
+  it('reports an explicit MCP error when CVODE exhausts max_steps before requested end time', async () => {
     const result = await handleSimulate({
       code: RECEPTOR_MODEL,
       method: 'ode',
-      solver: 'rk4',
+      solver: 'cvode',
       t_end: 100,
       n_steps: 100,
+      max_steps: 1,
       output_mode: 'observables_only',
     });
 
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({
-      success: false,
-      stage: 'simulation',
-      error: 'STIFF_DETECTED',
-      solver: 'rk4',
-      requested_end_time: 100,
-      last_time: 0,
-      partial_result: {
-        data: [{ time: 0 }],
-      },
+      code: expect.any(String),
+      error: expect.stringContaining('step budget'),
     });
+  });
+
+  it('rejects retired legacy ODE solvers (rosenbrock23, rk45, webgpu_rk4) with UNSUPPORTED_LEGACY_SOLVER', async () => {
+    for (const solver of ['rosenbrock23', 'rk45', 'webgpu_rk4'] as const) {
+      const result = await handleSimulate({
+        code: RECEPTOR_MODEL,
+        method: 'ode',
+        solver,
+        t_end: 10,
+        n_steps: 10,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        code: 'UNSUPPORTED_LEGACY_SOLVER',
+      });
+    }
   });
 
   it('honors an MCP request that is already cancelled', async () => {

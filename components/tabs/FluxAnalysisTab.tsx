@@ -5,6 +5,8 @@ import { Card } from '../ui/Card';
 import { Select } from '../ui/Select';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 const FLUX_COLORS = {
   production: '#22c55e',
@@ -98,6 +100,44 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
   const [selectedTimeIndex, setSelectedTimeIndex] = useState(() => Math.max(0, (results?.data.length ?? 1) - 1));
   const [selectedSpecies, setSelectedSpecies] = useState<string | null>(null);
   const [topN, setTopN] = useState(10);
+  const [bng3Crnt, setBng3Crnt] = useState<{
+    deficiency: number;
+    stoichRank: number;
+    numComplexes: number;
+    numLinkageClasses: number;
+    isWeaklyReversible: boolean;
+    deficiencyZeroVerdict: string;
+    deficiencyOneVerdict: string;
+    numConservationLaws: number;
+  } | null>(null);
+  const [bng3IntegratedFlux, setBng3IntegratedFlux] = useState<number[] | null>(null);
+
+  useEffect(() => {
+    const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
+    if (!model || !source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+      setBng3Crnt(null);
+      setBng3IntegratedFlux(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      bnglService.analyze('crnt', { bnglSource: source }),
+      bnglService.analyze('flux', { bnglSource: source }),
+    ]).then(([crntRes, fluxRes]) => {
+      if (cancelled) return;
+      setBng3Crnt(crntRes.result as unknown as typeof bng3Crnt);
+      const fluxes = (fluxRes.result as { integratedReactionFlux?: number[] })?.integratedReactionFlux;
+      setBng3IntegratedFlux(Array.isArray(fluxes) ? fluxes : null);
+    }).catch(() => {
+      if (!cancelled) {
+        setBng3Crnt(null);
+        setBng3IntegratedFlux(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [model, modelSource]);
 
   useEffect(() => {
     setSelectedTimeIndex(Math.max(0, (results?.data.length ?? 1) - 1));
@@ -226,6 +266,26 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
 
   return (
     <div className="space-y-6">
+      {bng3Crnt && (
+        <Card className="p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              BNG3 CRNT Structural Analysis
+            </span>
+            <div className="flex flex-wrap gap-3 text-slate-600 dark:text-slate-300">
+              <span>Deficiency δ = <strong>{bng3Crnt.deficiency}</strong></span>
+              <span>Linkage classes: <strong>{bng3Crnt.numLinkageClasses}</strong></span>
+              <span>Stoich rank: <strong>{bng3Crnt.stoichRank}</strong></span>
+              <span>Conservation laws: <strong>{bng3Crnt.numConservationLaws}</strong></span>
+              <span>Weakly reversible: <strong>{bng3Crnt.isWeaklyReversible ? 'Yes' : 'No'}</strong></span>
+              <span>Zero-deficiency: <strong>{bng3Crnt.deficiencyZeroVerdict}</strong></span>
+              {bng3IntegratedFlux && (
+                <span>Integrated flux channels: <strong>{bng3IntegratedFlux.length}</strong></span>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">

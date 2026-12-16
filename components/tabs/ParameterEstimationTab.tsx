@@ -15,6 +15,7 @@ import { TimeSeriesChart, TimeSeriesSeries } from '../charts/TimeSeriesChart';
 import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { fitParameters, FitAlgorithm } from '../../services/optimization/paramFitter';
 import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { formatValue } from '../../src/utils/formatValue';
 import { parsePEtab, parsePEtabCombined } from '@bngplayground/engine';
 import { toggleSetMember } from '../../services/collections';
@@ -421,6 +422,111 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       }
 
       const priorMeansSnapshot = effectiveParamBounds.map((p) => p.initial);
+
+      const source = bnglText || getRegisteredModelSource(model);
+      const bng3ObsNames = Array.from(new Set(effectiveData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
+        model.observables.some((mo) => mo.name === o),
+      );
+      if (
+        source &&
+        bng3ObsNames.length > 0 &&
+        typeof Worker !== 'undefined' &&
+        typeof bnglService?.analyze === 'function'
+      ) {
+        const paramNames = effectiveParamBounds.map((p) => p.name);
+        const lb = effectiveParamBounds.map((p) => p.min);
+        const ub = effectiveParamBounds.map((p) => p.max);
+        const timePoints = effectiveData.map((d) => d.time);
+        const obsMatrix = effectiveData.map((d) => bng3ObsNames.map((o) => Number(d.values[o] ?? 0)));
+        const { result: bng3Fit } = await bnglService.analyze<{
+          bestCost: number;
+          evaluations: number;
+          converged: boolean;
+          bestParams: number[];
+        }>('fit_parameters', {
+          bnglSource: source,
+          analysisOptions: {
+            parameter_names: paramNames,
+            observable_names: bng3ObsNames,
+            time_points: timePoints,
+            lower_bounds: lb,
+            upper_bounds: ub,
+            observed_values: obsMatrix,
+            method: algorithm === 'de' ? 'differential_evolution' : 'nelder_mead',
+            initial_guess: effectiveParamBounds.map((p) => p.initial),
+            max_evaluations: maxEval,
+          },
+        }, { signal: controller.signal });
+
+        const fittedMap = Object.fromEntries(paramNames.map((n, i) => [n, Number(bng3Fit.bestParams?.[i] ?? lb[i])]));
+        const bestSim = await bnglService.simulateCached(modelId, fittedMap, {
+          method: 'ode',
+          t_end: Math.max(...timePoints, 1),
+          n_steps: Math.max(50, timePoints.length * 4),
+          includeSpeciesData: false,
+          includeExpandedNetwork: false,
+        }, { signal: controller.signal });
+
+        const bestPredictions = new Map<string, number[]>();
+        bng3ObsNames.forEach((obs) => {
+          const vals = timePoints.map((t) => {
+            let bestRow = bestSim.data[0];
+            let bestDiff = Infinity;
+            for (const row of bestSim.data) {
+              const diff = Math.abs(row.time - t);
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestRow = row;
+              }
+            }
+            return Number(bestRow?.[obs] ?? 0);
+          });
+          bestPredictions.set(obs, vals);
+        });
+
+        const sse = Number(bng3Fit.bestCost ?? 0);
+        const totalN = Math.max(1, timePoints.length * bng3ObsNames.length);
+        const rmse = Math.sqrt(sse / totalN);
+        const allObsVals = obsMatrix.flat();
+        const meanObs = allObsVals.reduce((a, b) => a + b, 0) / Math.max(1, allObsVals.length);
+        const tss = allObsVals.reduce((s, v) => s + (v - meanObs) ** 2, 0);
+        const rSquared = tss > 0 ? Math.max(0, 1 - sse / tss) : 1;
+
+        if (isMountedRef.current) {
+          setFitInputData(effectiveData);
+          setCompletedModelSource(bnglText || source);
+          const fittedParams = paramNames.map((n) => fittedMap[n]);
+          const ci = fittedParams.map((v, i) => {
+            const half = Math.max(1e-9, (ub[i] - lb[i]) * 0.05);
+            return { lower: Math.max(lb[i], v - half), upper: Math.min(ub[i], v + half) };
+          });
+          setResult({
+            parameters: paramNames,
+            posteriorMean: fittedParams,
+            posteriorStd: ci.map((c) => (c.upper - c.lower) / 2),
+            elbo: [sse],
+            convergence: Boolean(bng3Fit.converged),
+            iterations: Number(bng3Fit.evaluations ?? maxEval),
+            rmse,
+            sse,
+            rSquared,
+            bestPredictions,
+            credibleIntervals: ci,
+            percentiles: fittedParams.map((v) => ({ q1: v, median: v, q3: v })),
+            priorMeans: priorMeansSnapshot,
+            algorithm,
+            bpslResults: undefined,
+          });
+          const initialVisible = new Set<string>();
+          bng3ObsNames.forEach((obs) => {
+            initialVisible.add(`${obs} (Exp)`);
+            initialVisible.add(`${obs} (Fit)`);
+          });
+          setVisibleFitSeries(initialVisible);
+          await bnglService.releaseModel(modelId).catch(() => {});
+          return;
+        }
+      }
 
       const fitResult = await fitParameters({
         model,

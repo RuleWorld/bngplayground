@@ -25,6 +25,16 @@ export function structureError(error: Error): MCPErrorResult {
             relatedTools: ['simulate', 'validate_model'],
         };
     }
+    if (msg.includes('UNSUPPORTED_LEGACY_SOLVER') || (error as { code?: unknown }).code === 'UNSUPPORTED_LEGACY_SOLVER') {
+        return {
+            code: 'UNSUPPORTED_LEGACY_SOLVER',
+            error: msg,
+            diagnosis: 'The requested legacy ODE solver (rosenbrock23, rk45, or webgpu_rk4) has been retired.',
+            recovery: 'Select a supported solver: "auto", "cvode", "cvode_sparse", or "rk4". Legacy solvers are never silently mapped to CVODE.',
+            severity: 'recoverable',
+            relatedTools: ['simulate'],
+        };
+    }
     if (msg.includes('Invalid arguments for')) {
         return {
             code: 'INVALID_ARGUMENTS',
@@ -39,7 +49,7 @@ export function structureError(error: Error): MCPErrorResult {
             code: 'SOLVER_FAILURE',
             error: msg,
             diagnosis: 'ODE solver failed — likely stiff system or rate constant mismatch.',
-            recovery: 'Try: (1) switch solver to cvode or rosenbrock23, (2) reduce t_end to locate divergence point, (3) check for rate constants differing by >6 orders of magnitude.',
+            recovery: 'Try: (1) switch solver to cvode or cvode_sparse, (2) reduce t_end to locate divergence point, (3) check for rate constants differing by >6 orders of magnitude.',
             severity: 'recoverable',
             relatedTools: ['diagnose_model'],
         };

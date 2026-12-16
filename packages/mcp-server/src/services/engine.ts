@@ -15,6 +15,7 @@ import {
     ToolArgs,
     ToolResult,
 } from '../types/index.js';
+import { assertSupportedMcpSolver } from '../bng3NodeClient.js';
 
 /**
  * Wraps a payload into a standardized Model Context Protocol (MCP) tool response format.
@@ -183,6 +184,7 @@ export function buildSimulationOptions(args: any) {
     if (simulationOptions.method === 'ode' && simulationOptions.solver === undefined) {
         simulationOptions.solver = 'auto';
     }
+    assertSupportedMcpSolver(simulationOptions.solver);
 
     return simulationOptions;
 }

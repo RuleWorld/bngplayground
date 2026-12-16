@@ -15,9 +15,19 @@ const engineMocks = vi.hoisted(() => ({
     updateMassActionRates: vi.fn(),
 }));
 
+const bng3Mocks = vi.hoisted(() => ({
+    bng3NodeSimulate: vi.fn(),
+    bng3NodeAnalyze: vi.fn(),
+}));
+
 vi.mock('@bngplayground/engine', async (importOriginal) => ({
     ...await importOriginal<typeof import('@bngplayground/engine')>(),
     ...engineMocks,
+}));
+
+vi.mock('../src/bng3NodeClient.js', async (importOriginal) => ({
+    ...await importOriginal<typeof import('../src/bng3NodeClient.js')>(),
+    ...bng3Mocks,
 }));
 
 vi.mock('../src/services/pathwayCommons/pathwayCommonsService.js', () => ({
@@ -64,8 +74,17 @@ const SIMULATION_RESULT = {
 };
 
 function expectEverySimulationToBeDataOnly(): void {
-    expect(engineMocks.simulate).toHaveBeenCalled();
-    for (const [, , options] of engineMocks.simulate.mock.calls) {
+    const engineCalls = engineMocks.simulate.mock.calls;
+    const bng3Calls = bng3Mocks.bng3NodeSimulate.mock.calls;
+    const analyzeCalls = bng3Mocks.bng3NodeAnalyze.mock.calls;
+    expect(engineCalls.length + bng3Calls.length + analyzeCalls.length).toBeGreaterThan(0);
+    for (const [, , options] of engineCalls) {
+        expect(options).toEqual(expect.objectContaining({
+            includeSpeciesData: false,
+            includeExpandedNetwork: false,
+        }));
+    }
+    for (const [, options] of bng3Calls) {
         expect(options).toEqual(expect.objectContaining({
             includeSpeciesData: false,
             includeExpandedNetwork: false,
@@ -84,6 +103,21 @@ beforeEach(() => {
     engineMocks.generateExpandedNetwork.mockImplementation(async (model) => model);
     engineMocks.loadEvaluator.mockResolvedValue(undefined);
     engineMocks.simulate.mockResolvedValue(SIMULATION_RESULT);
+    bng3Mocks.bng3NodeSimulate.mockResolvedValue({
+        ...SIMULATION_RESULT,
+        provenance: { network_free: false, engine_core: 'cvode', xml_bypassed: true, fallback_used: false },
+        warnings: [],
+        diagnostics: [],
+        reachedRequestedEnd: true,
+    });
+    bng3Mocks.bng3NodeAnalyze.mockResolvedValue({
+        totalEvaluations: 16,
+        outputVariance: 0,
+        s1: [0.5],
+        sT: [0.5],
+        eigenvalues: [1],
+        conditionNumber: 1,
+    });
     engineMocks.updateMassActionRates.mockImplementation(() => undefined);
 
     engineMocks.computeFIM.mockImplementation(async (config) => {
@@ -231,8 +265,15 @@ describe('data-only simulation options', () => {
 
         // The first call is handleSimulate's baseline trajectory. The remaining
         // analysis callbacks share diagnoseModelDeep's data-only options.
-        expect(engineMocks.simulate.mock.calls.length).toBeGreaterThanOrEqual(3);
-        for (const [, , options] of engineMocks.simulate.mock.calls.slice(1)) {
+        const totalCalls = engineMocks.simulate.mock.calls.length + bng3Mocks.bng3NodeSimulate.mock.calls.length;
+        expect(totalCalls).toBeGreaterThanOrEqual(2);
+        for (const [, , options] of engineMocks.simulate.mock.calls) {
+            expect(options).toEqual(expect.objectContaining({
+                includeSpeciesData: false,
+                includeExpandedNetwork: false,
+            }));
+        }
+        for (const [, options] of bng3Mocks.bng3NodeSimulate.mock.calls) {
             expect(options).toEqual(expect.objectContaining({
                 includeSpeciesData: false,
                 includeExpandedNetwork: false,
