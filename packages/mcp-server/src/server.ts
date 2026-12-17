@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { RuleHubClient } from '@bngplayground/rulehub';
+import { createDefaultRuleHubClient, type RuleHubClient } from './rulehub.js';
 import {
   MCP_APPS_EXTENSION_ID,
   createAppResourceReadResult,
@@ -93,7 +93,7 @@ export function buildServer(options: BuildServerOptions = {}): McpServer {
   }
 
   registerAppResources(server);
-  registerRuleHubResource(server, options.ruleHubClient ?? new RuleHubClient());
+  registerRuleHubResource(server, options.ruleHubClient ?? createDefaultRuleHubClient());
 
   const protocolServer = server.server as unknown as {
     _requestHandlers?: Map<string, (request: any, extra: any) => Promise<any>>;

@@ -5,7 +5,7 @@ import {
   type ServerContext,
   type Variables,
 } from '@modelcontextprotocol/server';
-import { RuleHubClient, type RuleHubResolvedModel } from '@bngplayground/rulehub';
+import type { RuleHubClient, RuleHubResolvedModel } from '../rulehub.js';
 
 export const RULEHUB_MODEL_URI_TEMPLATE = 'rulehub://model/{id}';
 export const RULEHUB_MODEL_MIME_TYPE = 'text/x-bngl';

@@ -8,7 +8,7 @@ import {
   localhostAllowedOrigins,
   originValidationResponse,
 } from '@modelcontextprotocol/server';
-import { RuleHubClient } from '@bngplayground/rulehub';
+import { RuleHubClient } from '../packages/rulehub/src/index.ts';
 import { registerConformanceFixtures } from './conformance-fixtures.mjs';
 import { buildServer } from '../packages/mcp-server/src/server.ts';
 

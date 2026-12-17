@@ -6,7 +6,7 @@ import {
   originValidationResponse,
   type McpHttpHandler,
 } from '@modelcontextprotocol/server';
-import type { RuleHubClient } from '@bngplayground/rulehub';
+import type { RuleHubClient } from './rulehub.js';
 import { buildServer, resolveToolProfile } from './server.js';
 import type { ToolProfile } from './toolRegistry.js';
 

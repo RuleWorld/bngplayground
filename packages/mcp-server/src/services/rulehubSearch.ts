@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  RuleHubClient,
+  createDefaultRuleHubClient,
+  type RuleHubClient,
   embeddingRecordToCandidate,
   getMatchedFeatures,
   matchesSearchFilters,
@@ -9,7 +10,7 @@ import {
   type RuleHubEmbeddingRecord,
   type RuleHubModelEntry,
   type SearchModelsInput,
-} from '@bngplayground/rulehub';
+} from '../rulehub.js';
 
 interface EmbeddingsIndex {
   version?: number;
@@ -48,7 +49,7 @@ let indexPromise: Promise<EmbeddingsIndex | null> | null = null;
 let embedderPromise: Promise<(query: string) => Promise<number[]>> | null = null;
 
 function getClient(): RuleHubClient {
-  if (!client) client = new RuleHubClient();
+  if (!client) client = createDefaultRuleHubClient();
   return client;
 }
 
@@ -87,7 +88,13 @@ async function loadEmbeddingsIndex(): Promise<EmbeddingsIndex | null> {
 async function getQueryEmbedder(): Promise<(query: string) => Promise<number[]>> {
   if (!embedderPromise) {
     embedderPromise = (async () => {
-      const transformers = await import('@xenova/transformers');
+      const moduleName: string = '@xenova/transformers';
+      const transformers = await import(moduleName) as {
+        pipeline: (
+          task: string,
+          model: string,
+        ) => Promise<(input: string, options: { pooling: string; normalize: boolean }) => Promise<{ data?: Iterable<number> }>>;
+      };
       const pipeline = await transformers.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
       return async (query: string) => {
         const output = await pipeline(query, { pooling: 'mean', normalize: true });

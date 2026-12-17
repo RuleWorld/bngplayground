@@ -23,8 +23,6 @@
     "baseUrl": ".",
     "types": ["node"],
     "paths": {
-      "@bngplayground/rulehub": ["../../packages/rulehub/src/index.ts"],
-      "@bngplayground/rulehub/*": ["../../packages/rulehub/src/*"],
       "@grammar/*": ["../../services/grammar/*"]
     }
   },
