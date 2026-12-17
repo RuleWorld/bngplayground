@@ -1,6 +1,6 @@
 import { describe, expect, it, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,7 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { bng3NodeSimulate } from '../packages/mcp-server/src/bng3NodeClient.js';
 
 const REPO_ROOT = resolve(__dirname, '..');
-const OFFLINE_ROOT = '/tmp/bng3-pg-work/offline-mcp-test';
+const MCP_SERVER_ROOT = join(REPO_ROOT, 'packages', 'mcp-server');
 const PINNED_MANIFEST = JSON.parse(
   readFileSync(join(REPO_ROOT, 'src', 'config', 'bng3-wasm-manifest.json'), 'utf8'),
 ) as { bng3_commit: string };
@@ -108,6 +108,7 @@ end model`;
 describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
   let client: Client | null = null;
   let installDir: string | null = null;
+  let packDir: string | null = null;
 
   afterAll(async () => {
     if (client) {
@@ -118,21 +119,42 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
       rmSync(installDir, { recursive: true, force: true });
       installDir = null;
     }
+    if (packDir) {
+      rmSync(packDir, { recursive: true, force: true });
+      packDir = null;
+    }
   });
 
   it('packs @bngplayground/mcp-server cleanly, installs standalone outside monorepo, and runs offline stdio MCP client (zero Python, zero network)', async () => {
-    mkdirSync(OFFLINE_ROOT, { recursive: true });
+    // Ensure @bngplayground/mcp-server dist artifacts (server JS, bundled RuleHub catalog, MCP App HTML) are built
+    const requiredBuildOutputs = [
+      join(MCP_SERVER_ROOT, 'dist', 'packages', 'mcp-server', 'src', 'index.js'),
+      join(MCP_SERVER_ROOT, 'dist', 'rulehub-catalog.json'),
+      join(MCP_SERVER_ROOT, 'dist', 'apps', 'bng-results.html'),
+    ];
+    if (requiredBuildOutputs.some((p) => !existsSync(p))) {
+      const buildEnv = { ...process.env, NODE_ENV: 'production' };
+      delete buildEnv.VITEST;
+      execFileSync('npm', ['--prefix', 'packages/mcp-server', 'run', 'build'], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: buildEnv,
+      });
+    }
+
+    packDir = mkdtempSync(join(tmpdir(), 'bng3-offline-mcp-pack-'));
 
     // Pack the workspace tarball cleanly
     const tgzName = execFileSync(
       'npm',
-      ['pack', '--workspace=@bngplayground/mcp-server', '--pack-destination', OFFLINE_ROOT],
+      ['pack', '--workspace=@bngplayground/mcp-server', '--pack-destination', packDir],
       { cwd: REPO_ROOT, encoding: 'utf8' },
     )
       .trim()
       .split(/\r?\n/)
       .pop()!;
-    const tgzPath = join(OFFLINE_ROOT, tgzName);
+    const tgzPath = join(packDir, tgzName);
     expect(existsSync(tgzPath)).toBe(true);
 
     // Inspect tarball manifest and file list for zero file: deps, zero @bngplayground/engine, zero antlr4ts/legacy WASM
@@ -306,5 +328,5 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
 
     const oed = await call('optimal_experiment', { code: SIMPLE_MODEL, candidate_times: [1, 2, 4, 8], t_end: 10, n_samples: 5 });
     expect(oed.isError).not.toBe(true);
-  }, 60000);
+  }, 120000);
 });
