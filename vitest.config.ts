@@ -34,7 +34,6 @@ export default defineConfig({
       "tests/**/*benchmark*.{test,spec}.ts",
       "tests/profile-everything.spec.ts",
       "tests/gdat-regression.spec.ts",
-      "tests/examples.spec.ts",
       "tests/model-repository-validation.spec.ts",
       "tests/massive-parity.spec.ts",
       "tests/bng2-comparison.spec.ts",

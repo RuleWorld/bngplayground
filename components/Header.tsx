@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex items-center gap-3">
               <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-600">
                 <img
-                  src="/bngplayground/logo.png"
+                  src={`${import.meta.env.BASE_URL}logo.png`}
                   alt="BioNetGen Visualizer logo"
                   className="h-full w-full object-contain object-center"
                   loading="lazy"

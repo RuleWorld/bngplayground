@@ -1,8 +1,6 @@
 name: "CodeQL custom configuration"
 
 paths-ignore:
-  - 'packages/engine/src/parser/generated/**'
-  - 'wasm-*/**'
   - 'node_modules/**'
-  - 'public/cvode.wasm'
-  - 'public/nfsim.wasm'
+  - 'public/bng3/**'
+  - 'packages/mcp-server/wasm/**'

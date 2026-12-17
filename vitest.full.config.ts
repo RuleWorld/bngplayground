@@ -45,7 +45,6 @@ export default defineConfig({
       'tests/services/ComponentCompletion.spec.ts',
       'tests/services/IntramolecularRules.spec.ts',
       'tests/constants.spec.ts',
-      'tests/examples.spec.ts',
       'tests/ui/*.spec.tsx',
       'tests/services/XMLValidator.spec.ts',
       'tests/nfsim*.spec.ts',

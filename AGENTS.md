@@ -77,25 +77,14 @@ Tests that require native binaries are automatically skipped when binaries are n
 - `npm run generate:embeddings` - Generate `public/model-embeddings.json` for semantic search (fetches from RuleHub)
 - `npm run generate:web-output` - Generate web output with Playwright
 
-### WASM (CVODE)
+### WASM (BNG3 Direct Engine)
 
-- Rebuild CVODE WASM (Windows): `cd wasm-sundials` then `./build_wasm.bat`
-- Rebuild CVODE WASM (bash): `cd wasm-sundials` then `./build_wasm.sh`
-
-Notes:
-- If you change `wasm-sundials/cvode_wrapper.c` or `wasm-sundials/library_cvode.js`, you must rebuild.
-- Build outputs are installed automatically to:
-  - `services/cvode_loader.js`
-  - `public/cvode.wasm`
-
-### WASM (NFsim)
-
-- Pre-built artifacts are checked in at `public/nfsim.js` and `public/nfsim.wasm`.
-- C++ source lives in the `akutuva21/nfsim` fork (not in this repo).
-- Rebuild NFsim WASM (Windows): `cd wasm-nfsim` then `build_wasm.bat` (requires `NFSIM_SRC` env var pointing to `akutuva21/nfsim`)
-- Rebuild NFsim WASM (bash): `cd wasm-nfsim` then `./build_wasm.sh` (requires `NFSIM_SRC` env var)
-- Fetch latest pre-built artifacts from CI: `./tools/fetch-nfsim-wasm.sh` (requires GitHub CLI)
-- CI template for `akutuva21/nfsim`: `wasm-nfsim/build-wasm.github-actions-template.yml`
+BNG Playground v2 uses upstream **BNG3 WASM** modules (`bng3_finite`, `bng3_nf`, `bng3_interchange`) as its sole scientific engine for both the web app and `@bngplayground/mcp-server`:
+- Browser WASM bundle: `public/bng3/`
+- Standalone MCP WASM bundle: `packages/mcp-server/wasm/`
+- Provenance manifest: `src/config/bng3-wasm-manifest.json` (verified at runtime against `hello().bng3_commit`)
+- Loader & Host ABI v1 bridge: `services/bng3Loader.ts`
+- Dist verification guard (ensures zero legacy engine/WASM artifacts): `npm run build:verify`
 
 ## Code Style Guidelines
 
@@ -202,36 +191,23 @@ Notes:
 
 ## Repository Structure
 
-The codebase uses a **monorepo structure** with core engine code in `packages/engine/`:
+The codebase uses a **monorepo structure** powered by upstream **BNG3 WASM** (`public/bng3/` and `packages/mcp-server/wasm/`):
 
 **Root Directory (app-level code):**
 - `App.tsx`, `index.tsx` - Application entry point
-- `types.ts` - Central type definitions used across the app (barrel export)
-- `components/` - React components (UI layer)
-- `services/` - **App-level services**. IMPORTANT: Files here that import from `@bngplayground/engine` are app-level wrappers or Web Worker interfaces, NOT the core algorithm implementations.
-- `public/` - Static assets, model embeddings, WASM files
-
-**packages/engine/ (core BioNetGen engine):**
-- `packages/engine/src/parser/` - ANTLR-based BNGL parser implementation
-- `packages/engine/src/services/` - **Core algorithmic services**
-  - `simulation/` - ODE/SSA/NFsim solvers, network expansion
-  - `graph/` - Graph algorithms (network generation, matching, canonicalization)
-  - `parity/` - Parity checking utilities
-  - `analysis/` - Jacobians, conservation laws
-- `packages/engine/src/utils/` - Utility functions for core algorithms
-- `packages/engine/src/interfaces/` - Engine interfaces
+- `types.ts` - Central type definitions used across the app
+- `components/` - React components (UI layer, including IDE workspace navigator in `components/workspace/`)
+- `services/` - BNG3 WASM bridge (`services/bng3Loader.ts`), Web Worker orchestration (`services/bnglWorker.ts`, `services/bnglService.ts`), analysis orchestrators, and workspace providers
+- `public/` - Static assets, model embeddings, and BNG3 WASM modules (`public/bng3/`)
 
 **packages/mcp-server/ (MCP tool handlers):**
-- Tool handlers must **call** engine functions from `@bngplayground/engine`, never
-  reimplement engine logic inline. Engine/MCP parity is an enforced invariant.
+- Standalone `@bngplayground/mcp-server` (`v2.0.0`) calling BNG3 WASM directly via `services/bng3Loader.ts` with bundled RuleHub catalog and 5 MCP Apps.
 
-**src/ Directory (Legacy):**
-- Remaining files in `src/` have genuine browser or framework dependencies (TF.js, WebGPU, Web Workers, DOM APIs) that prevent engine migration. `src/parser/` has been deleted — the canonical parser is in `packages/engine/src/parser/`.
+**packages/rulehub/ (RuleHub catalog):**
+- Manifest, model loading, and search utilities for RuleHub models.
 
-### Shim Elimination - COMPLETE
-All shim files have been eliminated. Every consumer now imports directly from `@bngplayground/engine`.
-- Do **not** create new shims in `services/` or `src/services/`.
-- If you need a core capability, import it directly from `@bngplayground/engine`.
+**src/ Directory:**
+- App configuration (`src/config/bng3-wasm-manifest.json`), hooks (`src/hooks/useWorkspace.ts`), utilities, and browser UI helpers.
 
 ### File Structure Overview
 
@@ -239,20 +215,19 @@ All shim files have been eliminated. Every consumer now imports directly from `@
 ruleworld-bngplayground/
 ├── App.tsx                          # Main app component (root)
 ├── index.tsx                        # React entry point (root)
-├── components/                       # React UI components
-├── services/                        # App-level services (Worker wrappers)
+├── components/                      # React UI components
+├── services/                        # BNG3 WASM loader, Worker wrappers, analysis orchestrators, workspace
 ├── packages/
-│   ├── engine/
-│   │   └── src/                     # Canonical location for all core algorithms
 │   ├── mcp-server/
-│   │   └── src/                     # MCP server tool handlers
+│   │   ├── src/                     # MCP server tool handlers (v2.0.0)
+│   │   └── wasm/                    # Bundled BNG3 WASM modules for standalone npm install
 │   └── rulehub/
 │       └── src/                     # RuleHub manifest, model loading, and search
-├── src/                             # Browser-dependent services (WebGPU, TF.js, Atomizer, routing)
-├── tests/                           # Vitest test files
+├── src/                             # App hooks, config, constants, and browser helpers
+├── tests/                           # Vitest and Playwright test suites
 ├── scripts/                         # Build-time and utility scripts
-├── .github/workflows/               # CI/CD and Jules agent workflows
-└── public/                          # Static assets (including model-embeddings.json)
+├── .github/workflows/               # CI/CD workflows
+└── public/                          # Static assets (bng3/ WASMs, model-embeddings.json)
 ```
 
 ### Test File Locations
@@ -273,57 +248,22 @@ The following are gitignored and should be considered temporary/debug:
 - These compare web simulator outputs against BioNetGen source to ensure robustness
 
 
-## Known Limitations & Design Decisions
-
-### Canonicalization
-- **Nauty WASM is integrated** and used for canonical labeling when `NautyService` is initialized
-- Nauty input uses an expanded graph encoding (molecule + component + bond vertices) to preserve component-level connectivity and multi-bonds
-- Fallback uses Weisfeiler-Lehman refinement + BFS-based canonical ordering when Nauty is unavailable
-- **Validation**: Species counts are verified against BNG2.pl in `tests/bng2-comparison.spec.ts`
-- Targeted regression: `tests/nauty-canonicalization.spec.ts`
-- Canonical forms of multi-molecule species are memoized in `GraphCanonicalizer`
-  under an exact structural key (not a hash), so a repeated structure skips WL
-  refinement. Single-molecule species are not memoized: they are already one
-  string build. `clearCanonicalCache()` drops the memo alongside the other
-  per-generation caches.
-
-### ODE Solver
-- **CVODE WASM (SUNDIALS)** is the primary solver for stiff systems - NOT RK4
-- Loader: `services/cvode_loader.js`, WASM: `public/cvode.wasm`
-- Supports dense and sparse Jacobian modes via `cvode`, `cvode_sparse`, `cvode_auto`
-- Explicit methods (RK4/RK45) exist for non-stiff fallback only
-
-### Automated Validation
-- `tests/bng2-comparison.spec.ts` - Compares GDAT output vs BNG2.pl for 62 models
-- Model-specific tolerance overrides for known numerical divergence (e.g., `An_2009` at 25% rel tol)
-
 ## Architecture Notes
 
 - React 19 + Vite 8 + TypeScript 6 + Vitest 4
-- Web Worker + WASM for browser-based simulation
-- ANTLR4 for BNGL parsing
+- Web Worker + BNG3 WASM (`bng3_finite`, `bng3_nf`, `bng3_interchange`) for browser-based simulation, parsing, interchange, and C++ analyses
 - Cytoscape for network visualization
-- TensorFlow.js for ML-based features
 - Recharts for plotting
-- Jules AI agent workflows in `.github/workflows/` for autonomous code quality, performance, and correctness improvements
 
 ## Autonomous Agent Conventions
 
-For the Jules agents in `.github/workflows/`:
-- **Locked evaluator:** never edit a test, metric, benchmark, threshold, or the
-  perf harness (`tests/profile-everything.spec.ts`) in the same PR that claims to
-  satisfy it. Optimize the code, not the ruler.
-- **Test scope by blast radius:** structural changes (types, docstrings) validate
-  with `npm run test:fast`; anything that can change numbers validates with
-  `npm run test:full:safe`. Never run raw `npm run test:full` (it hangs) and never
-  disable the `scripts/run_full_tests.mjs` harness.
-- **Engine/MCP parity:** `packages/mcp-server` handlers must call engine functions
-  from `@bngplayground/engine`, never reimplement engine logic inline.
+- **Test scope by blast radius:** structural changes validate with `npm run test:fast`; BNG3/simulation/interchange changes validate with `npm run test:full:safe` and Playwright browser smoke (`npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`).
+- **Engine/MCP parity:** `packages/mcp-server` handlers must call BNG3 WASM / `services/` orchestrators, never reimplement engine logic inline.
+- **Upstream engine parity:** BNG2/NFsim mathematical parity and C++ engine performance are owned by `RuleWorld/BNG3` CI.
 
 ## Important Paths
 - Entry point: `App.tsx` (root)
-- App services (UI-facing): `services/bnglService.ts`, `services/parseBNGL.ts`
-- Core algorithms: `packages/engine/src/services/graph/NetworkGenerator.ts`, `packages/engine/src/services/simulation/ODESolver.ts`
-- Parser implementation: `packages/engine/src/parser/`
+- BNG3 WASM bridge & manifest: `services/bng3Loader.ts`, `src/config/bng3-wasm-manifest.json`
+- Worker services: `services/bnglService.ts`, `services/bnglWorker.ts`, `services/parseBNGL.ts`
 - Build config: `vite.config.ts` (root)
-- Engine Package: `packages/engine/`
+- MCP server package: `packages/mcp-server/`

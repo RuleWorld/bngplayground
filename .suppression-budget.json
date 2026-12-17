@@ -1,8 +1,8 @@
 {
-  "colonAny": 133,
-  "asAny": 125,
-  "angleAny": 76,
-  "tsIgnore": 18,
+  "colonAny": 63,
+  "asAny": 38,
+  "angleAny": 57,
+  "tsIgnore": 0,
   "tsExpectError": 0,
   "tsNocheck": 0
 }

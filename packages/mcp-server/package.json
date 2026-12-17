@@ -1,6 +1,6 @@
 {
   "name": "@bngplayground/mcp-server",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP server for BioNetGen Language modeling with stable and full tool profiles, RuleHub grounding, and MCP Apps",
   "license": "MIT",
   "author": "RuleWorld <https://github.com/RuleWorld>",
@@ -50,7 +50,7 @@
   "scripts": {
     "start": "tsx src/index.ts",
     "dev": "tsx src/index.ts",
-    "build": "tsc && node ../../scripts/normalize-esm.mjs dist && node scripts/build-rulehub-catalog.mjs && vite build --config apps/vite.config.ts && node apps/verify-bundle.mjs",
+    "build": "node -e \"import('node:fs').then((f) => f.rmSync('dist', { recursive: true, force: true }))\" && tsc && node ../../scripts/normalize-esm.mjs dist && node scripts/build-rulehub-catalog.mjs && vite build --config apps/vite.config.ts && node apps/verify-bundle.mjs",
     "test": "vitest run"
   },
   "dependencies": {

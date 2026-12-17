@@ -45,7 +45,7 @@ export default defineConfig(() => {
         }
       }
     },
-    base: '/bngplayground/',
+    base: process.env.VITE_BASE_PATH || '/bngplayground/',
     plugins: [react()],
     // Include WASM files as assets
     assetsInclude: ['**/*.wasm'],

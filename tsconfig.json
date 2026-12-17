@@ -58,6 +58,7 @@
     "temp_diag",
     "debug_cbngl_simple2.ts",
     "artifacts",
+    "wasm-*",
     "tests/**",
     "changes/**",
     "tools/validation/benchmark_vs_bng2.ts",

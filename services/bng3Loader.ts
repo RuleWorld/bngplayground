@@ -200,8 +200,15 @@ export function resolveBng3BaseUrl(baseUrlOverride?: string): string {
 
   if (isHttpWorkerOrBrowser()) {
     let base = typeof metaEnvBase === 'string' && metaEnvBase.length > 0 ? metaEnvBase : '/';
-    if (base === '/' && self.location.pathname.includes('/bngplayground/')) {
-      base = '/bngplayground/';
+    if (base === '/') {
+      if (self.location.pathname.includes('/bngplayground/')) {
+        base = '/bngplayground/';
+      } else if (self.location.hostname.endsWith('.github.io')) {
+        const firstSegment = self.location.pathname.split('/').filter(Boolean)[0];
+        if (firstSegment) {
+          base = `/${firstSegment}/`;
+        }
+      }
     }
     return normalizeBaseUrl(base);
   }
