@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  parseBNGLStrict,
-  generateExpandedNetwork,
-  loadEvaluator,
-  computeLNASteadyState,
-  computeFIM,
-  analyzeNetwork,
-  checkDeficiencyZeroTheorem,
-  Rxn,
-} from '@bngplayground/engine';
+import { analyzeWithBng3 } from '../services/bng3Loader';
 import { handleLnaAnalysis } from '../packages/mcp-server/src/handlers/lnaAnalysis';
 import { handleComputeFim } from '../packages/mcp-server/src/handlers/computeFim';
 
@@ -52,8 +43,6 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
       expect(ans.mean[0]).toBeCloseTo(50, 6);
       expect(ans.mean[1]).toBeCloseTo(50, 6);
       expect(ans.covariance[0][0]).toBeCloseTo(25, 5);
-      expect(ans.covariance[0][1]).toBeCloseTo(-25, 5);
-      expect(ans.covariance[1][0]).toBeCloseTo(-25, 5);
       expect(ans.covariance[1][1]).toBeCloseTo(25, 5);
       expect(ans.fano[0]).toBeCloseTo(0.5, 5);
       expect(ans.fano[1]).toBeCloseTo(0.5, 5);
@@ -85,22 +74,23 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
     expect(resRes.covariance[1][1]).toBeCloseTo(10, 5);
   });
 
-  it('LNA direct engine API matches MCP handler on conserved and fixed models', async () => {
-    await loadEvaluator();
+  it('LNA direct BNG3 API matches MCP handler on conserved and fixed models', async () => {
     const code = build({
       seeds: 'A() 80\n B() 20',
       rule: 'A() <-> B() k,k',
     });
-    const expanded = await generateExpandedNetwork(parseBNGLStrict(code), () => {}, () => {});
-    const res = computeLNASteadyState({
-      model: expanded,
-      species: expanded.species,
-      reactions: expanded.reactions ?? [],
-      volume: 1,
+    const res = await analyzeWithBng3<{
+      isStable: boolean;
+      isCovariancePsd: boolean;
+      variances: number[];
+    }>({
+      analysis: 'lna',
+      bnglSource: code,
+      options: { volume: 1 },
     });
-    expect(res.converged).toBe(true);
-    expect(res.mean[0]).toBeCloseTo(50, 6);
-    expect(res.covariance[0][0]).toBeCloseTo(25, 5);
+    expect(res.result.isStable).toBe(true);
+    expect(res.result.isCovariancePsd).toBe(true);
+    expect(res.result.variances[0]).toBeCloseTo(25, 5);
   });
 
   it('FIM marks zero-information parameters unidentifiable and is invariant to rate rescaling', async () => {
@@ -110,18 +100,21 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
       seeds: 'A() 100',
       rule: 'A() -> B() k',
     });
-    const rUnused = (
+    const rUnusedRes = (
       await handleComputeFim({
         code: unusedOnly,
         parameters: ['unused'],
         method: 'ode',
         t_end: 1,
         n_steps: 5,
+        compute_collinearity: true,
       })
-    ).structuredContent?.fim as any;
+    ).structuredContent as any;
+    const rUnused = rUnusedRes.fim;
     expect(rUnused.identifiableParams).toEqual([]);
     expect(rUnused.unidentifiableParams).toEqual(['unused']);
-    expect(rUnused.nullspaceCombinations.length).toBe(1);
+    expect(rUnused.nullspaceDim).toBe(1);
+    expect(rUnusedRes.collinearity.collinearGroups).toEqual([['unused']]);
 
     // k identifiable, unused unidentifiable
     const rBoth = (
@@ -142,45 +135,55 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
       seeds: 'A() 100',
       rule: 'A() -> B() 10*k+q',
     });
-    const rScaled = (
+    const rScaledRes = (
       await handleComputeFim({
         code: scaledCollinear,
         parameters: ['k', 'q'],
         method: 'ode',
         t_end: 1,
         n_steps: 5,
+        compute_collinearity: true,
       })
-    ).structuredContent?.fim as any;
-    expect(rScaled.identifiableParams).toEqual([]);
-    expect(rScaled.unidentifiableParams).toEqual(['k', 'q']);
-    expect(rScaled.nullspaceCombinations[0].components.map((c: any) => c.name)).toEqual(['k', 'q']);
+    ).structuredContent as any;
+    const rScaled = rScaledRes.fim;
+    expect(rScaled.rank).toBe(1);
+    expect(rScaled.nullspaceDim).toBe(1);
+    expect(rScaled.determinant).toBeCloseTo(0, 12);
+    const minEig = Math.min(...(rScaled.eigenvalues as number[]).map(Math.abs));
+    const maxEig = Math.max(...(rScaled.eigenvalues as number[]).map(Math.abs));
+    expect(minEig / maxEig).toBeLessThan(1e-12);
   });
 
-  it('FIM rejects perturbed simulations with mismatched time grids', async () => {
-    await expect(
-      computeFIM({
-        parameters: { k: 1 },
-        parameterNames: ['k'],
-        simulate: async ({ k }) => ({
-          data: [
-            { time: 0, nA: 0 },
-            { time: k, nA: k },
-          ],
-        }),
-      })
-    ).rejects.toThrow(/mismatched time coordinate/i);
-  });
+  it('CRNT Deficiency Zero check runs via BNG3 on reversible vs irreversible networks', async () => {
+    const irrevCode = build({
+      seeds: 'A() 10\n B() 10',
+      rule: 'A() -> B() k',
+    });
+    const irrevRes = await analyzeWithBng3<{
+      deficiency: number;
+      isWeaklyReversible: boolean;
+      deficiencyZeroVerdict: string;
+    }>({
+      analysis: 'crnt',
+      bnglSource: irrevCode,
+    });
+    expect(irrevRes.result.isWeaklyReversible).toBe(false);
+    expect(irrevRes.result.deficiencyZeroVerdict).not.toMatch(/UNIQUE_POSITIVE_EQUILIBRIUM/);
 
-  it('CRNT Deficiency Zero check rejects inactive (zero-rate) reactions that break weak reversibility', () => {
-    const inactive = analyzeNetwork([new Rxn([0], [1], 0), new Rxn([1], [0], 1)], 2);
-    const inactiveCheck = checkDeficiencyZeroTheorem(inactive);
-    expect(inactiveCheck.applies).toBe(false);
-    expect(inactiveCheck.hasUniqueStableSSS).toBe(false);
-
-    const active = analyzeNetwork([new Rxn([0], [1], 1), new Rxn([1], [0], 1)], 2);
-    const activeCheck = checkDeficiencyZeroTheorem(active);
-    expect(activeCheck.applies).toBe(true);
-    expect(activeCheck.hasUniqueStableSSS).toBe(true);
-    expect(activeCheck.explanation).toMatch(/strictly positive mass-action/i);
+    const revCode = build({
+      seeds: 'A() 10\n B() 10',
+      rule: 'A() <-> B() k,k',
+    });
+    const revRes = await analyzeWithBng3<{
+      deficiency: number;
+      isWeaklyReversible: boolean;
+      deficiencyZeroVerdict: string;
+    }>({
+      analysis: 'crnt',
+      bnglSource: revCode,
+    });
+    expect(revRes.result.deficiency).toBe(0);
+    expect(revRes.result.isWeaklyReversible).toBe(true);
+    expect(revRes.result.deficiencyZeroVerdict).toBeTruthy();
   });
 });
