@@ -1,40 +1,14 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { diagnoseArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, validateModel } from '../services/engine.js';
-import { structureError } from '../services/errors.js';
-import { bng3NodeAnalyze, getBng3NodeProvenance } from '../bng3NodeClient.js';
+import { createToolErrorResult } from '../services/engine.js';
 
-export async function handleDiagnose(args: ToolArgs): Promise<ToolResult<any>> {
-    try {
-        const parsedArgs = parseArgs('diagnose', diagnoseArgsSchema, args);
-        const model = parseModelOrThrow(parsedArgs.code);
-
-        const validation = validateModel(model, false);
-        const [stiffness, provenance] = await Promise.all([
-            bng3NodeAnalyze('stiffness', parsedArgs.code),
-            getBng3NodeProvenance(),
-        ]);
-
-        const totalFactor = (model.reactionRules?.length ?? 0) * model.species.length;
-        const potentialComplexity =
-            totalFactor > 50000 ? 'very_high' : totalFactor > 5000 ? 'high' : 'normal';
-
-        return createToolResult({
-            validation: {
-                errors: validation.summary.errors,
-                warnings: validation.summary.warnings,
-            },
-            stiffness,
-            estimation: {
-                seeds: model.species.length,
-                rules: model.reactionRules?.length ?? 0,
-                parameters: Object.keys(model.parameters).length,
-                potentialComplexity,
-            },
-            provenance,
-        });
-    } catch (error) {
-        const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
-        return createToolResult(structured);
-    }
+export async function handleDiagnose(_args: ToolArgs): Promise<ToolResult<any>> {
+    return createToolErrorResult({
+        code: 'UNSUPPORTED_LEGACY_TOOL',
+        tool: 'diagnose',
+        error: 'The legacy "diagnose" tool has been retired in BNG3 PR-P5.',
+        diagnosis: 'Legacy full-profile alias was consolidated into "diagnose_model".',
+        recovery: 'Use "diagnose_model" with mode="quick". See docs/MCP_MIGRATION_v1.md.',
+        severity: 'fatal',
+        relatedTools: ['diagnose_model', 'validate_model'],
+    });
 }

@@ -32,7 +32,7 @@ import {
     detectCrosstalk,
     assessSensitivityConvergence,
 } from './utils/analysisUtils.js';
-import { inferConservationHints, detectIrreversibleSteps } from './utils/ruleAnalysisUtils.js';
+import { detectIrreversibleSteps } from './utils/ruleAnalysisUtils.js';
 import { generateThreeRegisters } from './utils/summaryUtils.js';
 import { checkPlausibility, detectCompilationSurprise } from './utils/plausibilityUtils.js';
 import { normalizeWhitespace } from './utils/codeUtils.js';
@@ -116,7 +116,8 @@ export async function diagnoseModelDeep(args: {
     const crosstalkWarnings = detectCrosstalk(reactionRules, model.moleculeTypes ?? []);
 
     let stiffness: StiffnessResult = { category: 'mild', ratio: 1, features: [] };
-    try {
+    const hasReactions = reactionRules.length > 0 || (model.reactions?.length ?? 0) > 0;
+    if (hasReactions) {
         const bng3Stiff = await bng3NodeAnalyze<{
             category?: StiffnessResult['category'];
             rateDynamicRange?: number;
@@ -130,8 +131,6 @@ export async function diagnoseModelDeep(args: {
             ratio: Number(bng3Stiff.rateDynamicRange ?? bng3Stiff.rateRatio ?? bng3Stiff.stiffnessRatio ?? bng3Stiff.ratio ?? 1),
             features: Array.isArray(bng3Stiff.features) ? bng3Stiff.features : [],
         };
-    } catch {
-        // Fallback summary if model has zero reactions/rules or stiffness analyzer rejects incomplete snippet
     }
 
     const simulation = await handleSimulate({
@@ -149,9 +148,15 @@ export async function diagnoseModelDeep(args: {
     const firstObservable = observableNames[0];
     const series = firstObservable ? timeSeries.map((row) => Number(row[firstObservable] ?? 0)) : [];
 
-    const conservationPreview = inferConservationHints(
-        reactionRules.map((rule, index) => `${rule.name ?? `rule_${index + 1}`}: ${rule.reactants.join(' + ')} -> ${rule.products.join(' + ')}`),
-    );
+    let conservationPreview: string[] = [];
+    if (hasReactions) {
+        const lawsResult = await bng3NodeAnalyze<{
+            laws?: Array<{ expression?: string; conservedTotal?: number }>;
+        }>('conservation_laws', args.code);
+        conservationPreview = (lawsResult.laws ?? [])
+            .map((law) => (law.expression ? `${law.expression} = ${law.conservedTotal ?? ''}`.trim() : ''))
+            .filter(Boolean);
+    }
 
     let sobolSummary: { observable: string; topFirstOrder: Array<{ name: string; value: number }>; topTotalOrder: Array<{ name: string; value: number }> } | undefined;
     let diminishingReturns: { detected: boolean; message: string } | undefined;

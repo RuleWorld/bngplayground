@@ -18,7 +18,6 @@ import {
   requiresCompartmentResolution,
 } from './bngl/CompartmentResolver';
 import { parseBNGL as parseBnglModel } from './parseBNGL';
-import { tsAnalyseGraph } from './tsNetworkAnalysis';
 import { isRecord } from './workerHandlers/guards';
 import { applyParameterOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
@@ -1494,7 +1493,17 @@ if (typeof ctx.addEventListener === 'function') {
         if (!analysisPayload || !Array.isArray(analysisPayload.nodeLabels)) {
           throw new Error('analyse_network: invalid or missing NetworkAnalysisPayload');
         }
-        const { result: bng3Metrics } = await analyzeWithBng3({
+        const { result: bng3Metrics } = await analyzeWithBng3<{
+          numNodes?: number;
+          numEdges?: number;
+          globalClustering?: number;
+          diameter?: number;
+          averageShortestPathLength?: number;
+          numCommunities?: number;
+          modularity?: number;
+          numConnectedComponents?: number;
+          hubSpeciesIndices?: number[];
+        }>({
           analysis: 'network_metrics',
           options: {
             node_labels: analysisPayload.nodeLabels,
@@ -1503,17 +1512,40 @@ if (typeof ctx.addEventListener === 'function') {
             compute_centrality: true,
           },
         });
-        const perNode = tsAnalyseGraph(analysisPayload);
-        const numConnected = Number(bng3Metrics.numConnectedComponents ?? perNode.components);
+        const nNodes = analysisPayload.nodeLabels.length;
+        const inDegree = new Array<number>(nNodes).fill(0);
+        const outDegree = new Array<number>(nNodes).fill(0);
+        const degree = new Array<number>(nNodes).fill(0);
+        for (const edge of analysisPayload.edges) {
+          if (edge.from >= 0 && edge.from < nNodes && edge.to >= 0 && edge.to < nNodes) {
+            outDegree[edge.from]++;
+            inDegree[edge.to]++;
+            degree[edge.from]++;
+            if (!analysisPayload.directed || edge.from !== edge.to) {
+              degree[edge.to]++;
+            }
+          }
+        }
+        const numConnected = Number(bng3Metrics.numConnectedComponents ?? 1);
         const result: import('../types').IgraphAnalysisResult = {
-          ...perNode,
-          nodeCount: Number(bng3Metrics.numNodes ?? perNode.nodeCount),
-          edgeCount: Number(bng3Metrics.numEdges ?? perNode.edgeCount),
-          globalClustering: Number(bng3Metrics.globalClustering ?? perNode.globalClustering),
-          diameter: Number(bng3Metrics.diameter ?? perNode.diameter),
-          avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? perNode.avgPathLength),
-          communityCount: Number(bng3Metrics.numCommunities ?? perNode.communityCount),
-          modularity: Number(bng3Metrics.modularity ?? perNode.modularity),
+          nodeCount: Number(bng3Metrics.numNodes ?? nNodes),
+          edgeCount: Number(bng3Metrics.numEdges ?? analysisPayload.edges.length),
+          nodeLabels: analysisPayload.nodeLabels,
+          graphType: analysisPayload.graphType,
+          degree,
+          inDegree,
+          outDegree,
+          hubNodeIndices: Array.isArray(bng3Metrics.hubSpeciesIndices) ? bng3Metrics.hubSpeciesIndices.map(Number) : [],
+          betweenness: [],
+          closeness: [],
+          pagerank: [],
+          localClustering: [],
+          communityIds: [],
+          globalClustering: Number(bng3Metrics.globalClustering ?? 0),
+          diameter: Number(bng3Metrics.diameter ?? 0),
+          avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? 0),
+          communityCount: Number(bng3Metrics.numCommunities ?? 1),
+          modularity: Number(bng3Metrics.modularity ?? 0),
           components: numConnected,
           isConnected: numConnected <= 1,
         };

@@ -1,6 +1,6 @@
 # BioNetGen Playground MCP Server
 
-This package exposes the BioNetGen Playground engine as a Model Context Protocol (MCP) server for constructing, validating, simulating, calibrating, analyzing, and exporting BNGL models. The default `stable` profile has 36 task-oriented tools; the opt-in `full` profile has 45 tools including legacy compatibility aliases.
+This package exposes the BNG3 WebAssembly simulation and analysis engine as a Model Context Protocol (MCP) server for constructing, validating, simulating, calibrating, analyzing, and exporting BNGL models offline in Node.js. The default `stable` profile has 31 task-oriented tools; the opt-in `full` profile has 34 tools including 3 format-specific export aliases (`export_omex`, `export_sbml`, `export_sedml`). Retired legacy tools return `UNSUPPORTED_LEGACY_TOOL` (see `docs/MCP_MIGRATION_v1.md`).
 
 The server uses the MCP TypeScript SDK v2 and advertises protocol version `2026-07-28`. It supports local `stdio` and Streamable HTTP through the exported `serveMcpStdio` and `createHttpHandler` entry points. The default profile is intentionally compact and keeps legacy aliases out of ordinary tool discovery.
 
@@ -8,12 +8,11 @@ The server uses the MCP TypeScript SDK v2 and advertises protocol version `2026-
 
 ## Prepare the repository
 
-Use Node.js 20 or newer. Install dependencies and build the engine and MCP
-server packages from the repository root:
+Use Node.js 20 or newer. Install dependencies and build the MCP
+server package from the repository root (the BNG3 WASMs are bundled under `packages/mcp-server/wasm/`):
 
 ```bash
 npm install
-npm run build -w @bngplayground/engine
 npm run build -w @bngplayground/mcp-server
 ```
 
@@ -239,8 +238,8 @@ job auto-merges.
 
 ## Troubleshooting
 
-- **`npm` returns 404 for `@bngplayground/mcp-server`:** the package is not published. Use a local clone and the source launch documented above.
-- **`ERR_MODULE_NOT_FOUND` mentions `@bngplayground/engine`:** run `npm install` and then `npm run build -w @bngplayground/engine` from the repository root.
+- **`npm` returns 404 for `@bngplayground/mcp-server`:** the package is not published. Use a local clone or an offline tarball (`npm pack --workspace=@bngplayground/mcp-server`) as documented above.
+- **`ERR_MODULE_NOT_FOUND` mentions missing dist files:** run `npm install` and then `npm run build -w @bngplayground/mcp-server` from the repository root.
 - **The client cannot find Node or `tsx`:** use absolute paths. Confirm that the Node executable, `node_modules/tsx/dist/cli.mjs`, and `packages/mcp-server/src/index.ts` all exist.
 - **The server disconnects immediately:** run the exact command manually and inspect stderr. Check for malformed JSON, unescaped Windows backslashes, stale paths, or a missing engine build.
 - **The client still shows an old tool list:** fully restart Claude Desktop, or start a new Codex/Claude Code session after changing the MCP configuration.

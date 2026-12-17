@@ -225,9 +225,14 @@ describe('MCP Server Tools Functional Validation', () => {
         expect(sc.paramNames).toContain('k1');
     });
 
-    it('should diagnose model (diagnose)', async () => {
-        const result = await handleDiagnose({ code: simpleModel });
-        const sc = result.structuredContent as { stiffness: unknown; estimation: { rules: number } };
+    it('retires diagnose with UNSUPPORTED_LEGACY_TOOL and routes quick mode via diagnose_model', async () => {
+        const retired = await handleDiagnose({ code: simpleModel });
+        expect(retired.isError).toBe(true);
+        expect((retired.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_TOOL');
+
+        const result = await handleDiagnoseModel({ code: simpleModel, mode: 'quick' });
+        const sc = result.structuredContent as { mode: string; stiffness: unknown; estimation: { rules: number } };
+        expect(sc.mode).toBe('quick');
         expect(sc.stiffness).toBeDefined();
         expect(sc.estimation).toBeDefined();
         expect(sc.estimation.rules).toBe(2);

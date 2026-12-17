@@ -5,7 +5,7 @@ import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
 import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
-import { BNGLParser } from '../services/bngl/core/BNGLParser';
+import { getSeedParameters } from '../services/bngl/expressionEval';
 import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
@@ -189,7 +189,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   // Filter parameter names to only those used in seed species (as requested by user)
   const seedParameterNames = React.useMemo(() => {
     if (!bnglCode) return [];
-    return BNGLParser.getSeedParameters(bnglCode);
+    return getSeedParameters(bnglCode);
   }, [bnglCode]);
 
   const localInfluenceGraphData = React.useMemo<InfluenceGraphData>(() => {

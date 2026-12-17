@@ -273,30 +273,28 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
 
     const isDark = document.documentElement.classList.contains('dark');
     const edgeColor = isDark ? '#94a3b8' : '#555555';
-    const communityCount = Math.max(1, result.communityCount);
     const directed = result.graphType === 'reaction' || result.graphType === 'regulatory';
 
-    // Build elements — nodes from result metrics, edges from stored payload
-    // Normalize PageRank so the actual range maps to 20–52 px
-    const prValues = result.pagerank;
-    const maxPR = Math.max(...prValues, 1e-9);
-    const minPR = Math.min(...prValues);
-    const prRange = maxPR - minPR;
+    // Build elements — size nodes by degree and highlight BNG3 hubNodeIndices
+    const hubSet = new Set(result.hubNodeIndices ?? []);
+    const degValues = result.degree;
+    const maxDeg = Math.max(...degValues, 1);
+    const minDeg = Math.min(...degValues, 0);
+    const degRange = maxDeg - minDeg;
 
     const elements: cytoscape.ElementDefinition[] = [
       ...result.nodeLabels.map((label, i) => {
-        const cId = result.communityIds[i] ?? 0;
-        const pr = prValues[i] ?? 0;
-        const normalizedPR = prRange > 1e-9 ? (pr - minPR) / prRange : 0.5;
-        const nodeSize = Math.round(20 + normalizedPR * 32); // 20–52 px
+        const deg = degValues[i] ?? 0;
+        const normalizedDeg = degRange > 0 ? (deg - minDeg) / degRange : 0.5;
+        const nodeSize = Math.round(20 + normalizedDeg * 32); // 20–52 px
+        const isHub = hubSet.has(i);
         return {
           data: {
             id: String(i),
             label: label.length > 18 ? label.slice(0, 16) + '…' : label,
             fullLabel: label,
-            community: cId,
-            pagerank: pr,
-            color: communityColor(cId, communityCount),
+            degree: deg,
+            color: isHub ? '#0d9488' : '#3b82f6',
             nodeSize,
           },
         };

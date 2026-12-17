@@ -4,7 +4,7 @@ import { createToolResult, parseArgs } from '../services/engine.js';
 import { handleExportSedml } from './exportSedml.js';
 import { handleExportOmex } from './exportOmex.js';
 import { handleExportSbml } from './exportSbml.js';
-import { handleSuggestAnnotations } from './suggestAnnotations.js';
+import { runSuggestAnnotations } from '../services/internalDiagnostics.js';
 import { structureError } from '../services/errors.js';
 
 const exportModelArgsSchema = z.object({
@@ -58,7 +58,7 @@ export async function handleExportModel(args: ToolArgs): Promise<ToolResult<any>
         }
 
         if (parsedArgs.format === 'annotations') {
-            return handleSuggestAnnotations({
+            return runSuggestAnnotations({
                 code: parsedArgs.code,
                 organism: parsedArgs.organism,
             });

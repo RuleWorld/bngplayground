@@ -1,45 +1,14 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { z } from 'zod';
-import { createToolResult, parseArgs } from '../services/engine.js';
-import { analyzeResiduals } from '../../../../services/analysis/AnalyzeResiduals.ts';
-import { structureError } from '../services/errors.js';
-import { bng3NodeSimulate } from '../bng3NodeClient.js';
+import { createToolErrorResult } from '../services/engine.js';
 
-const analyzeResidualsArgsSchema = z.object({
-    code: z.string().describe('BNGL model code'),
-    experimental_data: z.array(z.object({
-        time: z.number(),
-        observables: z.record(z.string(), z.number()),
-    })).describe('Experimental data points'),
-    parameters: z.record(z.string(), z.number()).optional().describe('Model parameters to use (default: from model)'),
-    method: z.enum(['ode', 'ssa']).default('ode').describe('Simulation method'),
-    t_end: z.number().positive().optional().describe('End time (default: max experimental time)'),
-}).strict();
-
-type AnalyzeResidualsArgs = z.infer<typeof analyzeResidualsArgsSchema>;
-
-export async function handleAnalyzeResiduals(args: ToolArgs): Promise<ToolResult<any>> {
-    try {
-        const parsedArgs = parseArgs('analyze_residuals', analyzeResidualsArgsSchema, args) as AnalyzeResidualsArgs;
-        const tEnd = parsedArgs.t_end ?? Math.max(...parsedArgs.experimental_data.map(d => d.time));
-
-        const simResult = await bng3NodeSimulate(parsedArgs.code, {
-            method: parsedArgs.method ?? 'ode',
-            t_end: tEnd,
-            n_steps: Math.max(100, parsedArgs.experimental_data.length * 2),
-            parameterOverrides: parsedArgs.parameters,
-            includeSpeciesData: false,
-            includeExpandedNetwork: false,
-        });
-
-        const result = analyzeResiduals(
-            { headers: simResult.headers ?? [], data: simResult.data },
-            parsedArgs.experimental_data,
-            tEnd,
-        );
-        return createToolResult({ ...result, provenance: simResult.provenance });
-    } catch (error) {
-        const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
-        return createToolResult(structured);
-    }
+export async function handleAnalyzeResiduals(_args: ToolArgs): Promise<ToolResult<any>> {
+    return createToolErrorResult({
+        code: 'UNSUPPORTED_LEGACY_TOOL',
+        tool: 'analyze_residuals',
+        error: 'The legacy "analyze_residuals" tool has been retired in BNG3 PR-P5.',
+        diagnosis: 'Legacy full-profile alias was consolidated into "diagnose_model".',
+        recovery: 'Use "diagnose_model" with include_residuals=true and experimental_data. See docs/MCP_MIGRATION_v1.md.',
+        severity: 'fatal',
+        relatedTools: ['diagnose_model'],
+    });
 }

@@ -36,6 +36,11 @@ const forbiddenLegacyBundleMarkers = [
   { label: 'NFsimRunner', re: /\bNFsimRunner\b|validateModelForNFsim/ },
   { label: 'cvode_loader', re: /\bcvode_loader\b/ },
   { label: 'libsbml', re: /\blibsbmljs_stable\b|\blibsbml\.wasm\b/ },
+  { label: 'BNGLParser', re: /\bBNGLParser\b/ },
+  { label: 'tsAnalyseGraph', re: /\btsAnalyseGraph\b/ },
+  { label: 'ReactionInformationTheory', re: /analyzeReactionInformation|ReactionInformationTheory/ },
+  { label: 'nelderMead', re: /\bnelderMead\b/ },
+  { label: 'NeuralODESurrogate', re: /\bNeuralODESurrogate\b/ },
 ];
 
 const forbiddenLegacyAssets = new Set([

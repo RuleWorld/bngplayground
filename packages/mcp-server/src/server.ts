@@ -8,7 +8,8 @@ import {
   readAppResource,
 } from './apps.js';
 import { registerRuleHubResource } from './resources/rulehub.js';
-import { getToolDefinitions, type ToolProfile } from './toolRegistry.js';
+import { getToolDefinitions, RETIRED_MCP_TOOLS, type ToolProfile } from './toolRegistry.js';
+import { createToolErrorResult } from './services/engine.js';
 
 export interface BuildServerOptions {
   profile?: ToolProfile;
@@ -93,6 +94,29 @@ export function buildServer(options: BuildServerOptions = {}): McpServer {
 
   registerAppResources(server);
   registerRuleHubResource(server, options.ruleHubClient ?? new RuleHubClient());
+
+  const protocolServer = server.server as unknown as {
+    _requestHandlers?: Map<string, (request: any, extra: any) => Promise<any>>;
+  };
+  const baseCallToolHandler = protocolServer._requestHandlers?.get('tools/call');
+  if (protocolServer._requestHandlers && baseCallToolHandler) {
+    protocolServer._requestHandlers.set('tools/call', async (request: any, extra: any) => {
+      const toolName = request?.params?.name;
+      const retired = typeof toolName === 'string' ? RETIRED_MCP_TOOLS[toolName] : undefined;
+      if (retired) {
+        return createToolErrorResult({
+          code: retired.code,
+          tool: toolName,
+          error: `The legacy "${toolName}" tool has been retired in BNG3 PR-P5.`,
+          diagnosis: retired.reason,
+          recovery: `Use ${retired.replacement}. See docs/MCP_MIGRATION_v1.md.`,
+          severity: 'fatal',
+        });
+      }
+      return baseCallToolHandler(request, extra);
+    });
+  }
+
   return server;
 }
 

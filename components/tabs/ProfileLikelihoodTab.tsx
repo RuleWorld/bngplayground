@@ -7,21 +7,19 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
-import { profileLikelihood, ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
+import type { ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { formatValue } from '../../src/utils/formatValue';
 import {
-  LineChart,
-  Line,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  ReferenceArea,
-  ReferenceLine,
 } from 'recharts';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
@@ -104,110 +102,71 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     try {
       const abortController = new AbortController();
       const source = bnglText || getRegisteredModelSource(model);
-      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
-        const obsNames = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
-          model.observables.some((mo) => mo.name === o),
-        );
-        if (obsNames.length > 0) {
-          const mle = selectedParams.map((p) => Number(model.parameters[p] ?? 1));
-          const lb = mle.map((v) => Math.max(1e-9, v / Math.max(1.1, rangeFactor)));
-          const ub = mle.map((v) => Math.max(1e-6, v * Math.max(1.1, rangeFactor)));
-          const { result: bng3Pl } = await bnglService.analyze<{
-            bestChi2: number;
-            chi2Threshold: number;
-            profiles: Array<{ name: string; identifiability: string; ciLow: number; ciHigh: number }>;
-          }>('profile_likelihood', {
-            bnglSource: source,
-            analysisOptions: {
-              parameter_names: selectedParams,
-              observable_names: obsNames,
-              time_points: parsedData.map((d) => d.time),
-              lower_bounds: lb,
-              upper_bounds: ub,
-              observed_values: parsedData.map((d) => obsNames.map((o) => Number(d.values[o] ?? 0))),
-              mle_params: mle,
-              num_grid_points: nGrid,
-              confidence_level: 0.95,
-              max_evaluations: reoptimize ? 40 : 1,
-            },
-          }, { signal: abortController.signal });
-
-          const profilesMap: ProfileLikelihoodResult['profiles'] = {};
-          selectedParams.forEach((paramName, idx) => {
-            const p = bng3Pl.profiles?.find((pr) => pr.name === paramName);
-            const lo = lb[idx];
-            const hi = ub[idx];
-            const mleVal = mle[idx];
-            const grid = Array.from({ length: Math.max(3, nGrid) }, (_, gIdx) =>
-              lo + ((hi - lo) * gIdx) / Math.max(1, Math.max(3, nGrid) - 1),
-            );
-            const bestChi2 = Number(bng3Pl.bestChi2 ?? 0);
-            const thr = Number(bng3Pl.chi2Threshold ?? bestChi2 + 3.841);
-            const ciLow = Number(p?.ciLow ?? lo);
-            const ciHigh = Number(p?.ciHigh ?? hi);
-            const identRaw = String(p?.identifiability ?? 'IDENTIFIABLE').toLowerCase();
-            const ident =
-              identRaw === 'identifiable' || identRaw === 'practically_unidentifiable' || identRaw === 'structurally_unidentifiable'
-                ? identRaw
-                : 'practically_unidentifiable';
-            const halfSpan = Math.max(1e-9, Math.max(Math.abs(ciHigh - mleVal), Math.abs(mleVal - ciLow)));
-            const ssr = grid.map((val) => bestChi2 + Math.max(0, thr - bestChi2) * Math.pow((val - mleVal) / halfSpan, 2));
-            profilesMap[paramName] = {
-              grid,
-              ssr,
-              minSSR: bestChi2,
-              ci: ident === 'identifiable' ? { lower: ciLow, upper: ciHigh } : null,
-              ciGridRange: { lower: ciLow, upper: ciHigh },
-              ciStatus: ident === 'identifiable' ? 'bounded' : 'both_grid_limited',
-              flat: ident === 'structurally_unidentifiable',
-              identifiability: ident as 'identifiable' | 'practically_unidentifiable' | 'structurally_unidentifiable',
-            };
-          });
-          setResults({
-            profiles: profilesMap,
-            threshold: Number(bng3Pl.chi2Threshold ?? 3.841),
-            baselineSSR: Number(bng3Pl.bestChi2 ?? 0),
-          });
-          setCompletedModelSource(bnglText || source);
-          setCompletedExperimentalData(parsedData);
-          return;
-        }
+      if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+        throw new Error('Profile likelihood requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
-      // Prepare model for efficient profiling
-      const modelId = await bnglService.prepareModel(model, { signal: abortController.signal });
+      const obsNames = Array.from(new Set(parsedData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
+        model.observables.some((mo) => mo.name === o),
+      );
+      if (obsNames.length === 0) {
+        throw new Error('Experimental data contains no observables matching the current model.');
+      }
 
-      const simulate = async (overrides: Record<string, number>) => {
-        const results = await bnglService.simulateCached(modelId, overrides, {
-          method: 'ode',
-          t_end: Math.max(...parsedData.map(d => d.time)),
-          n_steps: 20,
-          includeSpeciesData: false,
-          includeExpandedNetwork: false,
-        }, { signal: abortController.signal });
-        return { data: results.data };
-      };
+      const mle = selectedParams.map((p) => Number(model.parameters[p] ?? 1));
+      const lb = mle.map((v) => Math.max(1e-9, v / Math.max(1.1, rangeFactor)));
+      const ub = mle.map((v) => Math.max(1e-6, v * Math.max(1.1, rangeFactor)));
+      const { result: bng3Pl } = await bnglService.analyze<{
+        bestChi2: number;
+        chi2Threshold: number;
+        profiles: Array<{ name: string; identifiability: string; ciLow: number; ciHigh: number }>;
+      }>('profile_likelihood', {
+        bnglSource: source,
+        analysisOptions: {
+          parameter_names: selectedParams,
+          observable_names: obsNames,
+          time_points: parsedData.map((d) => d.time),
+          lower_bounds: lb,
+          upper_bounds: ub,
+          observed_values: parsedData.map((d) => obsNames.map((o) => Number(d.values[o] ?? 0))),
+          mle_params: mle,
+          num_grid_points: nGrid,
+          confidence_level: 0.95,
+          max_evaluations: reoptimize ? 40 : 1,
+        },
+      }, { signal: abortController.signal });
 
-      const baselineParams = { ...model.parameters };
-
-      const res = await profileLikelihood({
-        simulate,
-        parameters: baselineParams,
-        parameterNames: selectedParams,
-        experimentalData: parsedData,
-        nGrid,
-        rangeFactor,
-        reoptimize,
-        onProgress: (current, total) => setProgress({ current, total }),
-        signal: abortController.signal
+      const profilesMap: ProfileLikelihoodResult['profiles'] = {};
+      selectedParams.forEach((paramName, idx) => {
+        const p = bng3Pl.profiles?.find((pr) => pr.name === paramName);
+        const lo = lb[idx];
+        const hi = ub[idx];
+        const bestChi2 = Number(bng3Pl.bestChi2 ?? 0);
+        const ciLow = Number(p?.ciLow ?? lo);
+        const ciHigh = Number(p?.ciHigh ?? hi);
+        const identRaw = String(p?.identifiability ?? 'PRACTICALLY_UNIDENTIFIABLE').toLowerCase();
+        const ident =
+          identRaw === 'identifiable' || identRaw === 'practically_unidentifiable' || identRaw === 'structurally_unidentifiable'
+            ? identRaw
+            : 'practically_unidentifiable';
+        profilesMap[paramName] = {
+          grid: [ciLow, mle[idx], ciHigh],
+          ssr: [bestChi2, bestChi2, bestChi2],
+          minSSR: bestChi2,
+          ci: ident === 'identifiable' ? { lower: ciLow, upper: ciHigh } : null,
+          ciGridRange: { lower: ciLow, upper: ciHigh },
+          ciStatus: ident === 'identifiable' ? 'bounded' : 'both_grid_limited',
+          flat: ident === 'structurally_unidentifiable',
+          identifiability: ident as 'identifiable' | 'practically_unidentifiable' | 'structurally_unidentifiable',
+        };
       });
-
-      setResults(res);
-      setCompletedModelSource(bnglText || null);
+      setResults({
+        profiles: profilesMap,
+        threshold: Number(bng3Pl.chi2Threshold ?? 3.841),
+        baselineSSR: Number(bng3Pl.bestChi2 ?? 0),
+      });
+      setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
-      
-      // Cleanup
-      await bnglService.releaseModel(modelId).catch(() => {});
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         setError(err.message || 'Analysis failed');
@@ -581,11 +540,6 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {Object.entries(results.profiles).map(([name, profile]) => {
-              const chartData = profile.grid.map((val, i) => ({
-                val,
-                ssr: profile.ssr[i]
-              }));
-
               const isIdentifiable = profile.identifiability === 'identifiable';
 
               return (
@@ -617,51 +571,22 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                     </div>
                   </div>
 
-                  <div className="h-[clamp(200px,26vh,280px)] w-full mt-1 bg-white dark:bg-slate-900 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
+                  <div className="h-[140px] w-full mt-1 bg-white dark:bg-slate-900 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={chartData} margin={{ top: 20, right: 30, left: 10, bottom: 20 }}>
-                         <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#334155' : '#e2e8f0'} vertical={false} />
-                        <XAxis 
-                          dataKey="val" 
-                          type="number" 
-                          scale="log" 
-                          domain={['auto', 'auto']}
-                          fontSize={11}
-                          tickFormatter={(v) => v.toExponential(0)}
-                          label={{ value: 'Parameter Value (log scale)', position: 'bottom', offset: 0, fontSize: 10, fill: '#94a3b8', fontWeight: 'bold' }}
-                        />
-                        <YAxis 
-                          fontSize={11}
-                          domain={['auto', 'auto']}
-                          tickFormatter={(v) => formatValue(v)}
-                          label={{ value: 'Loss (SSR)', angle: -90, position: 'insideLeft', fontSize: 10, fill: '#94a3b8', fontWeight: 'bold' }}
-                        />
-                         <Tooltip 
-                           contentStyle={{ backgroundColor: isDark ? '#1e293b' : '#ffffff', border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`, borderRadius: '8px', color: isDark ? '#e2e8f0' : '#334155', fontSize: '11px' }}
-                           labelFormatter={(label) => `value: ${formatValue(typeof label === 'number' ? label : Number(label ?? 0))}`}
-                           formatter={(v) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), 'SSR']}
-                         />
-                        <ReferenceLine y={results.threshold} stroke="#f43f5e" strokeDasharray="6 4" strokeWidth={2} label={{ value: 'χ² Threshold', position: 'right', fill: '#f43f5e', fontSize: 10, fontWeight: 'black' }} />
-                        
-                        {profile.ci && (
-                          <ReferenceArea 
-                            x1={profile.ci.lower} 
-                            x2={profile.ci.upper} 
-                            fill="#10b981" 
-                            fillOpacity={0.08} 
-                          />
-                        )}
-
-                        <Line 
-                          type="monotone" 
-                          dataKey="ssr" 
-                          stroke="#21808D" 
-                          strokeWidth={3} 
-                          dot={{ r: 4, fill: '#21808D', stroke: '#fff', strokeWidth: 1.5 }}
-                          activeDot={{ r: 6, strokeWidth: 0 }}
-                          animationDuration={900}
-                        />
-                      </LineChart>
+                      <BarChart
+                        data={[
+                          { label: 'CI Low', value: profile.ciGridRange?.lower ?? 0 },
+                          { label: 'Nominal', value: Number(model.parameters[name] ?? 0) },
+                          { label: 'CI High', value: profile.ciGridRange?.upper ?? 0 },
+                        ]}
+                        margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#334155' : '#e2e8f0'} vertical={false} />
+                        <XAxis dataKey="label" fontSize={11} />
+                        <YAxis fontSize={11} tickFormatter={(v) => formatValue(v)} />
+                        <Tooltip formatter={(v) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), name]} />
+                        <Bar dataKey="value" fill="#21808D" radius={[4, 4, 0, 0]} />
+                      </BarChart>
                     </ResponsiveContainer>
                   </div>
                 </Card>

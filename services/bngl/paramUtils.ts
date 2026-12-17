@@ -1,5 +1,5 @@
 import { collapseWhitespace, stripInlineComment } from './stringUtils';
-import { BNGLParser } from './core/BNGLParser';
+import { evaluateExpressionText } from './expressionEval';
 import type { BNGLModel } from '../../types';
 
 /** Evaluate model expressions with the same custom-function path used by simulation rates. */
@@ -8,7 +8,7 @@ export function evaluateParameterExpression(
   parameters: Map<string, number>,
   functions: BNGLModel['functions'] = [],
 ): number {
-  return BNGLParser.evaluateExpression(expression, parameters, undefined, new Map(
+  return evaluateExpressionText(expression, parameters, undefined, new Map(
     (functions ?? []).map((fn) => [fn.name, { args: fn.args ?? [], expr: fn.expression ?? '' }]),
   ));
 }
