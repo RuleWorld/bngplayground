@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
-import { RuleHubClient } from '@bngplayground/rulehub';
+import { RuleHubClient } from '../src/rulehub.js';
 
 import { createHttpHandler } from '../src/http.js';
 import {

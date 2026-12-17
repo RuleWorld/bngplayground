@@ -1,6 +1,7 @@
 import { describe, expect, it, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -106,19 +107,21 @@ end model`;
 
 describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
   let client: Client | null = null;
+  let installDir: string | null = null;
 
   afterAll(async () => {
     if (client) {
       await client.close();
       client = null;
     }
+    if (installDir) {
+      rmSync(installDir, { recursive: true, force: true });
+      installDir = null;
+    }
   });
 
-  it('packs @bngplayground/mcp-server and runs real stdio MCP client offline (zero network, zero Python)', async () => {
+  it('packs @bngplayground/mcp-server cleanly, installs standalone outside monorepo, and runs offline stdio MCP client (zero Python, zero network)', async () => {
     mkdirSync(OFFLINE_ROOT, { recursive: true });
-    const unpackDir = join(OFFLINE_ROOT, 'unpacked');
-    rmSync(unpackDir, { recursive: true, force: true });
-    mkdirSync(unpackDir, { recursive: true });
 
     // Pack the workspace tarball cleanly
     const tgzName = execFileSync(
@@ -132,55 +135,68 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
     const tgzPath = join(OFFLINE_ROOT, tgzName);
     expect(existsSync(tgzPath)).toBe(true);
 
-    // Extract tarball into isolated directory with zero network and link offline node_modules
-    execFileSync('tar', ['-xzf', tgzPath, '-C', unpackDir]);
-    const pkgRoot = join(unpackDir, 'package');
-    expect(existsSync(join(pkgRoot, 'wasm', 'bng3-wasm-manifest.json'))).toBe(true);
-    expect(existsSync(join(pkgRoot, 'dist', 'apps', 'bng-results.html'))).toBe(true);
-
-    const nmDir = join(unpackDir, 'node_modules');
-    mkdirSync(nmDir, { recursive: true });
-    // Link offline dependency packages from repo node_modules (zero network fetch)
-    const { readdirSync } = await import('node:fs');
-    for (const entry of readdirSync(join(REPO_ROOT, 'node_modules'))) {
-      if (entry === '@bngplayground' || entry === '.bin') continue;
-      symlinkSync(join(REPO_ROOT, 'node_modules', entry), join(nmDir, entry));
+    // Inspect tarball manifest and file list for zero file: deps, zero @bngplayground/engine, zero antlr4ts/legacy WASM
+    const packedPkgJson = JSON.parse(
+      execFileSync('tar', ['-xOf', tgzPath, 'package/package.json'], { encoding: 'utf8' }),
+    ) as { dependencies?: Record<string, string> };
+    const depEntries = Object.entries(packedPkgJson.dependencies ?? {});
+    for (const [depName, depVersion] of depEntries) {
+      expect(depVersion.startsWith('file:')).toBe(false);
+      expect(depName).not.toBe('@bngplayground/rulehub');
+      expect(depName).not.toBe('@bngplayground/engine');
+      expect(depName).not.toBe('@xenova/transformers');
     }
-    // Also provide compiled @bngplayground/rulehub from the packed tarball's own dist/
-    const bngScopeDir = join(nmDir, '@bngplayground');
-    rmSync(bngScopeDir, { recursive: true, force: true });
-    mkdirSync(bngScopeDir, { recursive: true });
-    const rhPkg = join(bngScopeDir, 'rulehub');
-    mkdirSync(rhPkg, { recursive: true });
-    execFileSync('ln', ['-s', join(pkgRoot, 'dist', 'packages', 'rulehub', 'src'), join(rhPkg, 'dist')]);
-    execFileSync('cp', [join(REPO_ROOT, 'packages', 'rulehub', 'package.json'), join(rhPkg, 'package.json')]);
 
-    // Launch real .bin/ruleworld-mcp symlink over stdio without MCP_SERVER_RUN=true and with no python3 on PATH
-    const binDir = join(nmDir, '.bin');
-    mkdirSync(binDir, { recursive: true });
-    const binTarget = join(pkgRoot, 'dist', 'packages', 'mcp-server', 'src', 'index.js');
-    chmodSync(binTarget, 0o755);
-    const binSymlink = join(binDir, 'ruleworld-mcp');
-    symlinkSync(binTarget, binSymlink);
+    const tarEntries = execFileSync('tar', ['-tzf', tgzPath], { encoding: 'utf8' })
+      .trim()
+      .split(/\r?\n/);
+    expect(tarEntries).toContain('package/wasm/bng3-wasm-manifest.json');
+    expect(tarEntries).toContain('package/dist/apps/bng-results.html');
+    expect(tarEntries).toContain('package/dist/rulehub-catalog.json');
+    expect(tarEntries).toContain('package/dist/packages/rulehub/src/index.js');
+    expect(tarEntries.some((entry) => /@bngplayground\/engine|antlr4ts|bng_wasm|nfsim\.wasm/i.test(entry))).toBe(false);
+
+    // Install the packed tarball in a brand-new temp directory completely outside the monorepo
+    installDir = mkdtempSync(join(tmpdir(), 'mcp-standalone-test-'));
+    writeFileSync(
+      join(installDir, 'package.json'),
+      JSON.stringify({ name: 'mcp-standalone-smoke', version: '1.0.0', private: true }),
+    );
+    execFileSync(
+      'npm',
+      ['install', '--prefer-offline', '--no-audit', '--no-fund', tgzPath],
+      { cwd: installDir, encoding: 'utf8', stdio: 'pipe' },
+    );
+
+    const installedBin = join(installDir, 'node_modules', '.bin', 'ruleworld-mcp');
+    expect(existsSync(installedBin)).toBe(true);
+    expect(existsSync(join(installDir, 'node_modules', '@bngplayground', 'rulehub'))).toBe(false);
+    expect(existsSync(join(installDir, 'node_modules', '@bngplayground', 'engine'))).toBe(false);
+
+    // Launch installed .bin/ruleworld-mcp over stdio outside the monorepo with PATH=/bin (zero Python, zero network)
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [binSymlink],
+      args: [installedBin],
+      cwd: installDir,
       env: {
         PATH: '/bin',
         BNG_MCP_PROFILE: 'full',
-        NODE_PATH: nmDir,
+        RULEHUB_OFFLINE: '1',
       },
       stderr: 'pipe',
     });
 
-    client = new Client({ name: 'bng3-precutover-offline-client', version: '1.0.0' });
+    client = new Client({ name: 'bng3-standalone-offline-client', version: '1.0.0' });
     await client.connect(transport);
+    expect(client.getServerVersion()?.name).toBe('bngplayground-mcp-server');
 
     const toolsRes = await client.listTools();
     const toolNames = new Set(toolsRes.tools.map((t) => t.name));
     for (const required of [
       'parse_bngl',
       'simulate',
+      'search_models',
+      'export_model',
       'parameter_scan',
       'compute_fim',
       'lna_analysis',
@@ -228,35 +244,54 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
     expect(simNf.structuredContent?.provenance?.network_free).toBe(true);
     expect(simNf.structuredContent?.provenance?.xml_bypassed).toBe(true);
 
-    // 5. Legacy solver explicit rejections (rosenbrock23 / rk45 / webgpu_rk4)
+    // 5. search_models (proving bundled RuleHub catalog & loader work offline)
+    const searchRes = await call('search_models', { query: 'EGFR signaling', limit: 5, bng2_compatible: true });
+    expect(searchRes.isError).not.toBe(true);
+    expect(searchRes.structuredContent?.search_mode).toBe('lexical_fallback');
+    expect(searchRes.structuredContent?.rulehub?.revision).toBe('bundled-offline');
+    expect((searchRes.structuredContent?.results as any[]).length).toBeGreaterThan(0);
+
+    // 6. export_model (unified stable export surface)
+    const unifiedSbml = await call('export_model', { code: SIMPLE_MODEL, format: 'sbml' });
+    expect(unifiedSbml.isError).not.toBe(true);
+    expect(unifiedSbml.structuredContent?.xml).toContain('<sbml');
+
+    // 7. Retired legacy tools explicitly return UNSUPPORTED_LEGACY_TOOL
+    for (const retiredTool of ['verify_model', 'diagnose', 'qssa_reduction']) {
+      const retiredRes = await call(retiredTool, { code: SIMPLE_MODEL });
+      expect(retiredRes.isError).toBe(true);
+      expect(retiredRes.structuredContent?.code).toBe('UNSUPPORTED_LEGACY_TOOL');
+    }
+
+    // 8. Legacy solver explicit rejections (rosenbrock23 / rk45 / webgpu_rk4)
     for (const badSolver of ['rosenbrock23', 'rk45', 'webgpu_rk4']) {
       const rej = await call('simulate', { code: SIMPLE_MODEL, method: 'ode', solver: badSolver, t_end: 1, n_steps: 2 });
       expect(rej.isError).toBe(true);
       expect(JSON.stringify(rej)).toContain('UNSUPPORTED_LEGACY_SOLVER');
     }
 
-    // 6. parameter_scan
+    // 9. parameter_scan
     const scan = await call('parameter_scan', { code: SIMPLE_MODEL, parameter: 'kf', start: 0.05, end: 0.2, steps: 3, t_end: 2, n_steps: 4 });
     expect(scan.isError).not.toBe(true);
 
-    // 7. compute_fim
+    // 10. compute_fim
     const fim = await call('compute_fim', { code: SIMPLE_MODEL, parameters: ['kf', 'kr'], t_end: 5, n_steps: 10 });
     expect(fim.isError).not.toBe(true);
     expect((fim.structuredContent?.fim?.eigenvalues as number[]).length).toBe(2);
 
-    // 8. lna_analysis (steady_state + time_course)
+    // 11. lna_analysis (steady_state + time_course)
     const lnaSs = await call('lna_analysis', { code: SIMPLE_MODEL, mode: 'steady_state' });
     expect(lnaSs.isError).not.toBe(true);
     const lnaTc = await call('lna_analysis', { code: SIMPLE_MODEL, mode: 'time_course', t_end: 5, n_steps: 10 });
     expect(lnaTc.isError).not.toBe(true);
 
-    // 9. bifurcation_analysis + check_hysteresis
+    // 12. bifurcation_analysis + check_hysteresis
     const bif = await call('bifurcation_analysis', { code: SCHLOGL_MODEL, parameter: 'c4', start_value: 1.5, end_value: 5.0, max_steps: 15 });
     expect(bif.isError).not.toBe(true);
     const hyst = await call('check_hysteresis', { code: SCHLOGL_MODEL, parameter: 'c4', sweep_range: [1.5, 5.0], steps: 10, t_end: 20 });
     expect(hyst.isError).not.toBe(true);
 
-    // 10. export_sbml, export_sedml, export_omex
+    // 13. export_sbml, export_sedml, export_omex
     const expSbml = await call('export_sbml', { code: SIMPLE_MODEL });
     expect(expSbml.structuredContent?.xml).toContain('<sbml');
     const expSedml = await call('export_sedml', { code: SIMPLE_MODEL, method: 'ode', t_end: 5, n_steps: 10 });
@@ -264,7 +299,7 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
     const expOmex = await call('export_omex', { code: SIMPLE_MODEL, model_name: 'offline_omex' });
     expect(expOmex.structuredContent?.contents).toContain('manifest.xml');
 
-    // 11. pkpd + optimal_experiment
+    // 14. pkpd + optimal_experiment
     const pkpdRes = await call('pkpd', { action: 'compute_metrics', code: PK_MODEL, observable: 'Drug', dose: 100 });
     expect(pkpdRes.isError).not.toBe(true);
     expect(pkpdRes.structuredContent?.metrics?.Cmax).toBeCloseTo(100, 1);

@@ -66,6 +66,9 @@ export interface RuleHubClientOptions {
   ref?: string;
   revision?: string | null;
   fetchImpl?: typeof fetch;
+  fallbackManifest?: () => Promise<unknown> | unknown;
+  offlineOnly?: boolean;
+  requestTimeoutMs?: number;
 }
 
 export interface RuleHubEmbeddingRecord {
