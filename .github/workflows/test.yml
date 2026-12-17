@@ -216,5 +216,4 @@ jobs:
           npm --prefix packages/mcp-server run build
           npm run test:mcp-inspector
         env:
-          NODE_ENV: test
           RULEHUB_ROOT: ${{ github.workspace }}/RuleHub
