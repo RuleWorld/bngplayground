@@ -13,7 +13,6 @@
     "skipLibCheck": true,
     "types": [
       "node",
-      "@webgpu/types",
       "react",
       "react-dom",
       "@testing-library/jest-dom",

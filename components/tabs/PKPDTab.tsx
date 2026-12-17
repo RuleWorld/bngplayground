@@ -145,74 +145,45 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     const times = results.data.map(d => d.time);
     const concs = results.data.map(d => Number(d[obsName] ?? 0));
 
-    if (typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
-      try {
-        const { result: nca } = await bnglService.analyze<{
-          cmax: number;
-          tmax: number;
-          auc0Last: number;
-          auc0Inf: number;
-          tHalf: number;
-          clF: number;
-          vss: number;
-          mrt: number;
-        }>('nca', {
-          ...(modelSource ? { bnglSource: modelSource } : {}),
-          analysisOptions: {
-            times,
-            concentrations: concs,
-            dose,
-            observable: obsName,
-          },
-        });
-        setPkMetrics({
-          Cmax: Number(nca.cmax ?? 0),
-          Tmax: Number(nca.tmax ?? 0),
-          AUC_0_t: Number(nca.auc0Last ?? 0),
-          AUC_0_inf: Number(nca.auc0Inf ?? 0),
-          halfLife: Number.isFinite(nca.tHalf) && nca.tHalf > 0 ? nca.tHalf : Infinity,
-          clearance: Number(nca.clF ?? 0),
-          Vss: Number(nca.vss ?? 0),
-          MRT: Number(nca.mrt ?? 0),
-        });
-        return;
-      } catch (err) {
-        setPkMetrics(null);
-        setError(err instanceof Error ? err.message : String(err));
-        return;
-      }
+    if (typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+      setPkMetrics(null);
+      setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
+      return;
     }
 
-    let cmax = 0, tmax = 0;
-    concs.forEach((c, i) => { if (c > cmax) { cmax = c; tmax = times[i]; } });
-    let auc = 0;
-    for (let i = 1; i < times.length; i++) {
-      auc += (times[i] - times[i - 1]) * (concs[i] + concs[i - 1]) / 2;
+    try {
+      const { result: nca } = await bnglService.analyze<{
+        cmax: number;
+        tmax: number;
+        auc0Last: number;
+        auc0Inf: number;
+        tHalf: number;
+        clF: number;
+        vss: number;
+        mrt: number;
+      }>('nca', {
+        ...(modelSource ? { bnglSource: modelSource } : {}),
+        analysisOptions: {
+          times,
+          concentrations: concs,
+          dose,
+          observable: obsName,
+        },
+      });
+      setPkMetrics({
+        Cmax: Number(nca.cmax ?? 0),
+        Tmax: Number(nca.tmax ?? 0),
+        AUC_0_t: Number(nca.auc0Last ?? 0),
+        AUC_0_inf: Number(nca.auc0Inf ?? 0),
+        halfLife: Number.isFinite(nca.tHalf) && nca.tHalf > 0 ? nca.tHalf : Infinity,
+        clearance: Number(nca.clF ?? 0),
+        Vss: Number(nca.vss ?? 0),
+        MRT: Number(nca.mrt ?? 0),
+      });
+    } catch (err) {
+      setPkMetrics(null);
+      setError(err instanceof Error ? err.message : String(err));
     }
-    const startIdx = Math.max(1, Math.floor(concs.length * 0.7));
-    const termTimes = times.slice(startIdx);
-    const termConcs = concs.slice(startIdx).filter(c => c > 0);
-    let lambdaZ = 0;
-    if (termConcs.length >= 2) {
-      const logConcs = termConcs.map(c => Math.log(c));
-      const n = logConcs.length;
-      const sumT = termTimes.slice(0, n).reduce((a, b) => a + b, 0);
-      const sumLC = logConcs.reduce((a, b) => a + b, 0);
-      const sumTLC = termTimes.slice(0, n).reduce((a, t, i) => a + t * logConcs[i], 0);
-      const sumT2 = termTimes.slice(0, n).reduce((a, t) => a + t * t, 0);
-      lambdaZ = -(n * sumTLC - sumT * sumLC) / (n * sumT2 - sumT * sumT);
-    }
-
-    setPkMetrics({
-      Cmax: cmax,
-      Tmax: tmax,
-      AUC_0_t: auc,
-      AUC_0_inf: lambdaZ > 0 ? auc + concs[concs.length - 1] / lambdaZ : auc,
-      halfLife: lambdaZ > 0 ? Math.LN2 / lambdaZ : Infinity,
-      clearance: lambdaZ > 0 ? dose / (auc + concs[concs.length - 1] / lambdaZ) : 0,
-      Vss: 0,
-      MRT: 0,
-    });
   }, [results, dose, modelSource]);
 
   // Auto-compute metrics when results change

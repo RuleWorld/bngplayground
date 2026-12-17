@@ -4,7 +4,6 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
-import { computeDynamicObservable } from '../services/bngl/dynamicObservable';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
@@ -361,19 +360,8 @@ export const ResultsChart: React.FC<ResultsChartProps & {
             return sum;
           });
           bnglExpressionValues.set(expr.name, vals);
-          continue;
-        }
-        try {
-          const computed = computeDynamicObservable(
-            { name: expr.name, pattern: expr.expression, type: 'molecules' },
-            selectedResults,
-            results.speciesHeaders,
-            paramsMap
-          );
-          bnglExpressionValues.set(expr.name, computed.values);
-        } catch (e) {
-          console.warn(`Failed to compute BNGL expression "${expr.name}":`, e);
-          // Fill with zeros on error
+        } else {
+          // Await BNG3 session_eval_observable projection; do not evaluate patterns in TS.
           bnglExpressionValues.set(expr.name, new Array(sourceData.length).fill(0));
         }
       }
