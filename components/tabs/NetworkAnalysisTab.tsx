@@ -600,7 +600,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
             {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
           {/* Summary stats */}
-          <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
             {[
               { label: 'Nodes', value: result.nodeCount },
               { label: 'Edges', value: result.edgeCount },
@@ -706,67 +706,98 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
             </div>
           </div>
 
-          {/* Centrality table */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 dark:border-slate-700 overflow-hidden">
-            <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Node Centrality Metrics
-              <span className="ml-2 font-normal text-slate-400 dark:text-slate-300">— click column headers to sort</span>
-            </div>
-            <div className="overflow-x-auto max-h-72 overflow-y-auto">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 z-10">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide whitespace-nowrap">Node</th>
-                    <SortHeader colKey="degree" label="Degree" />
-                    {directed && (
-                      <>
-                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">In</th>
-                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Out</th>
-                      </>
-                    )}
-                    <SortHeader colKey="betweenness" label="Betweenness" />
-                    <SortHeader colKey="closeness" label="Closeness" />
-                    <SortHeader colKey="pagerank" label="PageRank" />
-                    <SortHeader colKey="localClustering" label="Local Clust." />
-                    <SortHeader colKey="communityIds" label="Community" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {sortedRows.slice(0, 200).map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-700/50 transition-colors">
-                      <td className="px-3 py-1.5 font-mono text-slate-800 dark:text-slate-200 max-w-32 truncate" title={row.label}>
-                        {row.label.length > 28 ? row.label.slice(0, 26) + '…' : row.label}
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.degree}</td>
-                      {directed && (
-                        <>
-                          <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.inDegree}</td>
-                          <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.outDegree}</td>
-                        </>
-                      )}
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.betweenness)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.closeness)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.pagerank)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.localClustering)}</td>
-                      <td className="px-3 py-1.5">
-                        <span
-                          className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium text-white"
-                          style={{ backgroundColor: communityColor(row.communityIds, result.communityCount) }}
-                        >
-                          C{row.communityIds}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {sortedRows.length > 200 && (
-                <div className="px-3 py-2 text-xs text-slate-400 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
-                  Showing top 200 of {sortedRows.length} nodes — sort to see top ranked nodes.
+          {/* Node metrics table */}
+          {(() => {
+            const hasPerNodeCentrality = result.betweenness.length > 0 || result.pagerank.length > 0;
+            const hubSet = new Set(result.hubNodeIndices ?? []);
+            const labelToIndex = new Map(result.nodeLabels.map((lbl, i) => [lbl, i]));
+            return (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {hasPerNodeCentrality ? 'Node Centrality Metrics' : 'Node Degree & Hub Metrics'}
+                  <span className="ml-2 font-normal text-slate-400 dark:text-slate-300">— click column headers to sort</span>
                 </div>
-              )}
-            </div>
-          </div>
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 z-10">
+                      <tr>
+                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide whitespace-nowrap">Node</th>
+                        <SortHeader colKey="degree" label="Degree" />
+                        {directed && (
+                          <>
+                            <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">In</th>
+                            <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Out</th>
+                          </>
+                        )}
+                        {hasPerNodeCentrality ? (
+                          <>
+                            <SortHeader colKey="betweenness" label="Betweenness" />
+                            <SortHeader colKey="closeness" label="Closeness" />
+                            <SortHeader colKey="pagerank" label="PageRank" />
+                            <SortHeader colKey="localClustering" label="Local Clust." />
+                            <SortHeader colKey="communityIds" label="Community" />
+                          </>
+                        ) : (
+                          <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Role</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                      {sortedRows.slice(0, 200).map((row, idx) => {
+                        const nodeIdx = labelToIndex.get(row.label) ?? idx;
+                        const isHub = hubSet.has(nodeIdx);
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
+                            <td className="px-3 py-1.5 font-mono text-slate-800 dark:text-slate-200 max-w-44 truncate" title={row.label}>
+                              {row.label.length > 28 ? row.label.slice(0, 26) + '…' : row.label}
+                            </td>
+                            <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.degree}</td>
+                            {directed && (
+                              <>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.inDegree}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.outDegree}</td>
+                              </>
+                            )}
+                            {hasPerNodeCentrality ? (
+                              <>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.betweenness)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.closeness)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.pagerank)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.localClustering)}</td>
+                                <td className="px-3 py-1.5">
+                                  <span
+                                    className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium text-white"
+                                    style={{ backgroundColor: communityColor(row.communityIds, result.communityCount) }}
+                                  >
+                                    C{row.communityIds}
+                                  </span>
+                                </td>
+                              </>
+                            ) : (
+                              <td className="px-3 py-1.5">
+                                {isHub ? (
+                                  <span className="inline-flex items-center rounded-full bg-teal-100 dark:bg-teal-900/50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:text-teal-200">
+                                    Hub
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">Node</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {sortedRows.length > 200 && (
+                    <div className="px-3 py-2 text-xs text-slate-400 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
+                      Showing top 200 of {sortedRows.length} nodes — sort to see top ranked nodes.
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
     </div>

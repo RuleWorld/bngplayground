@@ -2,6 +2,12 @@ import type { Example } from '../types';
 import { EXAMPLES, MODEL_CATEGORIES } from '../src/constants';
 import { getManifest, getManifestSync, type ManifestEntry, type ModelManifest } from './modelLoader';
 import { getEnvString } from './envUtils';
+import {
+  formatPublishedModelDescription,
+  formatPublishedModelLabel,
+  isPublishedModelPath,
+  repairMojibake,
+} from '../src/utils/publishedModelLabels';
 
 export interface CatalogExample extends Example {
   path?: string;
@@ -70,8 +76,26 @@ function buildManifestIndex(manifest: ModelManifest): Map<string, ManifestEntry>
 }
 
 function mergeExample(base: Example, entry: ManifestEntry, categoryId?: string): CatalogExample {
+  const isPublished = categoryId === 'published-models' || (
+    !categoryId && isPublishedModelPath(entry.path) && entry.origin === 'published'
+  );
+  const labelInput = {
+    id: base.id,
+    name: base.name,
+    path: entry.path,
+    description: base.description,
+  };
+  const displayName = isPublished
+    ? formatPublishedModelLabel(labelInput)
+    : repairMojibake(base.name);
+  const displayDescription = isPublished
+    ? formatPublishedModelDescription(labelInput, displayName)
+    : repairMojibake(base.description);
+
   return {
     ...base,
+    name: displayName,
+    description: displayDescription,
     path: entry.path,
     origin: entry.origin,
     category: categoryId ?? entry.category ?? 'uncategorized',
@@ -99,7 +123,12 @@ function buildCategories(manifest: ModelManifest): CatalogCategory[] {
       const models = category.models
         .map((example) => {
           const entry = resolveManifestEntry(manifestIndex, example);
-          return entry ? mergeExample(example, entry, category.id) : null;
+          if (!entry) return null;
+          // Exclude Tutorials/* entries accidentally tagged as published-models
+          if (category.id === 'published-models' && !isPublishedModelPath(entry.path)) {
+            return null;
+          }
+          return mergeExample(example, entry, category.id);
         })
         .filter((example): example is CatalogExample => example !== null);
 

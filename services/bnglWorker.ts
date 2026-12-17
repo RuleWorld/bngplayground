@@ -216,12 +216,41 @@ const mapSolverOption = (
   sparse?: boolean,
 ): FinitePhaseOptions['solver'] => resolveSupportedFiniteSolver(solver, sparse);
 
+function evaluateSimpleNetRate(rateExpr: string, params: Record<string, number>): number {
+  const trimmed = rateExpr.trim();
+  const direct = Number(trimmed);
+  if (Number.isFinite(direct)) return direct;
+  if (Object.prototype.hasOwnProperty.call(params, trimmed) && Number.isFinite(params[trimmed])) {
+    return params[trimmed];
+  }
+  // Handle simple products/quotients like "2*kp1", "0.5*km1", "kp1/2", "k_on*factor"
+  const tokens = trimmed.split(/([*/])/).map((t) => t.trim()).filter(Boolean);
+  if (tokens.length >= 3 && tokens.length % 2 === 1) {
+    const resolveAtom = (tok: string): number => {
+      const n = Number(tok);
+      if (Number.isFinite(n)) return n;
+      if (Object.prototype.hasOwnProperty.call(params, tok) && Number.isFinite(params[tok])) return params[tok];
+      return Number.NaN;
+    };
+    let acc = resolveAtom(tokens[0]);
+    for (let i = 1; i < tokens.length && Number.isFinite(acc); i += 2) {
+      const op = tokens[i];
+      const rhs = resolveAtom(tokens[i + 1]);
+      if (!Number.isFinite(rhs)) { acc = Number.NaN; break; }
+      acc = op === '*' ? acc * rhs : (rhs !== 0 ? acc / rhs : Number.NaN);
+    }
+    if (Number.isFinite(acc)) return acc;
+  }
+  return 0;
+}
+
 function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGLModel {
   const lines = netText.split(/\r?\n/);
   let section: 'none' | 'species' | 'reactions' = 'none';
   const speciesNamesByIdx = new Map<number, string>();
   const species: BNGLModel['species'] = [];
   const reactions: NonNullable<BNGLModel['reactions']> = [];
+  const params = baseModel.parameters ?? {};
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -259,7 +288,7 @@ function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGL
         const reactantIds = parts[1].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const productIds = parts[2].split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
         const rate = parts.slice(3).join(' ');
-        const numericRate = Number(rate);
+        const numericRate = evaluateSimpleNetRate(rate, params);
         reactions.push({
           reactants: reactantIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),
           products: productIds.map((idx) => speciesNamesByIdx.get(idx) ?? `S${idx}`),

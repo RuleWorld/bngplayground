@@ -39,6 +39,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
   const [temporalResult, setTemporalResult] = useState<TemporalSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ min: number; max: number } | null>(null);
+  const [showAllChannels, setShowAllChannels] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const firingLog = results?.firingLog;
@@ -322,69 +323,93 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             );
           })()}
           {(() => {
-            const nRows = pianoRollData.reactionNames.size;
-            const rowAreaH = nRows * 40;
-            const tickAreaH = 30;
-            const totalH = Math.max(300, rowAreaH + tickAreaH + 16);
+            const allReactions = Array.from(pianoRollData.reactionNames.entries()).sort((a, b) => {
+              const countDiff = (pianoRollData.reactionTimes.get(b[0])?.length ?? 0) - (pianoRollData.reactionTimes.get(a[0])?.length ?? 0);
+              return countDiff !== 0 ? countDiff : a[0] - b[0];
+            });
+            const MAX_DEFAULT_ROWS = 25;
+            const visibleReactions = showAllChannels ? allReactions : allReactions.slice(0, MAX_DEFAULT_ROWS);
+            const nRows = visibleReactions.length;
+            const rowStride = 32;
+            const rowH = 26;
+            const rowAreaH = nRows * rowStride;
+            const tickAreaH = 34;
+            const totalH = Math.max(180, rowAreaH + tickAreaH + 16);
             const tFullMin = 0;
             const tFullMax = firingLog![firingLog!.length - 1]?.time || 1;
             const tMin = zoom ? zoom.min : tFullMin;
             const tMax = zoom ? zoom.max : tFullMax;
-            const reactions = Array.from(pianoRollData.reactionNames.entries()).sort((a, b) => a[0] - b[0]);
-            const axisY = rowAreaH + 15;
+            const axisY = rowAreaH + 12;
 
             return (
-              <svg
-                ref={svgRef}
-                width="100%"
-                height={totalH}
-                style={{ height: `${totalH}px` }}
-                viewBox={`0 0 1000 ${totalH}`}
-                className="bg-white dark:bg-slate-900 rounded"
-                role="img"
-                aria-label="Reaction firing piano roll visualization"
-              >
-                <line x1={100} y1={axisY} x2={970} y2={axisY} stroke="#cbd5e1" strokeWidth={1} />
-                {Array.from({ length: 11 }, (_, i) => {
-                  const x = 100 + (i / 10) * 870;
-                  const t = tMin + (i / 10) * (tMax - tMin);
-                  return (
-                    <g key={`grid-${i}`}>
-                      <line x1={x} y1={15} x2={x} y2={rowAreaH + 15} stroke="#e2e8f0" strokeWidth={0.5} />
-                      <text x={x} y={axisY + 14} textAnchor="middle" fontSize="11" fill="#64748b" fontWeight="500">
-                        {t.toPrecision(3)}
-                      </text>
-                    </g>
-                  );
-                })}
-                {reactions.map(([rxnIdx, name], row) => {
-                  const y = row * 40 + 15;
-                  const rowH = 34;
-                  const times = pianoRollData.reactionTimes.get(rxnIdx) || [];
-                  const color = CHART_COLORS[row % CHART_COLORS.length];
-                  return (
-                    <g key={`rxn-${rxnIdx}`}>
-                      <text x={95} y={y + rowH / 2 + 4} textAnchor="end" fontSize="11" fill="#334155" fontWeight="500">
-                        {name.length > 14 ? name.substring(0, 14) + '\u2026' : name}
-                      </text>
-                      <rect x={100} y={y} width={870} height={rowH} fill={row % 2 === 0 ? '#f8fafc' : '#f1f5f9'} opacity={0.6} rx={2} />
-                      <text x={975} y={y + rowH / 2 + 4} textAnchor="start" fontSize="9" fill="#94a3b8">
-                        {times.length.toLocaleString()}
-                      </text>
-                      {(times.length > 3000
-                        ? times.filter((_, i) => i % Math.ceil(times.length / 3000) === 0)
-                        : times
-                      ).filter((t) => t >= tMin && t <= tMax).map((t, i) => {
-                        const x = 100 + ((t - tMin) / Math.max(1e-12, tMax - tMin)) * 870;
-                        return (
-                          <line key={i} x1={x} y1={y + 2} x2={x} y2={y + rowH - 2} stroke={color} strokeWidth={1} opacity={0.75} />
-                        );
-                      })}
-                    </g>
-                  );
-                })}
-                <text x={500} y={axisY + 30} textAnchor="middle" fontSize="13" fontWeight="bold" fill="#0f172a">Time</text>
-              </svg>
+              <div className="space-y-2">
+                {allReactions.length > MAX_DEFAULT_ROWS && (
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>
+                      Showing {visibleReactions.length} of {allReactions.length} active channels (sorted by firing count)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllChannels((prev) => !prev)}
+                      className="text-primary hover:underline font-medium"
+                    >
+                      {showAllChannels ? `Show top ${MAX_DEFAULT_ROWS}` : `Show all ${allReactions.length}`}
+                    </button>
+                  </div>
+                )}
+                <div className="max-h-[460px] overflow-y-auto rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <svg
+                    ref={svgRef}
+                    width="100%"
+                    height={totalH}
+                    viewBox={`0 0 1000 ${totalH}`}
+                    preserveAspectRatio="xMinYMin meet"
+                    className="block w-full bg-white dark:bg-slate-900"
+                    role="img"
+                    aria-label="Reaction firing piano roll visualization"
+                  >
+                    <line x1={110} y1={axisY} x2={955} y2={axisY} stroke="#cbd5e1" strokeWidth={1} />
+                    {Array.from({ length: 11 }, (_, i) => {
+                      const x = 110 + (i / 10) * 845;
+                      const t = tMin + (i / 10) * (tMax - tMin);
+                      return (
+                        <g key={`grid-${i}`}>
+                          <line x1={x} y1={10} x2={x} y2={axisY} stroke="#e2e8f0" strokeWidth={0.5} />
+                          <text x={x} y={axisY + 14} textAnchor="middle" fontSize="11" fill="#64748b" fontWeight="500">
+                            {t.toPrecision(3)}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {visibleReactions.map(([rxnIdx, name], row) => {
+                      const y = row * rowStride + 10;
+                      const times = pianoRollData.reactionTimes.get(rxnIdx) || [];
+                      const color = CHART_COLORS[row % CHART_COLORS.length];
+                      return (
+                        <g key={`rxn-${rxnIdx}`}>
+                          <text x={104} y={y + rowH / 2 + 4} textAnchor="end" fontSize="11" fill="#475569" fontWeight="500">
+                            {name.length > 14 ? name.substring(0, 14) + '\u2026' : name}
+                          </text>
+                          <rect x={110} y={y} width={845} height={rowH} fill={row % 2 === 0 ? '#f8fafc' : '#f1f5f9'} opacity={0.75} rx={2} />
+                          <text x={962} y={y + rowH / 2 + 4} textAnchor="start" fontSize="10" fill="#64748b">
+                            {times.length.toLocaleString()}
+                          </text>
+                          {(times.length > 3000
+                            ? times.filter((_, i) => i % Math.ceil(times.length / 3000) === 0)
+                            : times
+                          ).filter((t) => t >= tMin && t <= tMax).map((t, i) => {
+                            const x = 110 + ((t - tMin) / Math.max(1e-12, tMax - tMin)) * 845;
+                            return (
+                              <line key={i} x1={x} y1={y + 2} x2={x} y2={y + rowH - 2} stroke={color} strokeWidth={1.25} opacity={0.8} />
+                            );
+                          })}
+                        </g>
+                      );
+                    })}
+                    <text x={532} y={axisY + 30} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#334155">Time</text>
+                  </svg>
+                </div>
+              </div>
             );
           })()}
         </Card>

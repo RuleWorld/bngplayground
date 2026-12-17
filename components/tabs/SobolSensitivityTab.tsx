@@ -54,8 +54,8 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
       const initial: typeof paramBounds = {};
       Object.entries(model.parameters).forEach(([name, value]) => {
         initial[name] = {
-          min: value * 0.1,
-          max: value * 10,
+          min: Number((value * 0.1).toPrecision(6)),
+          max: Number((value * 10).toPrecision(6)),
           active: true
         };
       });
@@ -266,7 +266,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>{progress.current}/{progress.total}</span>
+                  <span>{progress.total > 0 ? `${progress.current}/${progress.total}` : 'Running...'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -422,7 +422,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       cursor={{ fill: 'rgba(245, 158, 11, 0.05)' }}
                       contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.95)', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '11px', boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)' }}
                       itemStyle={{ fontWeight: 'bold' }}
-                      formatter={(v) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), 'Index']}
+                      formatter={(v, name) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), String(name ?? 'Index')]}
                     />
                     <Legend 
                       verticalAlign="top" 

@@ -7,6 +7,7 @@ import { exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
+import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
 import { getPinnedBng3Manifest } from './services/bng3Loader';
 import { exportToNetWithBng3 } from './services/exportNet';
 import { exportToSedMLWithBng3 } from './services/exportSedML';
@@ -124,6 +125,10 @@ function App() {
   const [editorMarkers, setEditorMarkers] = useState<EditorMarker[]>([]);
   const [loadedModelName, setLoadedModelName] = useState<string | null>(null);
   const [loadedModelId, setLoadedModelId] = useState<string | null>(null);
+  const loadedModelKeyRef = useRef<string>('untitled');
+  useEffect(() => {
+    loadedModelKeyRef.current = getVersionHistoryKey(loadedModelName ?? model?.name, loadedModelId);
+  }, [loadedModelName, loadedModelId, model?.name]);
   const [defaultCatalogModelId, setDefaultCatalogModelId] = useState<string | null>(null);
   const [editorResetKey, setEditorResetKey] = useState<number>(0);
 
@@ -317,6 +322,12 @@ function App() {
         ? 'Model parsed with validation issues. Review the warnings panel.'
         : 'Model parsed successfully!';
       lastParsedCodeRef.current = normalizeCode(source);
+      try {
+        const vhKey = getVersionHistoryKey(parsedModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+        recordModelSnapshot(vhKey, source, 'Parsed');
+      } catch {
+        // Non-fatal: version history snapshot failure must not block parsing
+      }
       setStatus({ type: statusType, message: `${baseMessage}${lintSummaryMessage}` });
       return parsedModel;
     } catch (error) {
@@ -372,8 +383,11 @@ function App() {
       return seedCount * Math.pow(Math.max(1, ruleCount), 1.5) * Math.max(1, molTypeCount);
     };
 
+    // Resolve effective method first (e.g. handle 'default' -> 'nf' if model has simulate_nf)
+    const effectiveMethod = resolveAutoMethod(targetModel, options.method);
+
     const complexity = estimateComplexity(targetModel);
-    if (complexity > 150) {
+    if (complexity > 150 && effectiveMethod !== 'nf') {
       const proceed = window.confirm(
         `⚠️ Large Model Detected\n\n` +
         `Complexity score: ${Math.round(complexity)}\n` +
@@ -402,8 +416,6 @@ function App() {
     simulationWarningRef.current = null;
     const executionModelSource = modelSourceOverride ?? codeRef.current;
 
-    // Resolve effective method (e.g. handle 'default' -> 'nf' if model has simulate_nf)
-    const effectiveMethod = resolveAutoMethod(targetModel, options.method);
     setCurrentMethod(effectiveMethod);
     const runOptions: SimulationOptions = {
       ...options,
@@ -428,6 +440,14 @@ function App() {
       if (!coordinator.owns(fullRunToken)) return;
       setResults(simResults);
       setCompletedModelSource(executionModelSource || null);
+      if (executionModelSource) {
+        try {
+          const vhKey = getVersionHistoryKey(targetModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+          recordModelSnapshot(vhKey, executionModelSource, `Simulated (${effectiveMethod.toUpperCase()})`);
+        } catch {
+          // Non-fatal
+        }
+      }
       const simulationWarning = simulationWarningRef.current;
       if (simulationWarning) {
         setStatus({ type: 'warning', message: `Simulation (${effectiveMethod}) completed with warning: ${simulationWarning}` });
@@ -1334,8 +1354,12 @@ function App() {
 
       <main role="main" aria-label="Main content" className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
         <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-4' : 'container mx-auto p-4 sm:p-6 lg:p-8'} flex min-h-full flex-col gap-6`}>
-          <div aria-live="polite" role="status" className="fixed top-20 right-8 z-50 w-full max-w-sm">
-            {status && <StatusMessage status={status} onClose={handleStatusClose} />}
+          <div aria-live="polite" role="status" className="fixed bottom-5 right-5 z-50 w-full max-w-sm pointer-events-none">
+            {status && (
+              <div className="pointer-events-auto shadow-lg">
+                <StatusMessage status={status} onClose={handleStatusClose} />
+              </div>
+            )}
           </div>
 
           <div className="flex flex-1 min-h-0 min-w-0 flex-row items-stretch gap-3" style={{ height: PANEL_MAX_HEIGHT }}>

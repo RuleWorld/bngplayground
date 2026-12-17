@@ -138,8 +138,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         name,
         mean: value,
         std: Math.abs(value) * 0.5 || 0.1,
-        min: Math.max(0, value * 0.1),
-        max: value * 10
+        min: Number(Math.max(0, value * 0.1).toPrecision(6)),
+        max: Number((value * 10).toPrecision(6))
       };
     });
     setPriors(initialPriors);

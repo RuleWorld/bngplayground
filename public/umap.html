@@ -32,11 +32,11 @@
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: 'Inter', system-ui, sans-serif; background: var(--bg-primary); color: var(--text-primary); overflow: hidden; transition: background 0.3s, color 0.3s; }
         #app { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
-        .header { background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; backdrop-filter: blur(10px); z-index: 100; transition: background 0.3s; }
-        .title { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
-        .subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
-        .controls { display: flex; gap: 12px; align-items: center; }
-        .search { background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 14px; color: var(--text-primary); width: 260px; font-size: 13px; transition: all 0.2s; }
+        .header { background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; backdrop-filter: blur(10px); z-index: 100; transition: background 0.3s; }
+        .title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 6px; color: var(--text-primary); white-space: nowrap; }
+        .subtitle { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+        .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-shrink: 0; }
+        .search { background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 10px; color: var(--text-primary); width: min(220px, 42vw); font-size: 12px; transition: all 0.2s; }
         .search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(20,184,166,0.2); }
         .btn { background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-primary); padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; transition: all 0.2s; }
         .btn:hover { background: rgba(20,184,166,0.15); }
@@ -52,7 +52,7 @@
         .loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bg-primary); }
         .spinner { width: 50px; height: 50px; border: 3px solid var(--border-color); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 20px; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        .legend { position: absolute; top: 80px; right: 20px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px; font-size: 11px; backdrop-filter: blur(10px); display: flex; flex-wrap: wrap; gap: 6px; max-width: 380px; transition: background 0.3s; }
+        .legend { position: absolute; top: 12px; right: 12px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 8px; font-size: 11px; backdrop-filter: blur(10px); display: flex; flex-wrap: wrap; gap: 4px; max-width: min(260px, 44vw); max-height: calc(100% - 68px); overflow-y: auto; z-index: 20; transition: background 0.3s; }
         .legend-item { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; border-radius: 5px; transition: all 0.15s; background: var(--bg-tertiary); border: 1px solid transparent; }
         .legend-item:hover { background: rgba(20,184,166,0.2); border-color: var(--accent); }
         .legend-item.active { background: rgba(20,184,166,0.3); border-color: var(--accent); }

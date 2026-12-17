@@ -295,61 +295,26 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         <div className="p-2 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs">{error}</div>
       )}
 
-      {/* min-height floors at content size so short viewports scroll the
-          container instead of crushing this row. */}
-      <div className="flex gap-4 flex-1">
-        {/* Dosing Schedule (left) */}
-        <Card className="w-56 shrink-0 p-3 overflow-auto">
-          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wide">
-            Dosing Schedule
-          </h3>
-          <div className="space-y-1 mb-3">
-            {DOSING_PRESETS.map(preset => (
-              <button key={preset.name} onClick={() => applyDosingPreset(preset)}
-                className="w-full text-left px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300">
-                {preset.name}
-              </button>
-            ))}
-          </div>
-          {route === 'iv_infusion' && (
-            <div className="mb-3">
-              <label htmlFor="pkpd-infusion-duration" className="text-xs text-slate-500 block mb-1">Infusion Duration (hr)</label>
-              <input id="pkpd-infusion-duration" type="number" value={infusionDuration} onChange={e => setInfusionDuration(Number(e.target.value))}
-                className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="0.1" />
-            </div>
-          )}
-          <div className="space-y-1">
-            <p className="text-xs text-slate-500">{dosingEvents.length} dose(s)</p>
-            {dosingEvents.slice(0, 10).map((ev, i) => (
-              <div key={i} className="text-xs bg-slate-50 dark:bg-slate-800 p-1 rounded flex justify-between">
-                <span>t={ev.time}h</span>
-                <span>{ev.amount}mg</span>
-              </div>
-            ))}
-            {dosingEvents.length > 10 && (
-              <p className="text-xs text-slate-400">...and {dosingEvents.length - 10} more</p>
-            )}
-          </div>
-        </Card>
-
-        {/* Concentration-Time Curve (center) */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <Card className="flex-1 p-3 min-h-[250px] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between mb-2 shrink-0">
+      {/* Responsive layout: full-width chart above Dosing+Metrics in split panes, 3-column on 2xl */}
+      <div className="flex flex-col 2xl:flex-row gap-4 flex-1 min-w-0">
+        {/* Concentration-Time Curve (primary) */}
+        <div className="order-1 2xl:order-2 flex-1 flex flex-col min-w-0">
+          <Card className="flex-1 p-3 min-h-[280px] flex flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
               <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Concentration-Time Curve
               </h3>
-              <div className="flex items-center gap-2">
-                {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
+              <div className="flex flex-wrap items-center gap-2">
+                {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-2.5 py-1 text-xs" />}
                 <button onClick={() => setLogScale(!logScale)}
-                  className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                  className="text-xs px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 shrink-0">
                   {logScale ? 'Semi-Log' : 'Linear'}
                 </button>
               </div>
             </div>
             {chartData.length > 0 ? (
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex-1 min-h-[160px]">
+                <div className="flex-1 min-h-[200px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ ...CHART_MARGIN, bottom: 35 }}>
                     <CartesianGrid {...CHART_GRID} />
@@ -398,52 +363,89 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
           </Card>
         </div>
 
-        {/* PK Metrics (right) */}
-        <Card className="w-48 shrink-0 p-3 overflow-auto">
-          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wide">
-            PK Metrics
-          </h3>
-          {pkMetrics ? (
-            <div className="space-y-2">
-              {([
-                ['Cmax', pkMetrics.Cmax, 'mg/L'],
-                ['Tmax', pkMetrics.Tmax, 'hr'],
-                ['AUC₀₋ₜ', pkMetrics.AUC_0_t, 'mg·hr/L'],
-                ['AUC₀₋∞', pkMetrics.AUC_0_inf, 'mg·hr/L'],
-                ['t½', pkMetrics.halfLife, 'hr'],
-                ['CL', pkMetrics.clearance, 'L/hr'],
-                ['Vss', pkMetrics.Vss, 'L'],
-                ['MRT', pkMetrics.MRT, 'hr'],
-              ] as [string, number, string][]).map(([label, value, unit]) => (
-                <div key={label} className="flex justify-between text-xs">
-                  <span className="text-slate-500">{label}</span>
-                  <span className="font-mono text-slate-700 dark:text-slate-200">
-                    {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-400">{unit}</span>
-                  </span>
-                </div>
+        {/* Dosing Schedule & PK Metrics */}
+        <div className="order-2 2xl:order-1 grid grid-cols-1 sm:grid-cols-2 2xl:contents gap-4">
+          {/* Dosing Schedule (left on 2xl) */}
+          <Card className="2xl:order-1 2xl:w-52 2xl:shrink-0 p-3 overflow-auto">
+            <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wide">
+              Dosing Schedule
+            </h3>
+            <div className="space-y-1 mb-3">
+              {DOSING_PRESETS.map(preset => (
+                <button key={preset.name} onClick={() => applyDosingPreset(preset)}
+                  className="w-full text-left px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300">
+                  {preset.name}
+                </button>
               ))}
             </div>
-          ) : (
-            <p className="text-xs text-slate-400">Run simulation to compute metrics.</p>
-          )}
-          <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
-            <h4 className="text-xs font-semibold text-slate-500 mb-1">Therapeutic Window</h4>
-            <div className="space-y-1">
-              <div className="flex items-center gap-1">
-                <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-400 w-10 shrink-0">Min:</label>
-                <input id="pkpd-therapeutic-min" type="number" placeholder="Cmin_eff"
-                  onChange={e => setTherapeuticMin(e.target.value ? Number(e.target.value) : null)}
-                  className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+            {route === 'iv_infusion' && (
+              <div className="mb-3">
+                <label htmlFor="pkpd-infusion-duration" className="text-xs text-slate-500 block mb-1">Infusion Duration (hr)</label>
+                <input id="pkpd-infusion-duration" type="number" value={infusionDuration} onChange={e => setInfusionDuration(Number(e.target.value))}
+                  className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="0.1" />
               </div>
-              <div className="flex items-center gap-1">
-                <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-400 w-10 shrink-0">Max:</label>
-                <input id="pkpd-therapeutic-max" type="number" placeholder="Cmax_tox"
-                  onChange={e => setTherapeuticMax(e.target.value ? Number(e.target.value) : null)}
-                  className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+            )}
+            <div className="space-y-1">
+              <p className="text-xs text-slate-500">{dosingEvents.length} dose(s)</p>
+              {dosingEvents.slice(0, 10).map((ev, i) => (
+                <div key={i} className="text-xs bg-slate-50 dark:bg-slate-800 p-1 rounded flex justify-between">
+                  <span>t={ev.time}h</span>
+                  <span>{ev.amount}mg</span>
+                </div>
+              ))}
+              {dosingEvents.length > 10 && (
+                <p className="text-xs text-slate-400">...and {dosingEvents.length - 10} more</p>
+              )}
+            </div>
+          </Card>
+
+          {/* PK Metrics (right on 2xl) */}
+          <Card className="2xl:order-3 2xl:w-52 2xl:shrink-0 p-3 overflow-auto">
+            <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wide">
+              PK Metrics
+            </h3>
+            {pkMetrics ? (
+              <div className="space-y-2">
+                {([
+                  ['Cmax', pkMetrics.Cmax, 'mg/L'],
+                  ['Tmax', pkMetrics.Tmax, 'hr'],
+                  ['AUC₀₋ₜ', pkMetrics.AUC_0_t, 'mg·hr/L'],
+                  ['AUC₀₋∞', pkMetrics.AUC_0_inf, 'mg·hr/L'],
+                  ['t½', pkMetrics.halfLife, 'hr'],
+                  ['CL', pkMetrics.clearance, 'L/hr'],
+                  ['Vss', pkMetrics.Vss, 'L'],
+                  ['MRT', pkMetrics.MRT, 'hr'],
+                ] as [string, number, string][]).map(([label, value, unit]) => (
+                  <div key={label} className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="text-slate-500 shrink-0">{label}</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-200 text-right truncate">
+                      {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-400">{unit}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">Run simulation to compute metrics.</p>
+            )}
+            <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
+              <h4 className="text-xs font-semibold text-slate-500 mb-1">Therapeutic Window</h4>
+              <div className="space-y-1">
+                <div className="flex items-center gap-1">
+                  <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-400 w-10 shrink-0">Min:</label>
+                  <input id="pkpd-therapeutic-min" type="number" placeholder="Cmin_eff"
+                    onChange={e => setTherapeuticMin(e.target.value ? Number(e.target.value) : null)}
+                    className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+                </div>
+                <div className="flex items-center gap-1">
+                  <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-400 w-10 shrink-0">Max:</label>
+                  <input id="pkpd-therapeutic-max" type="number" placeholder="Cmax_tox"
+                    onChange={e => setTherapeuticMax(e.target.value ? Number(e.target.value) : null)}
+                    className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+                </div>
               </div>
             </div>
-          </div>
-        </Card>
+          </Card>
+        </div>
       </div>
     </div>
   );

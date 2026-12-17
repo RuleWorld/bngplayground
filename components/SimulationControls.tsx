@@ -143,14 +143,22 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       updatePosition();
       window.addEventListener('scroll', updatePosition, true);
       window.addEventListener('resize', updatePosition);
+      const observer = typeof ResizeObserver !== 'undefined' && popoverRef.current
+        ? new ResizeObserver(() => updatePosition())
+        : null;
+      if (observer && popoverRef.current) {
+        observer.observe(popoverRef.current);
+      }
       return () => {
         window.removeEventListener('scroll', updatePosition, true);
         window.removeEventListener('resize', updatePosition);
+        observer?.disconnect();
       };
     }
-  }, [showOptions, updatePosition]);
+  }, [showOptions, method, updatePosition]);
 
   useEffect(() => {
+    if (!showOptions) return;
     const handleClickOutside = (event: MouseEvent) => {
       const isOutsideTrigger = optionsRef.current && !optionsRef.current.contains(event.target as Node);
       const isOutsidePopover = popoverRef.current && !popoverRef.current.contains(event.target as Node);
@@ -159,11 +167,18 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         setShowOptions(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowOptions(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [showOptions]);
 
   const handleRun = () => {
     const fallbackOptions = model ? getSimulationOptionsFromParsedModel(model, method) : { method, t_end: 100, n_steps: 100 } as SimulationOptions;

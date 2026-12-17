@@ -11,18 +11,80 @@ import { fetchBioModelsSbml } from '../services/bioModelsImport';
 import { loadModelCatalog, type CatalogCategory, type CatalogExample } from '../services/modelCatalog';
 
 // Helper to convert model names to Title Case
-// Handles special acronyms like MAPK, EGFR, etc.
-const toTitleCase = (str: string): string => {
-  // List of known acronyms that should stay uppercase
-  const acronyms = ['mapk', 'egfr', 'akt', 'tlbr', 'blbr', 'bcr', 'tcr', 'fceri', 'nfkb', 'tnf', 'dna', 'rna', 'ode', 'ssa', 'pde'];
+// Handles special acronyms like MAPK, EGFR, AMPK, SIR, etc.
+const ACRONYMS: Record<string, string> = {
+  mapk: 'MAPK',
+  egfr: 'EGFR',
+  egfrviii: 'EGFRvIII',
+  akt: 'AKT',
+  tlbr: 'TLBR',
+  blbr: 'BLBR',
+  bcr: 'BCR',
+  tcr: 'TCR',
+  fceri: 'FcεRI',
+  nfkb: 'NF-κB',
+  tnf: 'TNF',
+  dna: 'DNA',
+  rna: 'RNA',
+  mrna: 'mRNA',
+  ode: 'ODE',
+  ssa: 'SSA',
+  pde: 'PDE',
+  ampk: 'AMPK',
+  bmp: 'BMP',
+  nfat: 'NFAT',
+  vegf: 'VEGF',
+  sir: 'SIR',
+  seir: 'SEIR',
+  igf1r: 'IGF1R',
+  jak: 'JAK',
+  stat: 'STAT',
+  erk: 'ERK',
+  hiv: 'HIV',
+  covid: 'COVID',
+  raf: 'RAF',
+  rafi: 'RAFi',
+  jnk: 'JNK',
+  camkii: 'CaMKII',
+  pkpd: 'PK/PD',
+  sbml: 'SBML',
+  bngl: 'BNGL',
+  nfsim: 'NFsim',
+  cvode: 'CVODE',
+  lna: 'LNA',
+  fim: 'FIM',
+  crnt: 'CRNT',
+  mek: 'MEK',
+  pi3k: 'PI3K',
+  mtor: 'mTOR',
+  zap: 'ZAP',
+  zap70: 'ZAP-70',
+  msa: 'MSA',
+  msas: 'MSAs',
+  nyc: 'NYC',
+  gpcr: 'GPCR',
+  atp: 'ATP',
+  camp: 'cAMP',
+  il6: 'IL-6',
+  il10: 'IL-10',
+  tlr4: 'TLR4',
+  cd40: 'CD40',
+  bcl2: 'Bcl-2',
+  nf: 'NF',
+  gtp: 'GTP',
+  gtpase: 'GTPase',
+};
 
+const toTitleCase = (str: string): string => {
   return str.split(' ').map(word => {
     const lowerWord = word.toLowerCase();
-    // Check if it's a known acronym
-    if (acronyms.includes(lowerWord)) {
-      return word.toUpperCase();
+    if (ACRONYMS[lowerWord]) {
+      return ACRONYMS[lowerWord];
     }
-    // Otherwise capitalize first letter
+    // Preserve words that already contain internal uppercase (e.g. "FcεRI", "CaMKII", "Salazar-Cavazos")
+    if (/[A-Z]/.test(word.slice(1))) {
+      return word;
+    }
     return word.charAt(0).toUpperCase() + word.slice(1);
   }).join(' ');
 };
@@ -261,7 +323,7 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                   <p className="text-slate-500 dark:text-slate-400 col-span-full text-center">Loading RuleHub models...</p>
                 )}
                 {displayedExamples.length > 0 ? displayedExamples.map(example => (
-                  <Card key={example.id} className="flex flex-col">
+                  <Card key={example.id} className="flex flex-col min-w-0 overflow-hidden">
                     <div className="flex items-center justify-between">
                       {focusedExample === example.id ? (
                         <div className="text-xs text-primary">Focused</div>
@@ -269,12 +331,19 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                         <div className="text-xs text-slate-500 dark:text-slate-400">&nbsp;</div>
                       )}
                     </div>
-                    <div className="flex-grow">
-                      <h3 className="font-semibold text-slate-800 dark:text-slate-100">{toTitleCase(example.name)}</h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">{example.description}</p>
-                      <div className="flex flex-wrap gap-1 mt-2">
+                    <div className="flex-grow min-w-0">
+                      <h3
+                        className="font-semibold text-slate-800 dark:text-slate-100 break-words [overflow-wrap:anywhere]"
+                        title={toTitleCase(example.name)}
+                      >
+                        {toTitleCase(example.name)}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 break-words [overflow-wrap:anywhere]">
+                        {example.description}
+                      </p>
+                      <div className="flex flex-wrap gap-1 mt-2 min-w-0">
                         {example.tags?.filter(tag => tag.length >= 3).slice(0, 3).map(tag => (
-                          <span key={tag} className="px-2 py-0.5 text-xs bg-primary-100 dark:bg-primary-900/50 text-primary-800 dark:text-primary-300 rounded-full">
+                          <span key={tag} className="max-w-full truncate px-2 py-0.5 text-xs bg-primary-100 dark:bg-primary-900/50 text-primary-800 dark:text-primary-300 rounded-full">
                             {tag}
                           </span>
                         ))}

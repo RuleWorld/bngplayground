@@ -45,23 +45,41 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     numConservationLaws: number;
   } | null>(null);
   const [bng3IntegratedFlux, setBng3IntegratedFlux] = useState<number[] | null>(null);
+  const [fetchedReactions, setFetchedReactions] = useState<NonNullable<BNGLModel['reactions']> | null>(null);
 
   useEffect(() => {
     const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
     if (!model || !source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
       setBng3Crnt(null);
       setBng3IntegratedFlux(null);
+      setFetchedReactions(null);
       return;
     }
     let cancelled = false;
     void Promise.all([
       bnglService.analyze('crnt', { bnglSource: source }),
       bnglService.analyze('flux', { bnglSource: source }),
-    ]).then(([crntRes, fluxRes]) => {
+    ]).then(async ([crntRes, fluxRes]) => {
       if (cancelled) return;
       setBng3Crnt(crntRes.result as unknown as typeof bng3Crnt);
       const fluxes = (fluxRes.result as { integratedReactionFlux?: number[] })?.integratedReactionFlux;
-      setBng3IntegratedFlux(Array.isArray(fluxes) ? fluxes : null);
+      const fluxList = Array.isArray(fluxes) ? fluxes : null;
+      setBng3IntegratedFlux(fluxList);
+
+      // Ensure concrete expanded reactions match the BNG3 flux array length
+      const existingLen = results?.expandedReactions?.length ?? model.reactions?.length ?? 0;
+      if (fluxList && fluxList.length > existingLen && typeof bnglService?.getPreparedNetwork === 'function') {
+        try {
+          const prepared = await bnglService.getPreparedNetwork(undefined, {
+            description: 'Load expanded reactions for flux analysis',
+          });
+          if (!cancelled && Array.isArray(prepared.reactions) && prepared.reactions.length > 0) {
+            setFetchedReactions(prepared.reactions);
+          }
+        } catch {
+          // Keep existing reactions fallback
+        }
+      }
     }).catch(() => {
       if (!cancelled) {
         setBng3Crnt(null);
@@ -71,7 +89,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     return () => {
       cancelled = true;
     };
-  }, [model, modelSource]);
+  }, [model, modelSource, results?.expandedReactions?.length]);
 
   useEffect(() => {
     setSelectedTimeIndex(Math.max(0, (results?.data.length ?? 1) - 1));
@@ -92,7 +110,11 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
 
   const fluxData = useMemo<FluxData[]>(() => {
     if (!bng3IntegratedFlux || bng3IntegratedFlux.length === 0) return [];
-    const reactions = results?.expandedReactions ?? model?.reactions ?? [];
+    const reactions =
+      (fetchedReactions && fetchedReactions.length >= bng3IntegratedFlux.length ? fetchedReactions : null)
+      ?? (results?.expandedReactions && results.expandedReactions.length > 0 ? results.expandedReactions : null)
+      ?? model?.reactions
+      ?? [];
     return bng3IntegratedFlux
       .map((fluxVal, index): FluxData => {
         const rxn = reactions[index];
@@ -116,7 +138,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
         };
       })
       .sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
-  }, [bng3IntegratedFlux, model, results, selectedSpecies]);
+  }, [bng3IntegratedFlux, fetchedReactions, model, results, selectedSpecies]);
 
   const topFluxes = useMemo(() => {
     return fluxData.slice(0, topN);

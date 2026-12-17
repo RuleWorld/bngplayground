@@ -917,7 +917,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             <VersionHistoryTab
               model={model}
               bnglCode={bnglCode || ''}
-              onCodeChange={(code: string) => onLoadModel?.(code, 'Loaded Version', '')}
+              onCodeChange={(code: string) => onLoadModel?.(code, model?.name || 'Loaded Version', '')}
               results={results}
               onSimulate={onSimulate}
               isSimulating={isSimulating}
