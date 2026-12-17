@@ -1,7 +1,7 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { z } from 'zod';
 import { createToolResult, parseArgs } from '../services/engine.js';
-import { analyzeResiduals } from '@bngplayground/engine';
+import { analyzeResiduals } from '../../../../services/analysis/AnalyzeResiduals.ts';
 import { structureError } from '../services/errors.js';
 import { bng3NodeSimulate } from '../bng3NodeClient.js';
 

@@ -1,5 +1,5 @@
 import type { BNGLModel } from '../../types';
-import { analyzePreparedModelUpdate, updatePreparedModel } from '@bngplayground/engine';
+import { analyzePreparedModelUpdate, updatePreparedModel } from '../bngl/preparedModel';
 
 /** Whole-token check retained for callers that need identifier matching. */
 export function expressionReferencesAny(expr: string, names: Set<string>): boolean {

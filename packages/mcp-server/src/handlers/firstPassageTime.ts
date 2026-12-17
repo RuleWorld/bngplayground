@@ -1,4 +1,4 @@
-import { computeFirstPassageTimes } from '@bngplayground/engine';
+import { computeFirstPassageTimes } from '../../../../services/analysis/FirstPassageTime.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { firstPassageTimeArgsSchema } from '../schemas/index.js';
 import {
@@ -7,7 +7,7 @@ import {
     parseModelOrThrow,
 } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { bng3NodeSimulate } from '../bng3NodeClient.js';
+import { bng3NodeOpenSession, bng3NodeSimulate } from '../bng3NodeClient.js';
 
 /**
  * first_passage_time
@@ -70,6 +70,14 @@ export async function handleFirstPassageTime(args: ToolArgs): Promise<ToolResult
                 new Error('n_trajectories > 500 not supported by this handler (serial SSA). ' +
                           'Split the request or use the UI-side worker-pool path.'),
             ));
+        }
+
+        const sessionCheck = await bng3NodeOpenSession(parsedArgs.code);
+        if (!sessionCheck.ok) {
+            const errMsg = sessionCheck.error?.message
+                ?? sessionCheck.diagnostics?.map((d) => d.message).join('; ')
+                ?? 'Syntax or model parse error';
+            throw new Error(`BNGL parse failed: ${errMsg}`);
         }
 
         const model = parseModelOrThrow(parsedArgs.code);

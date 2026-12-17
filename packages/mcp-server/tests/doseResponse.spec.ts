@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleDoseResponse } from '../src/handlers/doseResponse.js';
-import * as engine from '@bngplayground/engine';
+import * as bng3Client from '../src/bng3NodeClient.js';
 
-vi.mock('@bngplayground/engine', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@bngplayground/engine')>();
+vi.mock('../src/bng3NodeClient.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/bng3NodeClient.js')>();
   return {
     ...original,
-    computeDoseResponse: vi.fn(original.computeDoseResponse),
-    computeDoseResponseBySimulation: vi.fn(original.computeDoseResponseBySimulation),
+    bng3NodeParameterScan: vi.fn(original.bng3NodeParameterScan),
+    bng3NodeSimulate: vi.fn(original.bng3NodeSimulate),
   };
 });
 
@@ -158,20 +158,12 @@ describe('dose_response handler', () => {
         expect(body.error).toMatch(/must be a non-empty string/i);
     });
 
-    it('returns structured error when both root-finding and fallback simulation fail to produce points', async () => {
-        const spyRootfind = vi.mocked(engine.computeDoseResponse);
-        const spySim = vi.mocked(engine.computeDoseResponseBySimulation);
+    it('returns structured error when both scan and fallback simulation fail to produce points', async () => {
+        const spyScan = vi.mocked(bng3Client.bng3NodeParameterScan);
+        const spySim = vi.mocked(bng3Client.bng3NodeSimulate);
 
-        spyRootfind.mockResolvedValueOnce({
-            inputParameter: 'L_total',
-            failedDoses: [],
-            curves: [{ observable: 'Bound', doses: [], responses: [] }],
-        } as unknown as Awaited<ReturnType<typeof engine.computeDoseResponse>>);
-
-        spySim.mockResolvedValueOnce({
-            failedDoses: [],
-            curves: [{ observable: 'Bound', doses: [], responses: [] }],
-        });
+        spyScan.mockRejectedValueOnce(new Error('Steady-state scan failed'));
+        spySim.mockRejectedValue(new Error('Simulation failed'));
 
         const result = await handleDoseResponse({
             code: SATURATION_MODEL,
@@ -179,9 +171,12 @@ describe('dose_response handler', () => {
             input_min: 0.1,
             input_max: 10,
             observables: ['Bound'],
+            n_points: 3,
         });
 
+        spySim.mockReset();
+
         const body = JSON.parse(result.content[0].text);
-        expect(body.error).toMatch(/both steady-state root-finding and fallback simulation failed to converge/i);
+        expect(body.error).toMatch(/failed to converge/i);
     });
 });

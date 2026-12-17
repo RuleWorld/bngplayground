@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import type { SimulationOptions, SimulationResults } from '../../types';
-import type { SpatialSimulationResult } from '@bngplayground/engine';
+import type { SpatialSimulationResult } from '../../services/resultsExport';
 import {
   buildResultExport,
   createSimulationResultsExportDescriptor,

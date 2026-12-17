@@ -2,7 +2,7 @@ import {
     analyzeReactionInformation,
     compareCausalGraphs,
     buildStructuralEdges,
-} from '@bngplayground/engine';
+} from '../../../../services/analysis/ReactionInformationTheory.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { reactionInformationFlowArgsSchema } from '../schemas/index.js';
 import {
@@ -54,7 +54,9 @@ export async function handleReactionInformationFlow(args: ToolArgs): Promise<Too
                 new Error('Model has no reactions. Cannot analyze reaction information flow.'),
             ));
         }
-        const expanded = parsedArgs.compare_structural_graph ? await expandModel(model) : model;
+        const expanded = parsedArgs.compare_structural_graph
+            ? await expandModel(model, parsedArgs.code)
+            : model;
         const reactions = expanded.reactions ?? [];
 
         const simResult = await bng3NodeSimulate(parsedArgs.code, {

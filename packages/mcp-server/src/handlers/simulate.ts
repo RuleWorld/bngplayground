@@ -71,10 +71,10 @@ export async function handleSimulate(args: ToolArgs, signal?: AbortSignal): Prom
             ...(includeSpeciesData && simResult.speciesData ? { speciesData: simResult.speciesData } : {}),
             ...(simResult.terminalState ? { terminalState: simResult.terminalState } : {}),
             provenance: simResult.provenance,
-            ...(simResult.warnings.length > 0 ? { warnings: simResult.warnings } : {}),
+            ...(Array.isArray(simResult.warnings) && simResult.warnings.length > 0 ? { warnings: simResult.warnings } : {}),
         };
 
-        if (simResult.truncated || !simResult.reachedRequestedEnd) {
+        if (simResult.truncated || simResult.reachedRequestedEnd === false) {
             const lastRow = payload.data.at(-1);
             return createToolErrorResult({
                 success: false,

@@ -1,4 +1,5 @@
-import { BNGLParser, type SpeciesGraph } from '@bngplayground/engine';
+import { BNGLParser } from '../bngl/core/BNGLParser';
+import type { SpeciesGraph } from '../bngl/core/SpeciesGraph';
 import type {
   VisualizationComponent,
   VisualizationMolecule,

@@ -1106,6 +1106,19 @@ export async function bng3NodeExportText(
   }
 }
 
+export async function bng3NodeOpenSession(bnglSource: string): Promise<SessionOpenResponse> {
+  const client = await getBng3NodeClient('bng3_finite');
+  const openResp = client.call<SessionOpenResponse>({
+    op: 'session_open',
+    bngl_source: bnglSource,
+    source_name: 'mcp.bngl',
+  }).response;
+  if (openResp.session_handle) {
+    client.releaseHandle(openResp.session_handle);
+  }
+  return openResp;
+}
+
 export async function bng3NodeValidate(bnglSource: string): Promise<SessionValidateResponse> {
   const client = await getBng3NodeClient('bng3_finite');
   const openResp = client.call<SessionOpenResponse>({

@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { projectedNM } from '@bngplayground/engine';
+import { projectedNM } from '../../services/analysis/optimization/projectedNM';
 
 // ---------------------------------------------------------------------------
 // Standard test functions

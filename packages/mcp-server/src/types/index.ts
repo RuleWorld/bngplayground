@@ -1,6 +1,6 @@
 import {
     BNGLParser
-} from '@bngplayground/engine';
+} from '../../../../services/bngl/core/BNGLParser.ts';
 
 export type ToolArgs = Record<string, unknown> | undefined;
 
@@ -13,7 +13,8 @@ export type ToolResult<T> = {
     isError?: boolean;
 };
 
-export type { ContactNode, ContactEdge, ContactMap, ValidationMessage, ValidateModelResult } from '@bngplayground/engine';
+export type { ContactNode, ContactEdge, ContactMap } from '../../../../services/bngl/ContactMapBuilder.ts';
+export type { ValidationMessage, ValidateModelResult } from '../../../../services/bngl/ValidateModel.ts';
 
 export type ParameterScanResult = {
     mode: '1d' | '2d';

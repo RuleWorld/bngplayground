@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSymbolicODESystem } from '@bngplayground/engine';
+import { buildSymbolicODESystem } from '../services/bngl/symbolic/SymbolicODE';
 import type { BNGLReaction } from '../types';
 import { symbolicODEToXPP } from '../services/exportODE';
 

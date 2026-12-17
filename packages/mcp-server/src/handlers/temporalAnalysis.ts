@@ -2,8 +2,11 @@ import { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { createToolResult, parseArgs } from '../services/engine.js';
 import { temporalAnalysisArgsSchema } from '../schemas/index.js';
 import { structureError } from '../services/errors.js';
-import { analyzeReactionInformation, summarizeTemporalAnalysis } from '@bngplayground/engine';
-import type { TemporalAnalysisSummary } from '@bngplayground/engine';
+import {
+  analyzeReactionInformation,
+  summarizeTemporalAnalysis,
+  type TemporalAnalysisSummary,
+} from '../../../../services/analysis/ReactionInformationTheory.ts';
 import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleTemporalAnalysis(args: ToolArgs): Promise<ToolResult<TemporalAnalysisSummary | MCPErrorResult>> {

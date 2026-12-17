@@ -7,7 +7,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useTheme } from '../../hooks/useTheme';
-import { profileLikelihood, ProfileLikelihoodResult } from '@bngplayground/engine';
+import { profileLikelihood, ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';

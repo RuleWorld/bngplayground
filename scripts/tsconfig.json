@@ -4,9 +4,7 @@
     "noEmit": true,
     "baseUrl": "..",
     "paths": {
-      "@/*": ["./*"],
-      "@bngplayground/engine": ["packages/engine/src/index.ts"],
-      "@bngplayground/engine/*": ["packages/engine/src/*"]
+      "@/*": ["./*"]
     }
   },
   "include": [

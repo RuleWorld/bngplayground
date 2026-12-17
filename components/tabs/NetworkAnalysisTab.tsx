@@ -16,7 +16,7 @@ import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import type { BNGLModel, IgraphAnalysisResult, NetworkAnalysisPayload } from '../../types';
-import { buildGraphPayload } from '../../services/igraphNetworkAnalysis';
+import { buildGraphPayload } from '../../services/networkGraphPayload';
 import { bnglService } from '../../services/bnglService';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
@@ -239,6 +239,9 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
           }
         }
         payload = buildGraphPayload(sourceModel, graphType);
+      }
+      if (!payload) {
+        throw new Error('Unable to build network graph payload for the current model.');
       }
       const analysisResult = await bnglService.analyseNetwork(payload, {
         timeoutMs: 60_000,

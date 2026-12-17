@@ -1,18 +1,31 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { z } from 'zod';
 import { checkPhaseHandoffArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs, parseModelOrThrow, expandModel } from '../services/engine.js';
-import { findConservationLaws } from '@bngplayground/engine';
-import { bng3NodeSimulate } from '../bng3NodeClient.js';
+import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';
+import { bng3NodeAnalyze, bng3NodeSimulate } from '../bng3NodeClient.js';
 import { structureError } from '../services/errors.js';
 
 type CheckPhaseHandoffArgs = z.infer<typeof checkPhaseHandoffArgsSchema>;
+
+interface ConservationLawEntry {
+    expression?: string;
+    conservedTotal?: number;
+    weights?: number[];
+    terms?: Array<{ species: string; coefficient: number }>;
+    coefficients?: number[];
+    speciesNames?: string[];
+    description?: string;
+}
+
+interface ConservationLawsAnalysisResult extends Record<string, unknown> {
+    speciesNames?: string[];
+    laws?: ConservationLawEntry[];
+}
 
 export async function handleCheckPhaseHandoff(args: ToolArgs): Promise<ToolResult<any>> {
     try {
         const parsedArgs = parseArgs('check_phase_handoff', checkPhaseHandoffArgsSchema, args) as CheckPhaseHandoffArgs;
         const model = parseModelOrThrow(parsedArgs.code);
-        const expandedModel = await expandModel(model);
 
         if (!(parsedArgs.parameter in model.parameters)) {
             throw new Error(`Unknown parameter '${parsedArgs.parameter}'. Available parameters: ${Object.keys(model.parameters).join(', ') || '(none)'}`);
@@ -36,7 +49,7 @@ export async function handleCheckPhaseHandoff(args: ToolArgs): Promise<ToolResul
 
         const speciesNames = phase1Result.terminalState?.species_names
             ?? phase1Result.speciesHeaders
-            ?? expandedModel.species.map((s) => s.name);
+            ?? model.species.map((s) => s.name);
         const phase1Concs = phase1Result.terminalState?.species_concentrations;
         const lastPhase1Species = phase1Result.speciesData?.at(-1) ?? {};
         const phase1SpeciesState: Record<string, number> = {};
@@ -46,16 +59,14 @@ export async function handleCheckPhaseHandoff(args: ToolArgs): Promise<ToolResul
                 : Number(lastPhase1Species[name] ?? 0);
         });
 
-        const y0 = new Float64Array(speciesNames.length);
-        for (let i = 0; i < speciesNames.length; i++) {
-            y0[i] = phase1SpeciesState[speciesNames[i]] ?? 0;
-        }
-        const reactions = (expandedModel as any).reactions ?? [];
-        let conservationAnalysis: any = null;
+        let conservationAnalysis: ConservationLawsAnalysisResult | null = null;
         try {
-            conservationAnalysis = findConservationLaws(reactions, speciesNames.length, y0, speciesNames);
+            conservationAnalysis = await bng3NodeAnalyze<ConservationLawsAnalysisResult>(
+                'conservation_laws',
+                parsedArgs.code,
+            );
         } catch {
-            // Conservation analysis may fail for some models
+            // Conservation analysis may fail or be unsupported for some models
         }
 
         const phase2Result = await bng3NodeSimulate(parsedArgs.code, {
@@ -86,16 +97,33 @@ export async function handleCheckPhaseHandoff(args: ToolArgs): Promise<ToolResul
         }> = [];
 
         if (conservationAnalysis?.laws && conservationAnalysis.laws.length > 0) {
+            const globalLawSpecies = conservationAnalysis.speciesNames ?? speciesNames;
             for (const law of conservationAnalysis.laws) {
                 let phase1Total = 0;
                 let phase2Total = 0;
-                for (let i = 0; i < law.coefficients.length; i++) {
-                    if (Math.abs(law.coefficients[i]) > 1e-12) {
-                        const spName = speciesNames[i];
-                        phase1Total += law.coefficients[i] * (phase1SpeciesState[spName] ?? 0);
-                        phase2Total += law.coefficients[i] * (phase2SpeciesState[spName] ?? 0);
+                let nonzeroCount = 0;
+
+                if (Array.isArray(law.terms) && law.terms.length > 0) {
+                    for (const term of law.terms) {
+                        if (Math.abs(term.coefficient) > 1e-12) {
+                            nonzeroCount += 1;
+                            phase1Total += term.coefficient * (phase1SpeciesState[term.species] ?? 0);
+                            phase2Total += term.coefficient * (phase2SpeciesState[term.species] ?? 0);
+                        }
+                    }
+                } else {
+                    const coeffs = law.weights ?? law.coefficients ?? [];
+                    const lawSpecies = law.speciesNames ?? globalLawSpecies;
+                    for (let i = 0; i < coeffs.length; i++) {
+                        if (Math.abs(coeffs[i]) > 1e-12) {
+                            nonzeroCount += 1;
+                            const spName = lawSpecies[i];
+                            phase1Total += coeffs[i] * (phase1SpeciesState[spName] ?? 0);
+                            phase2Total += coeffs[i] * (phase2SpeciesState[spName] ?? 0);
+                        }
                     }
                 }
+
                 const discontinuity = Math.abs(phase1Total - phase2Total);
                 const scale = Math.max(1e-9, Math.abs(phase1Total), Math.abs(phase2Total));
                 const normalizedDiscontinuity = discontinuity / scale;
@@ -104,7 +132,7 @@ export async function handleCheckPhaseHandoff(args: ToolArgs): Promise<ToolResul
                         normalizedDiscontinuity > 0.5 ? 'high' :
                         normalizedDiscontinuity > 0.1 ? 'medium' : 'low';
                     conservationViolations.push({
-                        law: law.description ?? `Conservation law involving ${law.coefficients.filter((c: number) => Math.abs(c) > 1e-12).length} species`,
+                        law: law.expression ?? law.description ?? `Conservation law involving ${nonzeroCount} species`,
                         phase1Total,
                         phase2Total,
                         discontinuity,

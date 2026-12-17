@@ -14,9 +14,6 @@ export default defineConfig({
   plugins: [react(), viteSingleFile()],
   resolve: {
     alias: {
-      // Reused graph components need a small parser/XML subset. Point their
-      // package import at an explicit bridge instead of bundling the simulator.
-      '@bngplayground/engine': resolve(appsDir, 'src/engineBridge.ts'),
       '@': repositoryRoot,
       fs: resolve(repositoryRoot, 'src/shims/fs-shim.js'),
     },

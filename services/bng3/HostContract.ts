@@ -531,7 +531,9 @@ export type Bng3AnalysisKind =
   | 'profile_likelihood'
   | 'abc_smc'
   | 'sobol'
-  | 'temporal_it';
+  | 'temporal_it'
+  | 'conservation_laws'
+  | 'stiffness';
 
 export interface AnalyzeRequest {
   op: 'analyze';

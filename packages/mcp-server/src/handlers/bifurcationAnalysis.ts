@@ -1,4 +1,4 @@
-import type { RunBifurcationAnalysisResult } from '@bngplayground/engine';
+import type { RunBifurcationAnalysisResult } from '../../../../types/engine.ts';
 import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { bifurcationAnalysisArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';

@@ -17,11 +17,11 @@ export interface BuildServerOptions {
 }
 
 const SERVER_INSTRUCTIONS = [
-  'BioNetGen/RuleWorld MCP server.',
+  'BioNetGen/RuleWorld MCP server (powered by BNG3 WebAssembly).',
   'Use parse_bngl to inspect supplied BNGL and validate_model to check semantic and engine compatibility.',
-  'Use direct BNGL authoring and edit_model for deterministic edits; compose_model is legacy/full-profile only.',
+  'Use direct BNGL authoring and edit_model for deterministic edits.',
   'Use search_models for RuleHub discovery, then read the returned rulehub://model/{id} resource for exact BNGL and provenance.',
-  'Stable profile names are the supported contract. The full profile exposes legacy compatibility aliases.',
+  'Stable profile names are the supported contract. Retired legacy tools are documented in docs/MCP_MIGRATION_v1.md.',
 ].join(' ');
 
 export function resolveToolProfile(value: string | undefined = process.env.BNG_MCP_PROFILE): ToolProfile {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { computeObservableValue, parseObservablePattern } from '../packages/engine/src/utils/dynamicObservable';
+import { computeObservableValue, parseObservablePattern } from '../services/bngl/dynamicObservable';
 import { evaluateExpression } from '../components/ExpressionInputPanel';
-import { SpeciesGraph } from '../packages/engine/src/services/graph/core/SpeciesGraph';
+import { SpeciesGraph } from '../services/bngl/core/SpeciesGraph';
 
 describe('Dynamic Observable Pattern Matching', () => {
   const speciesGraphs = new Map<string, SpeciesGraph>();

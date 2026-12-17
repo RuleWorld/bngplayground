@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeDynamicObservable, validateObservablePattern } from '../packages/engine/src/utils/dynamicObservable';
+import { computeDynamicObservable, validateObservablePattern } from '../services/bngl/dynamicObservable';
 import { SimulationResults } from '../types';
 
 describe('Dynamic Observable Category - Comprehensive Testing', () => {

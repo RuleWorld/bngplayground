@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from 'vitest';
-import { roundForInput, computeDefaultBounds, generateRange, validateScanSettings, DEFAULT_ZERO_DELTA, formatNumber } from '@bngplayground/engine';
+import { roundForInput, computeDefaultBounds, generateRange, validateScanSettings, DEFAULT_ZERO_DELTA, formatNumber } from '../../services/analysis/ParameterScan';
 
 describe('ParameterScan Analysis Service', () => {
 

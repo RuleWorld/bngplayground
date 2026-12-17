@@ -9,7 +9,7 @@ import {
   bnglToExportWithBng3,
   runFiniteActionsWithBng3,
 } from '../services/bng3Loader';
-import { computeLNATimeCourse, fitParameters } from '@bngplayground/engine';
+import { fitParameters } from '../services/analysis/paramFitter';
 import { parseBNGL } from '../services/parseBNGL';
 
 const BIRTH_DEATH_BNGL = `begin model
@@ -137,19 +137,14 @@ describe('Independent Scientific Verification: BNG3 Analyses & Interchange Expor
     expect(lnaBd.result.variances[0]).toBeCloseTo(20, 3);
     expect(lnaBd.result.fanoFactors[0]).toBeCloseTo(1.0, 4);
 
-    // Also verify time_course engine LNA relaxes to exact variance=20 from deterministic initial condition
+    // Also verify time_course BNG3 LNA relaxes to exact variance=20 from deterministic initial condition
     const bdParsed = parseBNGL(BIRTH_DEATH_BNGL);
-    const tc = computeLNATimeCourse({
-      model: bdParsed,
-      species: [{ name: 'X()', initialConcentration: 20, isConstant: false }],
-      reactions: [
-        { reactants: [], products: ['X()'], rate: '10', rateConstant: 10 },
-        { reactants: ['X()'], products: [], rate: '0.5', rateConstant: 0.5 },
-      ],
-      t_end: 15,
-      n_steps: 150,
+    const tc = await analyzeWithBng3<{ timePoints: number[]; variances: number[][] }>({
+      analysis: 'lna',
+      bnglSource: BIRTH_DEATH_BNGL,
+      options: { time_course: true, t_end: 15, n_steps: 150, volume: 1 },
     });
-    expect(tc.variances.at(-1)![0]).toBeCloseTo(20, 2);
+    expect(tc.result.variances.at(-1)![0]).toBeCloseTo(20, 2);
     expect(bdParsed.observables.length).toBe(1);
 
     // Heterodimerization: compare BNG3 LNA variance vs 400-run BNG3 SSA ensemble

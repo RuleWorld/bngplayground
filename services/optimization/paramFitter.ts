@@ -23,9 +23,9 @@ import type {
     FitResult,
     ParamBounds,
     ExperimentalDataPoint,
-    RegularizationConfig,
-} from '@bngplayground/engine';
-import { fitParameters as engineFitParameters } from '@bngplayground/engine';
+} from '../analysis/paramFitter';
+import type { RegularizationConfig } from '../analysis/regularization';
+import { fitParameters as engineFitParameters } from '../analysis/paramFitter';
 
 // Re-export engine types so consumers of this file don't need two import paths.
 export type { FitAlgorithm, FitProgress, FitResult, ParamBounds, ExperimentalDataPoint };

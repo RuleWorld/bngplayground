@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { sbplx } from '@bngplayground/engine';
+import { sbplx } from '../../services/analysis/optimization/sbplx';
 
 // ---------------------------------------------------------------------------
 // Standard test functions

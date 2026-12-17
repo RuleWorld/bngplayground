@@ -1,4 +1,4 @@
-import { normInv } from '@bngplayground/engine';
+import { normInv } from '../bngl/mathUtils';
 
 // Inverse standard normal CDF approximation (Acklam's method)
 

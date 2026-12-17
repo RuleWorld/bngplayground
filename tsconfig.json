@@ -28,12 +28,6 @@
       "@/*": [
         "./*"
       ],
-      "@bngplayground/engine": [
-        "packages/engine/src/index.ts"
-      ],
-      "@bngplayground/engine/*": [
-        "packages/engine/src/*"
-      ],
       "@bngplayground/rulehub": [
         "packages/rulehub/src/index.ts"
       ],
@@ -58,24 +52,23 @@
     "node_modules",
     "dist",
     "build",
-    "wasm-sundials",
     "bionetgen_python",
     "bionetgen_repo",
     "old",
     "scripts",
     "temp_diag",
     "debug_cbngl_simple2.ts",
-    "src/parser/generated",
-    "src/wasm",
-    "nfsim",
-    "wasm-nfsim/build_ems",
     "artifacts",
     "tests/**",
     "changes/**",
+    "tools/validation/benchmark_vs_bng2.ts",
+    "tools/validation/compare_bng2.ts",
+    "tools/validation/compare_networks.ts",
     "tools/validation/complete_benchmark.ts",
     "tools/validation/full_benchmark.ts",
     "tools/validation/full_ode_benchmark.ts",
     "tools/validation/generate_refs.ts",
+    "tools/validation/verify_all.ts",
     "tools/validation/verify_models.ts"
   ]
 }

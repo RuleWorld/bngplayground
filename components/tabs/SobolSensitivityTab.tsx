@@ -5,7 +5,7 @@ import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
-import { sobolSensitivity, SobolResult } from '@bngplayground/engine';
+import { sobolSensitivity, SobolResult } from '../../services/analysis/SobolSensitivity';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { formatValue } from '../../src/utils/formatValue';

@@ -1,7 +1,7 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { createToolResult } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { compareModels } from '@bngplayground/engine';
+import { compareModels } from '../../../../services/bngl/MultiModelComparator.ts';
 import { bng3NodeSimulate } from '../bng3NodeClient.js';
 
 export async function handleCompareModels(args: ToolArgs): Promise<ToolResult<any>> {
