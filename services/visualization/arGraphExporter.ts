@@ -1,5 +1,5 @@
 import type { AtomRuleGraph } from '../../types/visualization';
-import { escapeXml } from '@bngplayground/engine';
+import { escapeXml } from '../bngl/xmlUtils';
 
 export interface ExportArGraphOptions {
   /**

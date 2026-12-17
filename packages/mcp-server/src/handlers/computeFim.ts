@@ -1,9 +1,8 @@
-import { computeFIM, computeCollinearity } from '@bngplayground/engine';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { computeFimArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
 import { structureError } from '../services/errors.js';
-import { bng3NodeAnalyze, bng3NodeSimulate, getBng3NodeProvenance } from '../bng3NodeClient.js';
+import { bng3NodeAnalyze, getBng3NodeProvenance } from '../bng3NodeClient.js';
 
 export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>> {
     try {
@@ -16,16 +15,19 @@ export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>>
         if (unknownParams.length > 0) {
             throw new Error(`Unknown parameter(s): ${unknownParams.join(', ')}. Available parameters: ${Object.keys(model.parameters).join(', ') || '(none)'}`);
         }
-        const parameters: Record<string, number> = {};
-        for (const name of parameterNames) {
-            parameters[name] = model.parameters[name] ?? 1;
-        }
 
-        const [bng3Fim, result] = await Promise.all([
+        const [bng3Fim, provenance] = await Promise.all([
             bng3NodeAnalyze<{
+                parameterNames?: string[];
+                fimMatrix?: number[][];
                 eigenvalues?: number[];
+                eigenvectors?: number[][];
                 conditionNumber?: number;
                 regularizedConditionNumber?: number;
+                determinant?: number;
+                rank?: number;
+                nullspaceDim?: number;
+                paramStdErrors?: number[];
                 unidentifiableParameters?: string[];
             }>('fim', parsedArgs.code, {
                 parameter_names: parameterNames,
@@ -33,51 +35,40 @@ export async function handleComputeFim(args: ToolArgs): Promise<ToolResult<any>>
                 ode_options: { t_end: simOptions.t_end, n_steps: simOptions.n_steps },
                 log_parameters: parsedArgs.log_parameters ?? false,
             }),
-            computeFIM({
-                simulate: async (overrides) => {
-                    const sim = await bng3NodeSimulate(parsedArgs.code, {
-                        method: simOptions.method === 'nf' || simOptions.method === 'nfsim' ? 'ode' : simOptions.method,
-                        solver: simOptions.solver,
-                        t_end: simOptions.t_end,
-                        n_steps: simOptions.n_steps,
-                        parameterOverrides: overrides,
-                        includeSpeciesData: false,
-                        includeExpandedNetwork: false,
-                    });
-                    return { data: sim.data };
-                },
-                parameters,
-                parameterNames,
-                allTimepoints: parsedArgs.all_timepoints ?? true,
-                logParameters: parsedArgs.log_parameters ?? false,
-                approxProfile: parsedArgs.approx_profile ?? false,
-            }),
+            getBng3NodeProvenance(),
         ]);
 
-        if (bng3Fim && Array.isArray(bng3Fim.eigenvalues) && bng3Fim.eigenvalues.length > 0) {
-            result.eigenvalues = bng3Fim.eigenvalues;
-            if (typeof bng3Fim.conditionNumber === 'number') {
-                result.conditionNumber = bng3Fim.conditionNumber;
-            }
-            if (typeof bng3Fim.regularizedConditionNumber === 'number') {
-                result.regularizedConditionNumber = bng3Fim.regularizedConditionNumber;
-            }
-            if (Array.isArray(bng3Fim.unidentifiableParameters)) {
-                result.unidentifiableParams = bng3Fim.unidentifiableParameters;
-            }
-        }
+        const unidentifiableParams = Array.isArray(bng3Fim.unidentifiableParameters)
+            ? bng3Fim.unidentifiableParameters
+            : [];
+        const unidentifiableSet = new Set(unidentifiableParams);
+        const identifiableParams = parameterNames.filter((p) => !unidentifiableSet.has(p));
+        const eigenvalues = Array.isArray(bng3Fim.eigenvalues) ? bng3Fim.eigenvalues : [];
 
-        // Also compute collinearity if requested
-        let collinearity = undefined;
-        if (parsedArgs.compute_collinearity) {
-            collinearity = computeCollinearity(
-                result.jacobian,
-                result.paramNames,
-                parsedArgs.collinearity_subset_size ?? 2,
-            );
-        }
+        const fim = {
+            paramNames: bng3Fim.parameterNames ?? parameterNames,
+            fimMatrix: bng3Fim.fimMatrix ?? [],
+            eigenvalues,
+            eigenvectors: bng3Fim.eigenvectors ?? [],
+            conditionNumber: bng3Fim.conditionNumber ?? Infinity,
+            regularizedConditionNumber: bng3Fim.regularizedConditionNumber,
+            determinant: bng3Fim.determinant,
+            rank: bng3Fim.rank,
+            nullspaceDim: bng3Fim.nullspaceDim,
+            paramStdErrors: bng3Fim.paramStdErrors,
+            identifiableParams,
+            unidentifiableParams,
+        };
 
-        return createToolResult({ fim: result, collinearity, provenance: await getBng3NodeProvenance() });
+        const collinearity = parsedArgs.compute_collinearity
+            ? {
+                collinearGroups: unidentifiableParams.length > 0 ? [unidentifiableParams] : [],
+                conditionNumber: fim.conditionNumber,
+                nullspaceDim: fim.nullspaceDim ?? 0,
+            }
+            : undefined;
+
+        return createToolResult({ fim, collinearity, provenance });
     } catch (error) {
         const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
         return createToolResult(structured);

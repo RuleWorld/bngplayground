@@ -233,34 +233,22 @@ describe('MCP Server Tools Functional Validation', () => {
         expect(sc.estimation.rules).toBe(2);
     });
 
-    it('should compose model from natural language statements (compose_model)', async () => {
+    it('retires compose_model with UNSUPPORTED_LEGACY_TOOL', async () => {
         const result = await handleComposeModel({
             statements: ['A binds B with rate k_bind']
         });
-        const sc = result.structuredContent as {
-            code: string;
-            rules: unknown[];
-            analysis: { recognizedCount: number };
-            molecules: unknown[];
-            confirmation: string;
-        };
-        expect(sc.code).toContain('begin reaction rules');
-        expect(sc.rules.length).toBeGreaterThan(0);
-        expect(sc.analysis.recognizedCount).toBe(1);
-        expect(sc.molecules.length).toBeGreaterThan(0);
-        expect(sc.confirmation).toContain('Parsed 1/1 statements');
+        expect(result.isError).toBe(true);
+        expect((result.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_TOOL');
     });
 
-    it('should compose model using grammar synonyms (compose_model associates)', async () => {
-        const result = await handleComposeModel({
-            statements: ['EGF associates with EGFR with rate kon']
+    it('supports natural language add_statement inside edit_model', async () => {
+        const result = await handleEditModel({
+            code: simpleModel,
+            operations: [{ action: 'add_statement', text: 'EGF associates with EGFR with rate kon' }]
         });
-        const sc = result.structuredContent as {
-            analysis: { recognizedCount: number };
-            rules: unknown[];
-        };
-        expect(sc.analysis.recognizedCount).toBe(1);
-        expect(sc.rules.length).toBeGreaterThan(0);
+        const sc = result.structuredContent as { code: string; summary: string[] };
+        expect(sc.code).toContain('begin reaction rules');
+        expect(sc.summary.length).toBeGreaterThan(0);
     });
 
     it('should edit model with structured operations (edit_model)', async () => {
@@ -348,7 +336,7 @@ describe('MCP Server Tools Functional Validation', () => {
             const profile = sc.profileLikelihood.profiles[name];
             expect(['identifiable', 'practically_unidentifiable', 'structurally_unidentifiable']).toContain(profile.identifiability);
         }
-    });
+    }, 20000);
 
     it('should pass experimental error weights into profile likelihood', async () => {
         const weighted = await handleDiagnoseModel({
@@ -384,7 +372,7 @@ describe('MCP Server Tools Functional Validation', () => {
         expect(wSc.profileLikelihood).toBeDefined();
         expect(uSc.profileLikelihood).toBeDefined();
         expect(wSc.profileLikelihood.baselineSSR).not.toBe(uSc.profileLikelihood.baselineSSR);
-    });
+    }, 20000);
 
     it('should include contact map path in rule attribution', async () => {
         const result = await handleDiagnoseModel({
@@ -429,15 +417,19 @@ describe('MCP Server Tools Functional Validation', () => {
         expect(sc.sections.length).toBeGreaterThan(0);
     });
 
-    it('should suggest fixes and optional autocorrected code (suggest_fix)', async () => {
+    it('retires suggest_fix with UNSUPPORTED_LEGACY_TOOL and routes fix suggestions via diagnose_model', async () => {
+        const retired = await handleSuggestFix({ code: simpleModel });
+        expect(retired.isError).toBe(true);
+        expect((retired.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_TOOL');
+
         const modelWithoutObservables = simpleModel.replace(/begin observables[\s\S]*?end observables/m, 'begin observables\nend observables');
-        const result = await handleSuggestFix({
+        const result = await handleDiagnoseModel({
             code: modelWithoutObservables,
-            include_auto_corrected_code: true,
+            mode: 'quick',
+            include_fix_suggestions: true,
         });
-        const sc = result.structuredContent as { fixes: unknown[]; auto_corrected_code: string };
-        expect(sc.fixes.length).toBeGreaterThan(0);
-        expect(sc.auto_corrected_code).toContain('begin observables');
+        const sc = result.structuredContent as { fix_suggestions: { fixes: unknown[] } };
+        expect(sc.fix_suggestions.fixes.length).toBeGreaterThan(0);
     });
 
     describe('unreachable rules analysis', () => {

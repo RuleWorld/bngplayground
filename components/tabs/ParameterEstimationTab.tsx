@@ -17,7 +17,7 @@ import { fitParameters, FitAlgorithm } from '../../services/optimization/paramFi
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import { formatValue } from '../../src/utils/formatValue';
-import { parsePEtab, parsePEtabCombined } from '@bngplayground/engine';
+import { parsePEtab, parsePEtabCombined } from '../../services/bngl/petabImport';
 import { toggleSetMember } from '../../services/collections';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';

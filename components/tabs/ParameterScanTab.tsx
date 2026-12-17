@@ -13,13 +13,13 @@ import HeatmapChart from '../HeatmapChart';
 
 
 // reusable helpers for parameter scanning logic and formatting
+import { findSeedSpeciesForParameter } from '../../services/bngl/preparedModel';
 import {
   roundForInput,
   computeDefaultBounds,
   generateRange,
   formatNumber,
-  findSeedSpeciesForParameter,
-} from '@bngplayground/engine';
+} from '../../services/analysis/ParameterScan';
 import { TimeSeriesChart, TimeSeriesSeries } from '../charts/TimeSeriesChart';
 import { toggleSetMember } from '../../services/collections';
 import { ResultsExportControl } from '../ResultsExportDialog';

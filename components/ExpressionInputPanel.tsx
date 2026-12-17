@@ -2,9 +2,9 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { CHART_COLORS } from '../src/utils/chartColors';
-import { validateObservablePattern } from '@bngplayground/engine';
-import { BNGLParser } from '@bngplayground/engine';
-import { isSafeObjectKey } from '@bngplayground/engine';
+import { validateObservablePattern } from '../services/bngl/dynamicObservable';
+import { BNGLParser } from '../services/bngl/core/BNGLParser';
+import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 
 export interface CustomExpression {
   id: string;

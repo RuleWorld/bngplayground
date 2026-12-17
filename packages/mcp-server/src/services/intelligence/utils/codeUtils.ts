@@ -1,4 +1,4 @@
-import { normalizeWhitespace, escapeRegExp } from '@bngplayground/engine';
+import { normalizeWhitespace, escapeRegExp } from '../../../../../../services/bngl/stringUtils.ts';
 export function ensureBlock(code: string, blockName: string): string {
     const begin = `begin ${blockName}`;
     const end = `end ${blockName}`;

@@ -14,18 +14,13 @@ import type {
 } from '../types';
 
 import {
-  generateExpandedNetwork as generateExpandedNetworkService,
-  simulate,
   resolveCompartmentVolumes,
   requiresCompartmentResolution,
-  getCacheSizes as getEvaluatorCacheSizes,
-  loadEvaluator,
-  parseBNGLWithANTLR,
-  CVODESolver
-} from '@bngplayground/engine';
+} from './bngl/CompartmentResolver';
+import { parseBNGL as parseBnglModel } from './parseBNGL';
 import { tsAnalyseGraph } from './tsNetworkAnalysis';
 import { isRecord } from './workerHandlers/guards';
-import { applyParameterOverrides, canReuseExpandedNetworkForOverrides } from './workerHandlers/applyParameterOverrides';
+import { applyParameterOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
 import { assertSupportedSolver, resolveSupportedFiniteSolver } from './legacySolverGuard';
@@ -54,19 +49,6 @@ import {
   type SessionTextExportFormat,
   type SessionUpdateAction,
 } from './bng3Loader';
-
-// Wire up the CVODE factory with a lazy dynamic import so:
-//   1. The worker doesn't crash at init time — a static import of the Emscripten CJS file
-//      fails immediately in an ESM worker because the file has no top-level ES exports
-//      until our appended `export default` is processed by Vite's CJS→ESM transform.
-//   2. Vite emits cvode_loader.js as a separate chunk instead of inlining the entire
-//      ~1 MB WASM-glue file into the worker bundle.
-//
-// NOTE: return the *constructor function* (not the result of calling it) so that
-// ODESolver.init() can invoke it with { locateFile } options that redirect the
-// .wasm fetch from services/cvode_loader.wasm → /bngplayground/cvode.wasm.
-CVODESolver.cvodeModuleFactory = () =>
-  import('./cvode_loader.js').then((m: any) => m.default ?? m);
 
 const ctx: DedicatedWorkerGlobalScope = typeof self !== 'undefined'
   ? (self as unknown as DedicatedWorkerGlobalScope)
@@ -567,24 +549,14 @@ if (typeof ctx.addEventListener === 'function') {
 
 // Re-export getCacheSizes or proxy it
 export function getCacheSizes() {
-  return getEvaluatorCacheSizes();
+  return {};
 }
 
 async function parseBNGL(jobId: number, bnglCode: string): Promise<BNGLModel> {
   ensureNotCancelled(jobId);
   workerVerboseLog('[Worker-Debug] parseBNGL called for job', jobId);
 
-  // 1. Parse via ANTLR best-effort model recovery (preserves recoverable legacy inputs)
-  const parseResult = parseBNGLWithANTLR(bnglCode);
-  if (!parseResult.model) {
-    const errorMsg = parseResult.errors.map(e => `Line ${e.line}:${e.column}: ${e.message}`).join('\n');
-    throw new Error(`BNGL parse error:\n${errorMsg}`);
-  }
-  if (!parseResult.success) {
-    const errorMsg = parseResult.errors.map(e => `Line ${e.line}:${e.column}: ${e.message}`).join('\n');
-    console.warn(`[Worker] ANTLR parse reported recoverable errors; continuing with best-effort model:\n${errorMsg}`);
-  }
-  const model = parseResult.model;
+  const model = parseBnglModel(bnglCode);
 
   // 2. Resolve compartmental volumes if needed
   const resolved = requiresCompartmentResolution(model)
@@ -809,76 +781,11 @@ if (typeof ctx.addEventListener === 'function') {
           const isNF = effectiveMethod === 'nf';
           const bnglSource = extractBnglSource(p, model, cachedModelId);
 
-          // Pure NFsim keeps compact source; legacy TS expansion is skipped whenever
-          // original BNGL source is present (BNG3 owns parsing, network gen, and simulation).
-          const canReuseCachedTopology = !hasParameterOverrides || (
-            !!parameterOverrides && canReuseExpandedNetworkForOverrides(cachedSourceModel ?? model, parameterOverrides)
-          );
-          if (!bnglSource && cachedModelId !== undefined && cachedSourceModel && (!isNF || hasMixedMethods)) {
-            const expanded = touchExpandedCachedModel(cachedModelId);
-            const reusable = expanded && canReuseCachedTopology;
-            if (expanded && reusable) {
-              model = hasParameterOverrides
-                ? applyParameterOverrides(expanded, parameterOverrides!)
-                : expanded;
-            }
-          }
-
-          // Auto-generate a rule model only for synthetic in-memory models lacking original BNGL source.
-          const hasRules = !!(model.reactionRules && model.reactionRules.length > 0);
-          const hasReactions = !!(model.reactions && model.reactions.length > 0);
-
           const VERBOSE_BNGL_WORKER_DEBUG = false; // enable for extra bngl worker debug
           if (VERBOSE_BNGL_WORKER_DEBUG) {
             workerVerboseLog(
               `[Worker Debug] Resolved method: ${effectiveMethod}, isNF=${isNF}, hasMixedMethods=${hasMixedMethods}, hasSource=${Boolean(bnglSource)}`
             );
-          }
-
-          if (!bnglSource && hasRules && !hasReactions && !isNF) {
-            workerVerboseLog('[Worker] Auto-generating network from reaction rules...');
-            workerVerboseLog('[Worker] Model parameters:', model.parameters);
-            workerVerboseLog('[Worker] Model reactionRules:', model.reactionRules.map((r, i) => `${i}: ${r.rate}`));
-            try {
-              // Ensure evaluator is loaded for network generation
-              // CRITICAL: We MUST load the evaluator - the fallback returns zeros for all expressions
-              await loadEvaluator();
-
-              // When a worker first sees a safe numerical override, expand
-              // the original source once, cache that baseline topology, then
-              // apply the override. Otherwise every sweep point would expand
-              // independently because the first request arrived with edits.
-              const cacheBaselineTopology = cachedModelId !== undefined
-                && cachedSourceModel !== undefined
-                && canReuseCachedTopology;
-              const expansionInput: BNGLModel = cacheBaselineTopology && cachedSourceModel
-                ? cachedSourceModel
-                : model;
-              const expandedModel = await generateExpandedNetworkService(
-                expansionInput,
-                () => ensureNotCancelled(id),
-                (p) => safePostMessage({ id, type: 'generate_network_progress', payload: p })
-              );
-              // Cache the baseline expansion. Later rate and seed amount changes
-              // are applied to this worker-owned network; compartment changes
-              // still require a fresh expansion for updated volume scaling.
-              if (cacheBaselineTopology
-                && cachedModelId !== undefined
-                && cachedSourceModel !== undefined
-                && (expandedModel.reactions?.length ?? 0) > 0
-                && cachedModels.get(cachedModelId) === cachedSourceModel) {
-                cacheExpandedModel(cachedModelId, expandedModel);
-              }
-              model = hasParameterOverrides && cacheBaselineTopology
-                ? applyParameterOverrides(expandedModel, parameterOverrides!)
-                : expandedModel;
-              workerVerboseLog(
-                `[Worker] Network auto-generation complete: ${model.species.length} species, ${model.reactions?.length ?? 0} reactions`
-              );
-            } catch (genError) {
-              console.error('[Worker] Network auto-generation failed:', genError);
-              throw new Error(`Network generation failed: ${genError instanceof Error ? genError.message : String(genError)}`, { cause: genError });
-            }
           }
 
           // Delegate to appropriate simulator
@@ -1017,22 +924,9 @@ if (typeof ctx.addEventListener === 'function') {
               return finiteResults;
             }
 
-            if (hasMixedMethods) {
-              workerVerboseLog('[Worker] Using mixed-method simulation workflow');
-              return await simulate(id, model, options, {
-                checkCancelled: () => ensureNotCancelled(id),
-                postMessage: (msg) => forwardWorkerNotification(id, msg as Record<string, unknown>)
-              });
-            }
-
-            workerVerboseLog(
-              `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`
+            throw new Error(
+              'Simulation requires original BNGL source for BNG3 WASM execution; legacy TS simulation fallback has been removed.',
             );
-            if (!model || !options) throw new Error('Model or options missing during simulate');
-            return await simulate(id, model, options, {
-              checkCancelled: () => ensureNotCancelled(id),
-              postMessage: (msg) => forwardWorkerNotification(id, msg as Record<string, unknown>)
-            });
           })();
 
           if (sharedOutput) {
@@ -1179,19 +1073,22 @@ if (typeof ctx.addEventListener === 'function') {
         const overrides = isRecord(request.parameterOverrides)
           ? request.parameterOverrides as Record<string, number>
           : undefined;
-        const canReuse = !overrides || Object.keys(overrides).length === 0 || canReuseExpandedNetworkForOverrides(source, overrides);
-        const expanded = canReuse ? touchExpandedCachedModel(request.modelId) : undefined;
-        let prepared = expanded
-          ? (overrides && Object.keys(overrides).length > 0 ? applyParameterOverrides(expanded, overrides) : expanded)
-          : (overrides && Object.keys(overrides).length > 0 ? applyParameterOverrides(source, overrides) : source);
+        const bnglSource = extractBnglSource(request, source, request.modelId);
+        let prepared = overrides && Object.keys(overrides).length > 0
+          ? applyParameterOverrides(source, overrides)
+          : source;
         if ((prepared.reactionRules?.length ?? 0) > 0 && (prepared.reactions?.length ?? 0) === 0) {
-          await loadEvaluator();
-          prepared = await generateExpandedNetworkService(
-            prepared,
-            () => ensureNotCancelled(id),
-            (progress) => safePostMessage({ id, type: 'generate_network_progress', payload: progress }),
-          );
-          if (canReuse && (prepared.reactions?.length ?? 0) > 0) cacheExpandedModel(request.modelId, prepared);
+          if (!bnglSource) {
+            throw new Error('get_prepared_network requires original BNGL source for BNG3 WASM expansion.');
+          }
+          const netText = await exportTextWithBng3({
+            bnglSource,
+            sourceName: source.name ?? 'inline.bngl',
+            format: 'net',
+            generateNetwork: true,
+          });
+          prepared = parseGeneratedNetIntoModel(prepared, netText);
+          cacheExpandedModel(request.modelId, prepared);
         }
         safePostMessage({ id, type: 'get_prepared_network_success', payload: prepared } satisfies WorkerResponse);
       } catch (error) {
@@ -1473,9 +1370,6 @@ if (typeof ctx.addEventListener === 'function') {
       if (!jobEntry) return; // Should not happen
       (async () => {
         try {
-          // Initialize evaluator for functional rates
-          await loadEvaluator();
-
           if (!payload || typeof payload !== 'object') {
             throw new Error('Generate network payload missing');
           }
@@ -1578,15 +1472,9 @@ if (typeof ctx.addEventListener === 'function') {
             return;
           }
 
-          const generatedModel = await generateExpandedNetworkService(
-            modelWithOptions,
-            () => ensureNotCancelled(id),
-            (p) => safePostMessage({ id, type: 'generate_network_progress', payload: p })
+          throw new Error(
+            'Network generation requires original BNGL source for BNG3 WASM execution; legacy TS expansion has been removed.',
           );
-
-
-          const response: WorkerResponse = { id, type: 'generate_network_success', payload: generatedModel };
-          safePostMessage(response);
         } catch (error) {
           console.error('[Worker] Generate network error for job', id, error);
           const response: WorkerResponse = { id, type: 'generate_network_error', payload: serializeError(error) };

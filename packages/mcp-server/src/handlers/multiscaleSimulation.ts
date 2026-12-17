@@ -1,34 +1,14 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { createToolResult } from '../services/engine.js';
-import { structureError } from '../services/errors.js';
+import { createToolErrorResult } from '../services/engine.js';
 
-export async function handleMultiscaleSimulation(args: ToolArgs): Promise<ToolResult<any>> {
-  const parsedArgs = (args ?? {}) as any;
-  try {
-    const engine = await import('@bngplayground/engine') as any;
-
-    const config = engine.parseMultiscaleModel(parsedArgs.definition);
-    if (parsedArgs.max_cells) config.maxCells = parsedArgs.max_cells;
-
-    const result = await engine.multiscaleSimulation(config, (_fraction: number) => {
-      // Progress tracking
+export async function handleMultiscaleSimulation(_args: ToolArgs): Promise<ToolResult<any>> {
+    return createToolErrorResult({
+        code: 'UNSUPPORTED_LEGACY_TOOL',
+        tool: 'multiscale_simulation',
+        error: 'The legacy "multiscale_simulation" tool has been retired in BNG3 PR-P5.',
+        diagnosis: 'Experimental TypeScript agent/extracellular multiscale simulation was retired in the BNG3 cutover.',
+        recovery: 'Use "simulate" for compartmental ODE/SSA/NFsim models. See docs/MCP_MIGRATION_v1.md.',
+        severity: 'fatal',
+        relatedTools: ['simulate'],
     });
-
-    const finalSnapshot = result.snapshots[result.snapshots.length - 1];
-    const finalCounts = finalSnapshot?.populationCounts || {};
-
-    return createToolResult({
-      populationSummary: result.populationTimeSeries,
-      finalCellCount: finalCounts,
-      totalCells: Object.values(finalCounts).reduce((a: number, b) => a + Number(b), 0),
-      meanObservables: finalSnapshot?.meanObservables || {},
-      nSnapshots: result.snapshots.length,
-      lineageSize: result.cellLineage.length,
-      technical: `Simulated ${config.cellTypes.length} cell type(s) for ${config.tEnd}s. Final population: ${Object.values(finalCounts).reduce((a: number, b) => a + Number(b), 0)} cells.`,
-      biological: `Population dynamics: ${Object.entries(finalCounts).map(([type, count]) => `${type}: ${count}`).join(', ')}.`,
-      strategic: 'Multi-scale models bridge intracellular BNGL models with cell-population dynamics — essential for tumor growth, immune response, and tissue-level phenomena.',
-    });
-  } catch (error: any) {
-    return createToolResult(structureError(error instanceof Error ? error : new Error(String(error), { cause: error })));
-  }
 }

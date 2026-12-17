@@ -111,20 +111,20 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
           },
         });
       }
-      const engine = await import('@bngplayground/engine');
-      if (engine.analyzeReactionInformation) {
+      const { analyzeReactionInformation, compareCausalGraphs } = await import('../../services/analysis/ReactionInformationTheory');
+      if (analyzeReactionInformation) {
         const reactionsList = results?.expandedReactions || model?.reactions || [];
         const nReactions = reactionsList.length > 0
           ? reactionsList.length
           : Math.max(...firingLog.map(e => e.reactionIndex), -1) + 1;
 
-        const result = engine.analyzeReactionInformation({
+        const result = analyzeReactionInformation({
           firingLog,
           nReactions,
         });
         setItResult(result);
 
-        if (engine.compareCausalGraphs) {
+        if (compareCausalGraphs) {
           const structuralEdges: Array<{ source: number; target: number }> = [];
           for (let i = 0; i < reactionsList.length; i++) {
             const productsI = new Set(reactionsList[i].products ?? []);
@@ -138,7 +138,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
             }
           }
 
-          const comparison = engine.compareCausalGraphs(
+          const comparison = compareCausalGraphs(
             result.empiricalCausalGraph,
             structuralEdges,
           );

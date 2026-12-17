@@ -1,18 +1,21 @@
-import { BNGLModel, generateSedML, SedMLExportOptions } from '@bngplayground/engine';
+import type { BNGLModel } from '../types';
 import { bnglService } from './bnglService';
+import { getRegisteredModelSource } from './modelSourceRegistry';
+
+export interface SedMLExportOptions {
+  modelName?: string;
+  method?: string;
+  t_start?: number;
+  t_end?: number;
+  n_steps?: number;
+  observables?: string[];
+  atol?: number;
+  rtol?: number;
+}
 
 export const exportToSedMLWithBng3 = async (
   bnglSource: string,
-  options?: {
-    modelName?: string;
-    method?: string;
-    t_start?: number;
-    t_end?: number;
-    n_steps?: number;
-    observables?: string[];
-    atol?: number;
-    rtol?: number;
-  },
+  options?: SedMLExportOptions,
   parameterOverrides?: Record<string, number>,
 ): Promise<string> => {
   const res = await bnglService.interchangeExport('sedml', {
@@ -38,18 +41,16 @@ export const exportToSedMLWithBng3 = async (
   return res.text;
 };
 
-/**
- * Service to export BNGL models to SED-ML
- */
-export const exportToSedML = (model: BNGLModel, options?: Partial<SedMLExportOptions>): string => {
-  const defaultOptions: SedMLExportOptions = {
-    method: 'ode',
-    t_end: 100,
-    n_steps: 100,
-    ...options
-  };
-
-  return generateSedML(model, defaultOptions);
+export const exportToSedML = async (
+  model: BNGLModel,
+  options?: Partial<SedMLExportOptions>,
+  bnglSource?: string,
+): Promise<string> => {
+  const source = bnglSource ?? getRegisteredModelSource(model);
+  if (!source?.trim()) {
+    throw new Error('SED-ML export requires original BNGL source for BNG3 interchange.');
+  }
+  return await exportToSedMLWithBng3(source, options);
 };
 
 export default exportToSedML;

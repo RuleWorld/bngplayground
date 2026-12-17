@@ -1,34 +1,42 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const engineMocks = vi.hoisted(() => ({
-    abcSMC: vi.fn(),
-    computeFIM: vi.fn(),
-    fitParameters: vi.fn(),
-    generateExpandedNetwork: vi.fn(),
-    loadEvaluator: vi.fn(),
-    parseBNGLWithANTLR: vi.fn(),
-    parsePEtab: vi.fn(),
-    profileLikelihood: vi.fn(),
-    pruneModel: vi.fn(),
-    simulate: vi.fn(),
-    sobolSensitivity: vi.fn(),
-    updateMassActionRates: vi.fn(),
-}));
-
 const bng3Mocks = vi.hoisted(() => ({
     bng3NodeSimulate: vi.fn(),
     bng3NodeAnalyze: vi.fn(),
+    bng3NodeGenerateNetwork: vi.fn(),
+    bng3NodeValidate: vi.fn(),
+    getBng3NodeProvenance: vi.fn(),
 }));
 
-vi.mock('@bngplayground/engine', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@bngplayground/engine')>(),
-    ...engineMocks,
+const localMocks = vi.hoisted(() => ({
+    abcSMC: vi.fn(),
+    fitParameters: vi.fn(),
+    parsePEtab: vi.fn(),
+    profileLikelihood: vi.fn(),
+    sobolSensitivity: vi.fn(),
+    parseModelOrThrow: vi.fn(),
+    validateModel: vi.fn(),
 }));
 
 vi.mock('../src/bng3NodeClient.js', async (importOriginal) => ({
     ...await importOriginal<typeof import('../src/bng3NodeClient.js')>(),
     ...bng3Mocks,
 }));
+
+vi.mock('../../../services/analysis/inference/ABCSMC.ts', () => ({ abcSMC: localMocks.abcSMC }));
+vi.mock('../../../services/analysis/paramFitter.ts', () => ({ fitParameters: localMocks.fitParameters }));
+vi.mock('../../../services/bngl/petabImport.ts', () => ({ parsePEtab: localMocks.parsePEtab }));
+vi.mock('../../../services/analysis/ProfileLikelihood.ts', () => ({ profileLikelihood: localMocks.profileLikelihood }));
+vi.mock('../../../services/analysis/SobolSensitivity.ts', () => ({ sobolSensitivity: localMocks.sobolSensitivity }));
+
+vi.mock('../src/services/engine.js', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/services/engine.js')>();
+    return {
+        ...actual,
+        parseModelOrThrow: localMocks.parseModelOrThrow,
+        validateModel: localMocks.validateModel,
+    };
+});
 
 vi.mock('../src/services/pathwayCommons/pathwayCommonsService.js', () => ({
     queryPathwayCommons: vi.fn(async () => ({
@@ -43,7 +51,6 @@ import { handleComputeFim } from '../src/handlers/computeFim.js';
 import { handleFitParameters } from '../src/handlers/fitParameters.js';
 import { handleIdentifiability } from '../src/handlers/identifiability.js';
 import { handleImportPetab } from '../src/handlers/importPetab.js';
-import { handleReduceModel } from '../src/handlers/reduceModel.js';
 import { handleSobolSensitivity } from '../src/handlers/sobolSensitivity.js';
 import { withDataOnlySimulationOutput } from '../src/services/engine.js';
 import { diagnoseModelDeep } from '../src/services/intelligence/diagnose.js';
@@ -74,16 +81,9 @@ const SIMULATION_RESULT = {
 };
 
 function expectEverySimulationToBeDataOnly(): void {
-    const engineCalls = engineMocks.simulate.mock.calls;
     const bng3Calls = bng3Mocks.bng3NodeSimulate.mock.calls;
     const analyzeCalls = bng3Mocks.bng3NodeAnalyze.mock.calls;
-    expect(engineCalls.length + bng3Calls.length + analyzeCalls.length).toBeGreaterThan(0);
-    for (const [, , options] of engineCalls) {
-        expect(options).toEqual(expect.objectContaining({
-            includeSpeciesData: false,
-            includeExpandedNetwork: false,
-        }));
-    }
+    expect(bng3Calls.length + analyzeCalls.length).toBeGreaterThan(0);
     for (const [, options] of bng3Calls) {
         expect(options).toEqual(expect.objectContaining({
             includeSpeciesData: false,
@@ -95,86 +95,78 @@ function expectEverySimulationToBeDataOnly(): void {
 beforeEach(() => {
     vi.clearAllMocks();
 
-    engineMocks.parseBNGLWithANTLR.mockReturnValue({
-        success: true,
-        model: structuredClone(MODEL),
-        errors: [],
-    });
-    engineMocks.generateExpandedNetwork.mockImplementation(async (model) => model);
-    engineMocks.loadEvaluator.mockResolvedValue(undefined);
-    engineMocks.simulate.mockResolvedValue(SIMULATION_RESULT);
-    bng3Mocks.bng3NodeSimulate.mockResolvedValue({
-        ...SIMULATION_RESULT,
-        provenance: { network_free: false, engine_core: 'cvode', xml_bypassed: true, fallback_used: false },
-        warnings: [],
-        diagnostics: [],
-        reachedRequestedEnd: true,
-    });
-    bng3Mocks.bng3NodeAnalyze.mockResolvedValue({
-        totalEvaluations: 16,
-        outputVariance: 0,
-        s1: [0.5],
-        sT: [0.5],
-        eigenvalues: [1],
-        conditionNumber: 1,
-    });
-    engineMocks.updateMassActionRates.mockImplementation(() => undefined);
+    localMocks.parseModelOrThrow.mockReturnValue(MODEL as any);
+    localMocks.validateModel.mockReturnValue({ valid: true, summary: { errors: 0, warnings: 0 } } as any);
 
-    engineMocks.computeFIM.mockImplementation(async (config) => {
-        await config.simulate({ k: 1.1 });
+    bng3Mocks.getBng3NodeProvenance.mockResolvedValue({ bng3_commit: 'test', abi_version: 65536 });
+    bng3Mocks.bng3NodeGenerateNetwork.mockResolvedValue({ speciesCount: 1, reactionCount: 1 });
+    bng3Mocks.bng3NodeSimulate.mockResolvedValue(SIMULATION_RESULT as any);
+    bng3Mocks.bng3NodeAnalyze.mockImplementation(async (analysis: string, _code?: string, options?: any) => {
+        if (analysis === 'sobol') {
+            return { results: [{ observable: 'Obs', firstOrder: [], totalOrder: [] }] };
+        }
+        if (analysis === 'fim') {
+            return {
+                parameterNames: options?.parameter_names ?? ['k'],
+                eigenvalues: [1],
+                eigenvectors: [[1]],
+                conditionNumber: 1,
+                unidentifiableParameters: [],
+                nullspaceDim: 0,
+            };
+        }
+        if (analysis === 'stiffness') {
+            return { category: 'mild', rateDynamicRange: 1, features: [] };
+        }
+        return {};
+    });
+
+    localMocks.fitParameters.mockImplementation(async (config: any) => {
+        await config.simulate({ k: 1.1 }, config.simulationOptions);
         return {
-            jacobian: [[1]],
-            paramNames: ['k'],
-            eigenvalues: [1],
-            conditionNumber: 1,
-            identifiableParams: ['k'],
-            unidentifiableParams: [],
-        };
-    });
-    engineMocks.profileLikelihood.mockImplementation(async (config) => {
-        await config.simulate({ k: 1.1 });
-        return { profiles: {}, threshold: 0, baselineSSR: 0 };
-    });
-    engineMocks.sobolSensitivity.mockImplementation(async (config) => {
-        await config.simulate({ k: 1.1 });
-        return [{
-            observable: 'Obs',
-            firstOrder: [],
-            totalOrder: [],
-            totalVariance: 0,
-            nSimulations: 1,
-        }];
-    });
-    engineMocks.abcSMC.mockImplementation(async (config) => {
-        await config.simulate({ k: 1.1 });
-        return { populations: [] };
-    });
-    engineMocks.fitParameters.mockImplementation(async (config) => {
-        await config.simulate({ k: 1.1 }, {
-            includeSpeciesData: true,
-            includeExpandedNetwork: true,
-        });
-        return {
-            params: [1.1],
-            paramNames: ['k'],
+            bestParams: { k: 1 },
             sse: 0,
-            rSquared: 1,
-            nEval: 1,
+            evaluations: 1,
             converged: true,
-        };
+            bestPrediction: [],
+        } as any;
     });
-    engineMocks.pruneModel.mockReturnValue({
-        reducedCode: '',
-        prunedParameters: [],
-        prunedRules: [],
-        keptRules: [],
-        reductionRatio: 0,
+
+    localMocks.profileLikelihood.mockImplementation(async (config: any) => {
+        await config.simulate({ k: 1.1 });
+        return {
+            profiles: {},
+            baselineSSR: 0,
+            threshold: 3.84,
+            dof: 1,
+            nEvaluations: 1,
+        } as any;
     });
-    engineMocks.parsePEtab.mockReturnValue({
+
+    localMocks.sobolSensitivity.mockImplementation(async (config: any) => {
+        await config.simulate({ k: 1.1 });
+        return [];
+    });
+
+    localMocks.abcSMC.mockImplementation(async (config: any) => {
+        await config.simulate({ k: 1.1 });
+        return {
+            particles: [],
+            weights: [],
+            summary: {},
+            populations: 1,
+            totalSimulations: 1,
+            converged: true,
+        } as any;
+    });
+
+    localMocks.parsePEtab.mockReturnValue({
         paramBounds: [{ name: 'k', min: 0.1, max: 2, initial: 1 }],
-        measurements: DATA.map((point) => ({ time: point.time, values: point.observables })),
+        measurements: [{ time: 1, observable: 'Obs', value: 4 }],
+        conditions: [],
+        observables: [],
         warnings: [],
-    });
+    } as any);
 });
 
 describe('data-only simulation options', () => {
@@ -220,12 +212,6 @@ describe('data-only simulation options', () => {
             data: DATA,
             max_iterations: 1,
         })],
-        ['reduce_model', () => handleReduceModel({
-            code: 'model',
-            parameters: { k: { min: 0.1, max: 2, initial: 1 } },
-            data: DATA,
-            max_iterations: 1,
-        })],
         ['import_petab', () => handleImportPetab({
             code: 'model',
             petab_parameters: 'parameterId\tlowerBound\tupperBound\n',
@@ -241,7 +227,7 @@ describe('data-only simulation options', () => {
         });
     }
 
-    it('exposes the profile optimizer evaluation bound to the engine', async () => {
+    it('exposes the profile optimizer evaluation bound to the analyzer', async () => {
         await handleIdentifiability({
             code: 'model',
             parameters: ['k'],
@@ -250,29 +236,16 @@ describe('data-only simulation options', () => {
             max_reopt_eval: 7,
         });
 
-        expect(engineMocks.profileLikelihood).toHaveBeenCalledWith(expect.objectContaining({
+        expect(localMocks.profileLikelihood).toHaveBeenCalledWith(expect.objectContaining({
             maxReoptEval: 7,
         }));
     });
 
-    it('deep diagnosis uses lean output for Sobol and FIM simulations', async () => {
-        engineMocks.sobolSensitivity.mockImplementationOnce(async (config) => {
-            await config.simulate({ k: 1.1 });
-            return [];
-        });
-
+    it('deep diagnosis uses lean output and BNG3 analyzers', async () => {
         await diagnoseModelDeep({ code: 'model', max_parameters: 1 });
 
-        // The first call is handleSimulate's baseline trajectory. The remaining
-        // analysis callbacks share diagnoseModelDeep's data-only options.
-        const totalCalls = engineMocks.simulate.mock.calls.length + bng3Mocks.bng3NodeSimulate.mock.calls.length;
-        expect(totalCalls).toBeGreaterThanOrEqual(2);
-        for (const [, , options] of engineMocks.simulate.mock.calls) {
-            expect(options).toEqual(expect.objectContaining({
-                includeSpeciesData: false,
-                includeExpandedNetwork: false,
-            }));
-        }
+        expect(bng3Mocks.bng3NodeAnalyze).toHaveBeenCalledWith('stiffness', 'model');
+        expect(bng3Mocks.bng3NodeAnalyze).toHaveBeenCalledWith('fim', 'model', expect.any(Object));
         for (const [, options] of bng3Mocks.bng3NodeSimulate.mock.calls) {
             expect(options).toEqual(expect.objectContaining({
                 includeSpeciesData: false,

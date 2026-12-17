@@ -4,7 +4,7 @@ import type {
   RuleOperation,
   VisualizationMolecule,
 } from '../../types/visualization';
-import type { SpeciesGraph } from '@bngplayground/engine';
+import type { SpeciesGraph } from '../bngl/core/SpeciesGraph';
 import {
   convertSpeciesGraph,
   extractBonds,

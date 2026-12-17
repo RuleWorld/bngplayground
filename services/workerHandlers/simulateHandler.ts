@@ -17,12 +17,6 @@ import type {
   SharedSimulationOutputDescriptor,
 } from '../../types';
 
-import {
-  generateExpandedNetwork as generateExpandedNetworkService,
-  simulate,
-  loadEvaluator,
-} from '@bngplayground/engine';
-
 import { mergeSimulationOptionsWithModelActionDefaults } from '../bnglWorker';
 import { applyParameterOverrides } from './applyParameterOverrides';
 import { isRecord } from './guards';
@@ -182,10 +176,6 @@ export async function handleSimulate(
         ? (p as { sharedOutput: SharedSimulationOutputDescriptor }).sharedOutput
         : undefined;
 
-    // Auto-generate network if model has reaction rules but no reactions
-    const hasRules = model.reactionRules && model.reactionRules.length > 0;
-    const hasReactions = model.reactions && model.reactions.length > 0;
-
     // Determine if this is an NFsim simulation
     const phases = model.simulationPhases || [];
 
@@ -235,40 +225,15 @@ export async function handleSimulate(
       );
     }
 
-    if (!bnglSource && hasRules && !hasReactions && !isNF) {
-      ctx.workerVerboseLog('[Worker] Auto-generating network from reaction rules...');
-      ctx.workerVerboseLog('[Worker] Model parameters:', model.parameters);
-      ctx.workerVerboseLog(
-        '[Worker] Model reactionRules:',
-        model.reactionRules.map((r, i) => `${i}: ${r.rate}`),
-      );
-      try {
-        await loadEvaluator();
-
-        model = await generateExpandedNetworkService(
-          model,
-          () => ctx.ensureNotCancelled(id),
-          (p) =>
-            ctx.safePostMessage({ id, type: 'generate_network_progress', payload: p }),
-        );
-        ctx.workerVerboseLog(
-          `[Worker] Network auto-generation complete: ${model.species.length} species, ${model.reactions?.length ?? 0} reactions`,
-        );
-      } catch (genError) {
-        console.error('[Worker] Network auto-generation failed:', genError);
-        throw new Error(
-          `Network generation failed: ${genError instanceof Error ? genError.message : String(genError)}`,
-          { cause: genError },
-        );
-      }
-    }
-
     const hasNfPhase = isNF || phases.some((ph) => {
       const m = String(ph.method ?? '').toLowerCase();
       return m === 'nf' || m === 'nfsim';
     });
     if (hasNfPhase && !bnglSource) {
       throw new Error('NFsim execution via BNG3 (bng3_nf) requires original BNGL source; silent SSA/XML fallback is disabled.');
+    }
+    if (!bnglSource) {
+      throw new Error('Simulation requires original BNGL source for BNG3 WASM execution; legacy TS fallback has been removed.');
     }
 
     // Delegate to appropriate simulator
@@ -303,47 +268,27 @@ export async function handleSimulate(
         });
       }
 
-      if (bnglSource) {
-        const mode: 'authored' | 'one_phase' = hasMixedMethods || phases.length > 1 ? 'authored' : 'one_phase';
-        const phaseOptions: FinitePhaseOptions | undefined = mode === 'one_phase'
-          ? {
-              method: effectiveMethod as FinitePhaseOptions['method'],
-              solver: resolveSupportedFiniteSolver(options.solver, options.sparse),
-              t_end: options.t_end ?? 100,
-              n_steps: options.n_steps ?? 100,
-              ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
-              ...(options.atol !== undefined ? { atol: options.atol } : {}),
-              ...(options.seed !== undefined ? { seed: options.seed } : {}),
-            }
-          : undefined;
-        return await runFiniteActionsWithBng3({
-          bnglSource,
-          sourceName: model.name ?? 'inline.bngl',
-          ...(parameterOverrides && Object.keys(parameterOverrides).length > 0 ? { parameterOverrides } : {}),
-          mode,
-          ...(phaseOptions ? { phaseOptions } : {}),
-          includeSpeciesData: options.includeSpeciesData ?? false,
-          includeExpandedNetwork: options.includeExpandedNetwork ?? false,
-          ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
-        });
-      }
-
-      if (hasMixedMethods) {
-        ctx.workerVerboseLog('[Worker] Using mixed-method simulation workflow');
-        return await simulate(id, model, options, {
-          checkCancelled: () => ctx.ensureNotCancelled(id),
-          postMessage: (msg) =>
-            ctx.forwardWorkerNotification(id, msg as Record<string, unknown>),
-        });
-      }
-
-      ctx.workerVerboseLog(
-        `[Worker] Received 'simulate' request. Model has ${phases.length} phases. Options: t_end=${options?.t_end}, method=${options?.method}`,
-      );
-      if (!model || !options) throw new Error('Model or options missing during simulate');
-      return await simulate(id, model, options, {
-        checkCancelled: () => ctx.ensureNotCancelled(id),
-        postMessage: (msg) => ctx.safePostMessage(msg),
+      const mode: 'authored' | 'one_phase' = hasMixedMethods || phases.length > 1 ? 'authored' : 'one_phase';
+      const phaseOptions: FinitePhaseOptions | undefined = mode === 'one_phase'
+        ? {
+            method: effectiveMethod as FinitePhaseOptions['method'],
+            solver: resolveSupportedFiniteSolver(options.solver, options.sparse),
+            t_end: options.t_end ?? 100,
+            n_steps: options.n_steps ?? 100,
+            ...(options.rtol !== undefined ? { rtol: options.rtol } : {}),
+            ...(options.atol !== undefined ? { atol: options.atol } : {}),
+            ...(options.seed !== undefined ? { seed: options.seed } : {}),
+          }
+        : undefined;
+      return await runFiniteActionsWithBng3({
+        bnglSource,
+        sourceName: model.name ?? 'inline.bngl',
+        ...(parameterOverrides && Object.keys(parameterOverrides).length > 0 ? { parameterOverrides } : {}),
+        mode,
+        ...(phaseOptions ? { phaseOptions } : {}),
+        includeSpeciesData: options.includeSpeciesData ?? false,
+        includeExpandedNetwork: options.includeExpandedNetwork ?? false,
+        ...(options.recordFirings !== undefined ? { recordFirings: options.recordFirings } : {}),
       });
     })();
 

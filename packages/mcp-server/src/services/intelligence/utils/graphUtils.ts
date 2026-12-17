@@ -1,5 +1,5 @@
 import { extractMoleculeNames } from '../../engine.js';
-import { buildDirectedReactionGraph } from '@bngplayground/engine';
+import { buildDirectedReactionGraph } from '../../../../../../services/bngl/reactionGraph.ts';
 
 export { extractMoleculeNames };
 

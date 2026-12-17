@@ -3,14 +3,14 @@ import { EditorPanel } from './components/EditorPanel';
 import { DesignerPanel } from './components/DesignerPanel';
 import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
-import { exportToSBML, exportToSBMLWithBng3 } from './services/exportSBML';
+import { exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
 import { getPinnedBng3Manifest } from './services/bng3Loader';
-import { exportToNet, exportToNetWithBng3 } from './services/exportNet';
-import { exportToSedML, exportToSedMLWithBng3 } from './services/exportSedML';
-import { exportToOMEX, exportToOMEXWithBng3 } from './services/exportOMEX';
+import { exportToNetWithBng3 } from './services/exportNet';
+import { exportToSedMLWithBng3 } from './services/exportSedML';
+import { exportToOMEXWithBng3 } from './services/exportOMEX';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
 import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type CatalogExample } from './services/modelCatalog';
@@ -19,8 +19,9 @@ import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
-import { resolveAutoMethod, getSimulationOptionsFromParsedModel, updatePreparedModel } from '@bngplayground/engine';
-import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from '@bngplayground/engine';
+import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
+import { updatePreparedModel } from './services/bngl/preparedModel';
+import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 
@@ -857,13 +858,6 @@ function App() {
 
     void initializeModel();
 
-    // Expose batch runner for automation
-    import('./src/utils/batchRunner').then(({ runAllModels, runModels }) => {
-      (window as any).runAllModels = runAllModels;
-      (window as any).runModels = runModels;
-      console.log('🤖 batch runner loaded. Run `window.runAllModels()` to start.');
-    });
-
     return () => {
       cancelled = true;
     };
@@ -1025,15 +1019,13 @@ function App() {
 
   // Export SBML helper used by Header and EditorPanel
   const handleExportSBML = async () => {
-    if (!model) {
-      setStatus({ type: 'warning', message: 'No model to export. Parse or load a model first.' });
+    if (!model || !code?.trim()) {
+      setStatus({ type: 'warning', message: 'No BNGL source to export. Parse or load a model first.' });
       return;
     }
     setStatus({ type: 'info', message: 'Generating SBML...' });
     try {
-      const xml = code?.trim()
-        ? await exportToSBMLWithBng3(code, preparedParameterOverridesRef.current)
-        : await exportToSBML(model);
+      const xml = await exportToSBMLWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1049,20 +1041,13 @@ function App() {
   };
 
   const handleExportNET = async () => {
-    if (!model) {
-      setStatus({ type: 'warning', message: 'No model to export. Parse or load a model first.' });
+    if (!model || !code?.trim()) {
+      setStatus({ type: 'warning', message: 'No BNGL source to export. Parse or load a model first.' });
       return;
     }
     setStatus({ type: 'info', message: 'Generating NET file...' });
     try {
-      const netString = code?.trim()
-        ? await exportToNetWithBng3(code, preparedParameterOverridesRef.current)
-        : await (async () => {
-            const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
-              description: 'Retrieve prepared network for NET export',
-            }, model);
-            return exportToNet(generatedModel);
-          })();
+      const netString = await exportToNetWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([netString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1078,26 +1063,18 @@ function App() {
   };
 
   const handleExportODE = async () => {
-    if (!model) {
-      setStatus({ type: 'warning', message: 'No model to export. Parse or load a model first.' });
+    if (!model || !code?.trim()) {
+      setStatus({ type: 'warning', message: 'No BNGL source to export. Parse or load a model first.' });
       return;
     }
     setStatus({ type: 'info', message: 'Generating ODE (.ode) file...' });
     try {
       const modelSlug = loadedModelName?.replace(/\s+/g, '_') || 'model';
-      const odeString = code?.trim()
-        ? await (await import('./services/exportODE')).exportModelToODEWithBng3(
-            code,
-            modelSlug,
-            preparedParameterOverridesRef.current,
-          )
-        : await (async () => {
-            const { exportModelToODE } = await import('./services/exportODE');
-            const generatedModel = await bnglService.getPreparedNetwork(preparedParameterOverridesRef.current, {
-              description: 'Retrieve prepared network for ODE export',
-            }, model);
-            return exportModelToODE(generatedModel, modelSlug);
-          })();
+      const odeString = await (await import('./services/exportODE')).exportModelToODEWithBng3(
+        code,
+        modelSlug,
+        preparedParameterOverridesRef.current,
+      );
       const blob = new Blob([odeString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1113,28 +1090,22 @@ function App() {
   };
 
   const handleExportSedML = async () => {
-    if (!model) {
-      setStatus({ type: 'warning', message: 'No model to export. Parse or load a model first.' });
+    if (!model || !code?.trim()) {
+      setStatus({ type: 'warning', message: 'No BNGL source to export. Parse or load a model first.' });
       return;
     }
     setStatus({ type: 'info', message: 'Generating SED-ML...' });
     try {
-      const xml = code?.trim()
-        ? await exportToSedMLWithBng3(
-            code,
-            {
-              modelName: loadedModelName || 'model',
-              t_end: simOptions?.t_end || 100,
-              n_steps: simOptions?.n_steps || 100,
-              method: (simOptions?.method as string) || 'ode',
-            },
-            preparedParameterOverridesRef.current,
-          )
-        : exportToSedML(model, {
-            t_end: simOptions?.t_end || 100,
-            n_steps: simOptions?.n_steps || 100,
-            method: (simOptions?.method as any) || 'ode'
-          });
+      const xml = await exportToSedMLWithBng3(
+        code,
+        {
+          modelName: loadedModelName || 'model',
+          t_end: simOptions?.t_end || 100,
+          n_steps: simOptions?.n_steps || 100,
+          method: (simOptions?.method as string) || 'ode',
+        },
+        preparedParameterOverridesRef.current,
+      );
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1150,33 +1121,24 @@ function App() {
   };
 
   const handleExportOMEX = async () => {
-    if (!model) {
-      setStatus({ type: 'warning', message: 'No model to export. Parse or load a model first.' });
+    if (!model || !code?.trim()) {
+      setStatus({ type: 'warning', message: 'No BNGL source to export. Parse or load a model first.' });
       return;
     }
     setStatus({ type: 'info', message: 'Generating OMEX archive...' });
     try {
-      const data = code?.trim()
-        ? await exportToOMEXWithBng3(
-            code,
-            {
-              modelName: loadedModelName || 'model',
-              simulationOptions: {
-                t_end: simOptions?.t_end || 100,
-                n_steps: simOptions?.n_steps || 100,
-                method: (simOptions?.method as string) || 'ode',
-              },
-            },
-            preparedParameterOverridesRef.current,
-          )
-        : exportToOMEX(model, code, {
-            modelName: loadedModelName || 'model',
-            simulationOptions: {
-              t_end: simOptions?.t_end || 100,
-              n_steps: simOptions?.n_steps || 100,
-              method: (simOptions?.method as any) || 'ode'
-            }
-          });
+      const data = await exportToOMEXWithBng3(
+        code,
+        {
+          modelName: loadedModelName || 'model',
+          simulationOptions: {
+            t_end: simOptions?.t_end || 100,
+            n_steps: simOptions?.n_steps || 100,
+            method: (simOptions?.method as string) || 'ode',
+          },
+        },
+        preparedParameterOverridesRef.current,
+      );
       // Convert to Blob; slice(0) ensures we have a standard ArrayBuffer, avoiding SharedArrayBuffer type mismatches.
       const blob = new Blob([data.slice(0)], { type: 'application/omex+zip' });
       const url = URL.createObjectURL(blob);

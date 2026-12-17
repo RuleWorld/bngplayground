@@ -1,20 +1,14 @@
-import { z } from 'zod';
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { composeModelArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs } from '../services/engine.js';
-import { composeModel } from '../services/intelligence.js';
-import { structureError } from '../services/errors.js';
-import type { ComposeModelArgs } from '../services/intelligence/compose.js';
+import { createToolErrorResult } from '../services/engine.js';
 
-type ParsedComposeModelArgs = z.infer<typeof composeModelArgsSchema>;
-
-export async function handleComposeModel(args: ToolArgs): Promise<ToolResult<any>> {
-    try {
-        const parsedArgs = parseArgs('compose_model', composeModelArgsSchema, args) as ParsedComposeModelArgs;
-        const composed = await composeModel(parsedArgs as ComposeModelArgs);
-        return createToolResult(composed);
-    } catch (error) {
-        const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
-        return createToolResult(structured);
-    }
+export async function handleComposeModel(_args: ToolArgs): Promise<ToolResult<any>> {
+    return createToolErrorResult({
+        code: 'UNSUPPORTED_LEGACY_TOOL',
+        tool: 'compose_model',
+        error: 'The legacy "compose_model" tool has been retired in BNG3 PR-P5.',
+        diagnosis: 'Legacy NLP/INDRA model composition alias was removed from the MCP surface.',
+        recovery: 'Author BNGL directly or use "edit_model" (including add_statement) and validate with "validate_model". See docs/MCP_MIGRATION_v1.md.',
+        severity: 'fatal',
+        relatedTools: ['edit_model', 'validate_model'],
+    });
 }

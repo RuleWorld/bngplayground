@@ -1,11 +1,11 @@
 import type { ReactionRule } from '../../types';
 import type { AtomRuleGraph, AREdge, ARNode } from '../../types/visualization';
-import type { SpeciesGraph } from '@bngplayground/engine';
+import type { SpeciesGraph } from '../bngl/core/SpeciesGraph';
 import {
   extractAtoms,
   parseSpeciesGraphs,
 } from './speciesGraphUtils';
-import { getExpressionDependencies } from '@bngplayground/engine';
+import { getExpressionDependencies } from '../bngl/stringUtils';
 
 interface AtomRuleGraphOptions {
   getRuleId?: (rule: ReactionRule, index: number) => string;
@@ -99,8 +99,8 @@ const makeStateAtom = (mol: string, comp: string, state: string): string =>
  *   DeleteMol    A → 0  : reactant = molecule atom
  */
 const extractAtomicPatternsBNG2 = (
-  reactantGraphs: import('@bngplayground/engine').SpeciesGraph[],
-  productGraphs: import('@bngplayground/engine').SpeciesGraph[],
+  reactantGraphs: SpeciesGraph[],
+  productGraphs: SpeciesGraph[],
 ): { reactants: Set<string>; products: Set<string>; context: Set<string> } => {
   const reactants = new Set<string>();
   const products = new Set<string>();
@@ -117,7 +117,7 @@ const extractAtomicPatternsBNG2 = (
   }
 
   const flattenMols = (
-    graphs: import('@bngplayground/engine').SpeciesGraph[],
+    graphs: SpeciesGraph[],
   ): MolEntry[] => {
     const result: MolEntry[] = [];
     graphs.forEach((graph, gIdx) => {

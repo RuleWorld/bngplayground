@@ -1,4 +1,4 @@
-import { ParamBounds, ExperimentalDataPoint, fitParameters } from '@bngplayground/engine';
+import { ParamBounds, ExperimentalDataPoint, fitParameters } from '../../../../services/analysis/paramFitter.ts';
 import { z } from 'zod';
 import { ToolArgs, ToolResult } from '../types/index.js';
 import { fitParametersArgsSchema } from '../schemas/index.js';

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { describe, it, expect } from 'vitest';
-import { compile } from '@bngplayground/engine';
+import { SafeExpressionEvaluator } from '../services/bngl/safeExpressionEvaluator';
+const compile = SafeExpressionEvaluator.compile;
 
 describe('SafeExpressionEvaluator Fuzzing', () => {
     const NUM_TESTS = 1000;

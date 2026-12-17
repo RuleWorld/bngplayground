@@ -2,7 +2,7 @@ import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useMemo, useState } from 'react';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
-import { ABCSMCProgress, abcSMC } from '@bngplayground/engine';
+import { ABCSMCProgress, abcSMC } from '../../services/analysis/inference/ABCSMC';
 import { BNGLModel } from '../../types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';

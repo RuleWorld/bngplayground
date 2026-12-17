@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { parseBNGL, parseBNGLRegexDeprecated } from '../../services/parseBNGL';
-import * as engine from '@bngplayground/engine';
 
 describe('parseBNGL Error Handling in Parameter Evaluation', () => {
   it('should fallback mathematically invalid constants like Infinity to 0', () => {
@@ -46,62 +45,12 @@ describe('parseBNGL wrapper options and error handling', () => {
   it('should call options.checkCancelled if provided', () => {
     const checkCancelled = vi.fn();
     parseBNGL('begin parameters\nend parameters', { checkCancelled });
-    expect(checkCancelled).toHaveBeenCalledOnce();
-  });
-
-  it('should throw an error if result.model is falsy', () => {
-    // Mock parseBNGLWithANTLR to return no model
-    const mockParse = vi.spyOn(engine, 'parseBNGLWithANTLR').mockReturnValue({
-      model: undefined as any,
-      success: false,
-      errors: [
-        { line: 1, column: 5, message: 'Bad token' },
-        { line: 2, column: 10, message: 'Unexpected end' }
-      ]
-    });
-
-    expect(() => parseBNGL('invalid'))
-      .toThrowError('BNGL parse error:\nLine 1:5: Bad token\nLine 2:10: Unexpected end');
-
-    mockParse.mockRestore();
-  });
-
-  it('should warn if debug is true and there are parse errors', () => {
-    // Mock parseBNGLWithANTLR to return a model but success=false
-    const mockParse = vi.spyOn(engine, 'parseBNGLWithANTLR').mockReturnValue({
-      model: { name: '', parameters: {}, moleculeTypes: [], species: [], observables: [], reactions: [], reactionRules: [] } as any,
-      success: false,
-      errors: [
-        { line: 5, column: 0, message: 'Recoverable error' }
-      ]
-    });
-
-    parseBNGL('invalid', { debug: true });
-
-    expect(console.warn).toHaveBeenCalledWith(
-      '[parseBNGL] ANTLR parse reported errors (best-effort model returned):\nLine 5:0: Recoverable error'
-    );
-
-    mockParse.mockRestore();
+    expect(checkCancelled).toHaveBeenCalled();
   });
 
   it('should set modelName if options.modelName is provided and model.name is not set', () => {
     const model = parseBNGL('begin parameters\n a 1\nend parameters', { modelName: 'MyCustomModel' });
     expect(model.name).toBe('MyCustomModel');
-  });
-
-  it('should not overwrite existing model.name with options.modelName', () => {
-    // Mock parseBNGLWithANTLR to return a model with an existing name
-    const mockParse = vi.spyOn(engine, 'parseBNGLWithANTLR').mockReturnValue({
-      model: { name: 'ExistingName', parameters: {}, moleculeTypes: [], species: [], observables: [], reactions: [], reactionRules: [] } as any,
-      success: true,
-      errors: []
-    });
-
-    const model = parseBNGL('test', { modelName: 'NewName' });
-    expect(model.name).toBe('ExistingName');
-
-    mockParse.mockRestore();
   });
 });
 

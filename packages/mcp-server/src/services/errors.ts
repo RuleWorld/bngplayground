@@ -59,9 +59,9 @@ export function structureError(error: Error): MCPErrorResult {
             code: 'BNGL_PARSE_ERROR',
             error: msg,
             diagnosis: 'BNGL syntax error in the model code.',
-            recovery: 'Use suggest_fix to get auto-corrected code, or check for missing end statements and unmatched parentheses.',
+            recovery: 'Use diagnose_model (with include_fix_suggestions=true) or validate_model to inspect missing end statements and unmatched parentheses.',
             severity: 'recoverable',
-            relatedTools: ['suggest_fix', 'validate_model'],
+            relatedTools: ['diagnose_model', 'validate_model'],
         };
     }
     if (msg.includes('network') || msg.includes('expansion')) {

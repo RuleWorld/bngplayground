@@ -7,12 +7,12 @@
  */
 
 import type { BNGLModel, WorkerResponse, SerializedWorkerError } from '../../types';
+import { parseBNGL as parseBnglModel } from '../parseBNGL';
 import {
-  parseBNGLWithANTLR,
   resolveCompartmentVolumes,
   requiresCompartmentResolution,
-} from '@bngplayground/engine';
-import { Atomizer } from '../../src/lib/atomizer';
+} from '../bngl/CompartmentResolver';
+import { inspectAndValidateWithBng3, sbmlToBnglWithBng3, Bng3UnsupportedSbmlError } from '../bng3Loader';
 import type { JobState } from './types';
 
 // ---- Shared context contract ------------------------------------------------
@@ -37,31 +37,16 @@ async function parseBNGL(
   ctx.ensureNotCancelled(jobId);
   ctx.workerVerboseLog('[Worker-Debug] parseBNGL called for job', jobId);
 
-  // 1. Parse via ANTLR best-effort model recovery (preserves recoverable legacy inputs)
-  const parseResult = parseBNGLWithANTLR(bnglCode);
-  if (!parseResult.model) {
-    const errorMsg = parseResult.errors
-      .map((e) => `Line ${e.line}:${e.column}: ${e.message}`)
-      .join('\n');
-    throw new Error(`BNGL parse error:\n${errorMsg}`);
-  }
-  if (!parseResult.success) {
-    const errorMsg = parseResult.errors
-      .map((e) => `Line ${e.line}:${e.column}: ${e.message}`)
-      .join('\n');
-    console.warn(
-      `[Worker] ANTLR parse reported recoverable errors; continuing with best-effort model:\n${errorMsg}`,
-    );
-  }
-  const model = parseResult.model;
+  const model = parseBnglModel(bnglCode);
+  const resolved = requiresCompartmentResolution(model)
+    ? await resolveCompartmentVolumes(model)
+    : model;
 
-  // 2. Resolve compartmental volumes if needed
-  if (requiresCompartmentResolution(model)) {
-    ctx.workerVerboseLog('[Worker] Model has compartments, resolving volumes...');
-    return await resolveCompartmentVolumes(model);
+  if (typeof bnglCode === 'string' && bnglCode.trim().length > 0) {
+    await inspectAndValidateWithBng3(bnglCode, resolved.name ?? 'inline.bngl');
   }
 
-  return model;
+  return resolved;
 }
 
 // ---- Handlers ---------------------------------------------------------------
@@ -100,23 +85,49 @@ export async function handleAtomize(
   ctx.workerVerboseLog(`[Worker] Received atomize request ${id}`);
   ctx.registerJob(id);
   try {
-    const sbml = typeof payload === 'string' ? payload : '';
-    const atomizer = new Atomizer();
-    ctx.workerVerboseLog('[Worker] Initializing atomizer...');
-    await atomizer.initialize();
-    ctx.workerVerboseLog('[Worker] Starting atomization...');
-    const result = await atomizer.atomize(sbml);
-    ctx.workerVerboseLog(`[Worker] Atomization complete ${id}: success=${result.success}`);
-    const response: WorkerResponse = { id, type: 'atomize_success', payload: result };
-    ctx.postMessage(response);
-  } catch (error) {
-    console.error(`[Worker] Atomize error for job ${id}:`, error);
+    const sbmlXml = typeof payload === 'string' ? payload : '';
+    if (!sbmlXml.trim()) {
+      throw new Error('SBML XML input is empty');
+    }
+    const imported = await sbmlToBnglWithBng3({ sbmlXml, atomize: false, sourceName: 'model.sbml' });
     const response: WorkerResponse = {
       id,
-      type: 'atomize_error',
-      payload: ctx.serializeError(error),
+      type: 'atomize_success',
+      payload: {
+        success: true,
+        bngl: imported.bnglSource,
+        warnings: imported.warnings,
+        diagnostics: imported.diagnostics,
+        provenance: imported.provenance,
+      } as unknown as import('../../types').AtomizerResult,
     };
     ctx.postMessage(response);
+  } catch (error) {
+    if (error instanceof Bng3UnsupportedSbmlError) {
+      const response: WorkerResponse = {
+        id,
+        type: 'atomize_success',
+        payload: {
+          success: false,
+          bngl: '',
+          error: error.message,
+          code: error.code,
+          status: error.status,
+          unsupportedPackages: error.unsupportedPackages,
+          nativeRouteHint: error.nativeRouteHint,
+          diagnostics: error.diagnostics,
+        } as unknown as import('../../types').AtomizerResult,
+      };
+      ctx.postMessage(response);
+    } else {
+      console.error(`[Worker] Atomize error for job ${id}:`, error);
+      const response: WorkerResponse = {
+        id,
+        type: 'atomize_error',
+        payload: ctx.serializeError(error),
+      };
+      ctx.postMessage(response);
+    }
   } finally {
     ctx.markJobComplete(id);
   }

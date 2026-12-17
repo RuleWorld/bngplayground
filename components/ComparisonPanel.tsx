@@ -11,7 +11,7 @@ import { LoadingSpinner } from './ui/LoadingSpinner';
 import { bnglService } from '../services/bnglService';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { TimeSeriesChart, TimeSeriesSeries } from './charts/TimeSeriesChart';
-import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
+import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { toggleSetMember } from '../services/collections';
 import { ResultsExportControl } from './ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../services/resultsExport';

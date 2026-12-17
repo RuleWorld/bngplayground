@@ -105,6 +105,14 @@ jobs:
       
       - name: Build (quick)
         run: npm run build:quick
+
+      - name: Verify dist & BNG3 WASM bundle (zero legacy engine/WASMs)
+        run: npm run build:verify
+
+      - name: Build and test @bngplayground/mcp-server
+        run: |
+          npm --prefix packages/mcp-server run build
+          npm --prefix packages/mcp-server test
       
       - name: Check build output
         run: |
@@ -115,26 +123,23 @@ jobs:
           echo "Build successful: dist directory exists"
           ls -lah dist/ | head -20
 
-
-  cvode-wasm-sanitizer:
-    name: CVODE WASM sanitizer and solver tests
+  browser-wasm-smoke:
+    name: Browser WASM smoke (${{ matrix.browser }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
-
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Checkout SUNDIALS v7.4.0
+      - name: Checkout RuleHub
         uses: actions/checkout@v7
         with:
-          repository: LLNL/sundials
-          ref: v7.4.0
-          path: wasm-sundials/sundials
-
-
-      - name: Set up Emscripten
-        uses: mymindstorm/setup-emsdk@v16
+          repository: ruleworld/rulehub
+          path: RuleHub
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -144,19 +149,17 @@ jobs:
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
-      - name: Run native bytecode verifier under ASan and UBSan
-        run: |
-          ./packages/engine/tests/native/generate_native_harness.sh
-          ./packages/engine/tests/native/verify_bytecode_native
 
-      - name: Build sanitizer-enabled CVODE WASM
-        working-directory: wasm-sundials
-        run: bash ./build_wasm.sh
+      - name: Build production bundle
+        run: npm run build:quick && npm run build:verify
+
+      - name: Install Playwright (${{ matrix.browser }})
+        run: node node_modules/playwright/cli.js install ${{ matrix.browser }} --with-deps
+
+      - name: Run Playwright cross-browser WASM smoke test
+        run: npx playwright test tests/playwright/bng3-browser-smoke.spec.ts
         env:
-          CVODE_SANITIZERS: '1'
-
-      - name: Run CVODE solver tests
-        run: node scripts/run_full_tests.mjs --config vitest.config.ts packages/engine/tests/CVODESolver*.spec.ts
+          BNG3_PLAYWRIGHT_BROWSER: ${{ matrix.browser }}
   # Tool initialization safety check - verifies ODE, SSA, and NFsim runtimes
   # all load without import or initialization errors in a real browser context.
   tool-init-safety-check:

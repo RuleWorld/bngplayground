@@ -6,7 +6,8 @@ import {
 import { BioParser, BNGLGenerator } from '../../../../../services/grammar/index.js';
 import type { DefinitionSentence } from '../../../../../services/grammar/index.js';
 import type { ComposeSeedSpecies, ComposeAnalysis, ComposeMolecule } from './types.js';
-import { parseBNGLWithANTLR, formatBNGL } from '@bngplayground/engine';
+import { parseModelOrThrow } from '../../services/engine.js';
+import { formatBNGL } from '../../../../../services/bngl/formatBNGL.ts';
 import { INDRAService } from '../indra/indraService.js';
 import type { INDRADBQueryParams } from '../indra/types.js';
 
@@ -47,13 +48,7 @@ function analyzeComposedCode(
             }
         })();
 
-    const parseResult = parseBNGLWithANTLR(formattedCode);
-    if (!parseResult.success) {
-        const messages = parseResult.errors.map((error: any) => `line ${error.line}:${error.column} ${error.message}`).join('; ');
-        throw new Error(`Composed model is invalid BNGL: ${messages || 'unknown parse error'}`);
-    }
-
-    const model = parseResult.model;
+    const model = parseModelOrThrow(formattedCode);
     const ruleList: ComposeRuleResult[] = (model?.reactionRules ?? []).map((rule, index) => ({
         name: rule.name ?? `rule_${index + 1}`,
         rule: `${rule.reactants.join(' + ')} ${rule.isBidirectional ? '<->' : '->'} ${rule.products.join(' + ')} ${rule.rate}`,

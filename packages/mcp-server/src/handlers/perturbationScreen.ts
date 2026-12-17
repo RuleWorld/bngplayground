@@ -1,4 +1,4 @@
-import { perturbationScreen, estimatePerturbationSimulations } from '@bngplayground/engine';
+import { perturbationScreen, estimatePerturbationSimulations } from '../../../../services/analysis/PerturbationScreen.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { perturbationScreenArgsSchema } from '../schemas/index.js';
 import {

@@ -1,5 +1,4 @@
-import { profileLikelihood } from '@bngplayground/engine';
-import type { ProfileLikelihoodResult } from '@bngplayground/engine';
+import { profileLikelihood, type ProfileLikelihoodResult } from '../../../../services/analysis/ProfileLikelihood.ts';
 import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { identifiabilityArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
