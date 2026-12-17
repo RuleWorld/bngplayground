@@ -762,6 +762,7 @@ export interface Bng3WasmManifest {
   bng3_commit: string;
   abi_version: number;
   emsdk_version: string;
+  ci_emsdk_pin?: string;
   sundials_tag: string;
   antlr4_version: string;
   built_at?: string;

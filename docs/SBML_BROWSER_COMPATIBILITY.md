@@ -1,6 +1,6 @@
 # SBML Browser Compatibility (BNG3 `bng3_interchange.wasm`)
 
-Pinned BNG3 release commit: `aef78a02062db8acd18d4ad025297012ed94ee24` (`abi_version=65536`).
+Pinned BNG3 release commit: `c4fe50860e4deff3cd42c031ff6391ba3a953872` (`abi_version=65536`, `emsdk=4.0.4`).
 
 ## Overview
 
@@ -19,11 +19,11 @@ For models using SBML Level 3 `comp`, `multi`, `fbc`, `render`, or SBML Events (
 | SBML Events (`<listOfEvents>`) | Emitted partial metadata / fallback | Explicitly rejected in browser (`UNSUPPORTED_SBML_FEATURE`) unless supported end-to-end |
 | Missing/ambiguous kinetic laws | Could fall back to synthetic `rate=1` | Explicitly rejected (`no kineticLaw` or unsupported expression) |
 | Export formats (`sbml`, `sbml_multi`, `sedml`, `omex`, `ode`, `net`) | Independent JS writers | Native C++ BNG3 interchange writers |
-| Offline WASM footprint | `libsbml.wasm` (~15 MB+) + JS atomizer | `bng3_interchange.wasm` (5,421,713 B; gzip 1,623,715 B) |
+| Offline WASM footprint | `libsbml.wasm` (~15 MB+) + JS atomizer | `bng3_interchange.wasm` (5,548,061 B; gzip 1,652,592 B) |
 
 ## 25-BioModels Benchmark Fixture Summary (`BIOMD*.xml`)
 
-Tested against the 25 curated BioModels XML fixtures (`tests/fixtures/sbml/BIOMD*.xml`, commit `aef78a02062db8acd18d4ad025297012ed94ee24`):
+Tested against the 25 curated BioModels XML fixtures (`tests/fixtures/sbml/BIOMD*.xml`, commit `c4fe50860e4deff3cd42c031ff6391ba3a953872`):
 
 - **22 / 25** converted cleanly via `bng3_interchange` `sbml_to_bngl`
 - **21 / 22** opened cleanly in `bng3_finite` `session_open` (including `BIOMD0000000872.xml`: 18 rules, 7 species)
