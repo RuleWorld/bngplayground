@@ -30,72 +30,6 @@ interface FluxData {
   direction: 'production' | 'consumption' | 'neutral';
 }
 
-/**
- * Compute reaction fluxes based on the model's reactions and simulation results.
- * Flux is computed as rate constant * product of reactant concentrations at a given time point.
- */
-function computeFluxes(
-  results: SimulationResults,
-  timePointIndex: number,
-  selectedSpecies: string | null
-): FluxData[] {
-  // Use speciesData for actual species concentrations, not observable data
-  const speciesDataPoint = results.speciesData?.[timePointIndex] || results.data[timePointIndex];
-  if (!speciesDataPoint) return [];
-
-  // Use expandedReactions from simulation results (generated during network expansion)
-  const reactions = results.expandedReactions || [];
-  if (reactions.length === 0) return [];
-
-  const fluxes: FluxData[] = [];
-
-  reactions.forEach((reaction, index) => {
-    const reactionName = `R${index + 1}`;
-    const rateConstant = reaction.rateConstant ?? 1;
-
-    // Compute the flux as rate_constant * product of reactant concentrations
-    let flux = rateConstant;
-    const reactantConcentrations: number[] = [];
-
-    reaction.reactants.forEach((reactant) => {
-      // Find the species concentration from the data point
-      const concentration = speciesDataPoint[reactant] ?? 0;
-      const numericConc = typeof concentration === 'number' ? concentration : 0;
-      reactantConcentrations.push(numericConc);
-      flux *= numericConc;
-    });
-
-    // Determine direction relative to selected species
-    let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
-    if (selectedSpecies) {
-      const isReactant = reaction.reactants.some((r) => r.includes(selectedSpecies));
-      const isProduct = reaction.products.some((p) => p.includes(selectedSpecies));
-      if (isReactant && !isProduct) {
-        direction = 'consumption';
-      } else if (isProduct && !isReactant) {
-        direction = 'production';
-      } else if (isReactant && isProduct) {
-        direction = 'neutral'; // catalytic
-      }
-    }
-
-    fluxes.push({
-      reactionName,
-      rate: typeof reaction.rate === 'number' ? reaction.rate : parseFloat(String(reaction.rate)) || 0,
-      rateConstant,
-      reactants: reaction.reactants,
-      products: reaction.products,
-      flux,
-      direction,
-    });
-  });
-
-  // Sort by absolute flux value (descending)
-  fluxes.sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
-
-  return fluxes;
-}
-
 export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results, modelSource }) => {
   const [selectedTimeIndex, setSelectedTimeIndex] = useState(() => Math.max(0, (results?.data.length ?? 1) - 1));
   const [selectedSpecies, setSelectedSpecies] = useState<string | null>(null);
@@ -156,12 +90,33 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     return model.species.map((s) => s.name);
   }, [model]);
 
-  const fluxData = useMemo(() => {
-    if (!results || !results.data) return [];
-    const lastIndex = results.data.length - 1;
-    const timeIndex = selectedTimeIndex > lastIndex ? lastIndex : selectedTimeIndex;
-    return computeFluxes(results, timeIndex, selectedSpecies);
-  }, [results, selectedTimeIndex, selectedSpecies]);
+  const fluxData = useMemo<FluxData[]>(() => {
+    if (!bng3IntegratedFlux || bng3IntegratedFlux.length === 0) return [];
+    const reactions = results?.expandedReactions ?? model?.reactions ?? [];
+    return bng3IntegratedFlux
+      .map((fluxVal, index): FluxData => {
+        const rxn = reactions[index];
+        const reactants = rxn?.reactants ?? [];
+        const products = rxn?.products ?? [];
+        let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
+        if (selectedSpecies) {
+          const isReactant = reactants.some((r) => r.includes(selectedSpecies));
+          const isProduct = products.some((p) => p.includes(selectedSpecies));
+          if (isReactant && !isProduct) direction = 'consumption';
+          else if (isProduct && !isReactant) direction = 'production';
+        }
+        return {
+          reactionName: rxn?.name ?? `R${index + 1}`,
+          rate: typeof rxn?.rate === 'number' ? rxn.rate : parseFloat(String(rxn?.rate ?? 0)) || 0,
+          rateConstant: rxn?.rateConstant ?? 0,
+          reactants,
+          products,
+          flux: Number(fluxVal) || 0,
+          direction,
+        };
+      })
+      .sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
+  }, [bng3IntegratedFlux, model, results, selectedSpecies]);
 
   const topFluxes = useMemo(() => {
     return fluxData.slice(0, topN);

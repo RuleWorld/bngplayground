@@ -99,6 +99,15 @@ describe('MCP 2026-07-28 HTTP serving', () => {
       });
       expect(result.isError).not.toBe(true);
       expect((result.structuredContent as { success: boolean }).success).toBe(true);
+
+      for (const retiredTool of ['diagnose', 'analyze_residuals', 'assess_model_maturity', 'suggest_annotations', 'qssa_reduction']) {
+        const retiredRes = await client.callTool({
+          name: retiredTool,
+          arguments: { code: SIMPLE_MODEL },
+        });
+        expect(retiredRes.isError).toBe(true);
+        expect((retiredRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_TOOL');
+      }
     } finally {
       await client.close();
       await handler.close();

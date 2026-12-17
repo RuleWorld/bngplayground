@@ -119,6 +119,23 @@ test.describe(`BNG3 Cross-Browser Smoke (${TARGET_BROWSER})`, () => {
       expect([...fetchedAssets].some((x) => x.startsWith('200:bng3_finite.wasm'))).toBe(true);
       expect([...fetchedAssets].some((x) => /(?:^|:)(cvode|nfsim|nauty|igraph|libbng|libsbml|spatial)\.wasm$/i.test(x))).toBe(false);
 
+      // Switch to NFsim method and verify bng3_nf.wasm executes cleanly
+      const nfWasmPromise = page.waitForResponse(
+        (resp) => resp.url().includes('bng3_nf.wasm') && resp.status() === 200,
+        { timeout: 30_000 },
+      );
+      await page.locator('button[aria-label="Configure simulation options"]').click();
+      await page.locator('button[aria-label="Select NFsim method"]').click();
+      await page.locator('#sim-tend').fill('2');
+      await page.locator('#sim-steps').fill('10');
+      await page.locator('button[aria-label="Configure simulation options"]').click();
+      await page.locator('button[aria-label="Run simulation"]').click();
+      await nfWasmPromise;
+      await page.locator('button[aria-label="Run simulation"]:not([disabled])').waitFor({ timeout: 30_000 });
+      await page.locator('[data-testid="bng3-provenance-badge"]').waitFor({ timeout: 30_000 });
+      expect([...fetchedAssets].some((x) => x.startsWith('200:bng3_nf.wasm'))).toBe(true);
+      expect([...fetchedAssets].some((x) => /(?:^|:)nfsim\.wasm$/i.test(x))).toBe(false);
+
       // Assert unsupported SBML fails loudly with native Python hint
       const sbmlPath = join(tmpDir, 'unsupported_fbc.xml');
       writeFileSync(sbmlPath, UNSUPPORTED_FBC_SBML);

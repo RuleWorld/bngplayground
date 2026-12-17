@@ -4,9 +4,11 @@ import { diagnoseModelArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs } from '../services/engine.js';
 import { diagnoseModelDeep } from '../services/intelligence.js';
 import { suggestModelFixes } from '../services/intelligence.js';
-import { handleAnalyzeResiduals } from './analyzeResiduals.js';
-import { handleAssessModelMaturity } from './assessModelMaturity.js';
-import { handleDiagnose } from './diagnose.js';
+import {
+    runModelMaturity,
+    runQuickDiagnostics,
+    runResidualAnalysis,
+} from '../services/internalDiagnostics.js';
 import { structureError } from '../services/errors.js';
 
 const diagnoseModelUnifiedArgsSchema = diagnoseModelArgsSchema.extend({
@@ -37,7 +39,7 @@ export async function handleDiagnoseModel(args: ToolArgs): Promise<ToolResult<an
         const parsedArgs = parseArgs('diagnose_model', diagnoseModelUnifiedArgsSchema, args) as DiagnoseModelArgs;
 
         const core = parsedArgs.mode === 'quick'
-            ? (await handleDiagnose({ code: parsedArgs.code })).structuredContent
+            ? (await runQuickDiagnostics({ code: parsedArgs.code })).structuredContent
             : await diagnoseModelDeep({
                 code: parsedArgs.code,
                 method: parsedArgs.method,
@@ -64,7 +66,7 @@ export async function handleDiagnoseModel(args: ToolArgs): Promise<ToolResult<an
         }
 
         if (parsedArgs.include_residuals && parsedArgs.experimental_data && parsedArgs.experimental_data.length > 0) {
-            const residuals = await handleAnalyzeResiduals({
+            const residuals = await runResidualAnalysis({
                 code: parsedArgs.code,
                 experimental_data: parsedArgs.experimental_data,
                 parameters: parsedArgs.residual_parameters,
@@ -75,7 +77,7 @@ export async function handleDiagnoseModel(args: ToolArgs): Promise<ToolResult<an
         }
 
         if (parsedArgs.include_maturity) {
-            const maturity = await handleAssessModelMaturity({
+            const maturity = await runModelMaturity({
                 code: parsedArgs.code,
                 validation_history: parsedArgs.validation_history,
                 parameter_sources: parsedArgs.parameter_sources,

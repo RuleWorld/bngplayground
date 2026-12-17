@@ -556,6 +556,7 @@ export interface IgraphAnalysisResult {
     degree: number[];
     inDegree: number[];
     outDegree: number[];
+    hubNodeIndices?: number[];
     betweenness: number[];
     closeness: number[];
     pagerank: number[];
