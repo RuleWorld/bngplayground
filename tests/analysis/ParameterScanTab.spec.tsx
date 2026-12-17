@@ -249,4 +249,37 @@ describe('ParameterScanTab component', () => {
         await waitFor(() => expect(bnglService.parameterScan).toHaveBeenCalledTimes(1));
         expect(bnglService.prepareModel).not.toHaveBeenCalled();
     });
+
+    it('enables Run Scan immediately on initial render using the default selected parameter and bounds', async () => {
+        const model = seedLinkedModel();
+        vi.mocked(bnglService.parameterScan).mockResolvedValue({
+            dimensions: 1,
+            scanParameters: [{ name: 'L0', values: [1, 10, 100] }],
+            observableNames: ['Lfree'],
+            pointCount: 3,
+            statusCodes: new Uint32Array([0, 0, 0]),
+            points: [
+                { parameters: { L0: 1 }, observables: { Lfree: 1 }, statusCode: 0 },
+                { parameters: { L0: 10 }, observables: { Lfree: 10 }, statusCode: 0 },
+                { parameters: { L0: 100 }, observables: { Lfree: 100 }, statusCode: 0 },
+            ],
+            oneD: {
+                parameterName: 'L0',
+                values: [
+                    { parameterValue: 1, observables: { Lfree: 1 } },
+                    { parameterValue: 10, observables: { Lfree: 10 } },
+                    { parameterValue: 100, observables: { Lfree: 100 } },
+                ],
+            },
+            provenance: {} as any,
+        });
+
+        render(<ParameterScanTab model={model} bnglText="begin model\nend model" />);
+
+        const runButton = screen.getByRole('button', { name: /run scan/i });
+        await waitFor(() => expect(runButton).not.toBeDisabled());
+        fireEvent.click(runButton);
+        await waitFor(() => expect(bnglService.parameterScan).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(bnglService.parameterScan).mock.calls[0][0].parameters[0].name).toBe('L0');
+    });
 });

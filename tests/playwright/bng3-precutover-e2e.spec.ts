@@ -11,8 +11,10 @@ const PINNED_MANIFEST = JSON.parse(
 ) as { bng3_commit: string };
 const PINNED_SHORT_COMMIT = PINNED_MANIFEST.bng3_commit.slice(0, 8);
 const PREVIEW_PORT = 4189;
-const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}/bngplayground/`;
-const SBML_FIXTURES = '/tmp/bng3-pg-work/pg-base/tests/fixtures/sbml';
+const RAW_BASE_PATH = process.env.VITE_BASE_PATH || '/bngplayground/';
+const BASE_PATH = `${RAW_BASE_PATH.startsWith('/') ? '' : '/'}${RAW_BASE_PATH}${RAW_BASE_PATH.endsWith('/') ? '' : '/'}`;
+const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}${BASE_PATH}`;
+const SBML_FIXTURES = process.env.BNG3_SBML_FIXTURES || join(REPO_ROOT, 'tests', 'fixtures', 'sbml');
 
 const TEST_BNGL = `begin model
 begin parameters

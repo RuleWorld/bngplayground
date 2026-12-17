@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import process from 'node:process';
 
 const PORT = Number(process.env.TOOL_INIT_PORT || 3000);
-const BASE_PATH = '/bngplayground/';
+const RAW_BASE_PATH = process.env.VITE_BASE_PATH || '/bngplayground/';
+const BASE_PATH = `${RAW_BASE_PATH.startsWith('/') ? '' : '/'}${RAW_BASE_PATH}${RAW_BASE_PATH.endsWith('/') ? '' : '/'}`;
 const BASE_URL = `http://localhost:${PORT}${BASE_PATH}`;
 
 const MINIMAL_BNGL = `begin model

@@ -253,18 +253,18 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   // Bounds must use the quantity being scanned. For a seed amount of 2*L0,
   // scanning L0=10 must center around 10, not the seed concentration 20.
   const baseParam1 = useMemo(() => {
-    if (!parameter1 || !model) return undefined;
-    return parameterTypeMap[parameter1] === 'parameter'
-      ? model.parameters[parameter1]
-      : speciesMap.get(parameter1)?.initialConcentration;
-  }, [parameter1, model, parameterTypeMap, speciesMap]);
+    if (!effectiveParameter1 || !model) return undefined;
+    return parameterTypeMap[effectiveParameter1] === 'parameter'
+      ? model.parameters[effectiveParameter1]
+      : speciesMap.get(effectiveParameter1)?.initialConcentration;
+  }, [effectiveParameter1, model, parameterTypeMap, speciesMap]);
 
   const baseParam2 = useMemo(() => {
-    if (!parameter2 || !model) return undefined;
-    return parameterTypeMap[parameter2] === 'parameter'
-      ? model.parameters[parameter2]
-      : speciesMap.get(parameter2)?.initialConcentration;
-  }, [parameter2, model, parameterTypeMap, speciesMap]);
+    if (!effectiveParameter2 || !model) return undefined;
+    return parameterTypeMap[effectiveParameter2] === 'parameter'
+      ? model.parameters[effectiveParameter2]
+      : speciesMap.get(effectiveParameter2)?.initialConcentration;
+  }, [effectiveParameter2, model, parameterTypeMap, speciesMap]);
 
   const [defaultParam1Lower, defaultParam1Upper] = useMemo(() => {
     if (baseParam1 === undefined) return [0, 0];
@@ -329,9 +329,9 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
   const canRunScan = () => {
     if (!selectedObservable || !observableNames.includes(selectedObservable)) return false;
-    if (!parameter1 || !effectiveParam1Start || !effectiveParam1End || !param1Steps) return false;
+    if (!effectiveParameter1 || !effectiveParam1Start || !effectiveParam1End || !param1Steps) return false;
     if (isLogScale && (Number(effectiveParam1Start) <= 0 || Number(effectiveParam1End) <= 0)) return false;
-    if (scanType === '2d' && (!parameter2 || parameter2 === parameter1 || !effectiveParam2Start || !effectiveParam2End || !param2Steps)) {
+    if (scanType === '2d' && (!effectiveParameter2 || effectiveParameter2 === effectiveParameter1 || !effectiveParam2Start || !effectiveParam2End || !param2Steps)) {
       return false;
     }
     if (scanType === '2d' && isLogScale && (Number(effectiveParam2Start) <= 0 || Number(effectiveParam2End) <= 0)) return false;
@@ -374,7 +374,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         setError('Please provide valid numeric settings for the second parameter.');
         return;
       }
-      if (parameter2 === parameter1) {
+      if (effectiveParameter2 === effectiveParameter1) {
         setError('Select two different parameters for a 2D scan.');
         return;
       }
@@ -421,8 +421,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     try {
       const scanSource = bnglText || (typeof bnglService.getModelSource === 'function' ? bnglService.getModelSource(model) : undefined);
       const isDirectSpeciesScan =
-        parameterTypeMap[parameter1] === 'species' ||
-        (scanType === '2d' && parameterTypeMap[parameter2] === 'species');
+        parameterTypeMap[effectiveParameter1] === 'species' ||
+        (scanType === '2d' && parameterTypeMap[effectiveParameter2] === 'species');
 
       // Prefer BNG3 native C++ session_parameter_scan when scanning BNGL parameters with source available.
       if (
@@ -432,10 +432,10 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       ) {
         const axes =
           scanType === '1d'
-            ? [{ name: parameter1, values: range1 }]
+            ? [{ name: effectiveParameter1, values: range1 }]
             : [
-                { name: parameter1, values: range1 },
-                { name: parameter2, values: range2 },
+                { name: effectiveParameter1, values: range1 },
+                { name: effectiveParameter2, values: range2 },
               ];
         const scanResult = await bnglService.parameterScan(
           {
@@ -479,16 +479,16 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       cachedModelIdRef.current = modelId;
 
       if (scanType === '1d') {
-        const result: OneDResult = { parameterName: parameter1, values: [] };
+        const result: OneDResult = { parameterName: effectiveParameter1, values: [] };
         let completed = 0;
         for (const value of range1) {
           // The engine refreshes all dependent species using their complete
           // initial expressions; copying `value` to seeds breaks 2*L0, etc.
-          const overrides: Record<string, number> = { [parameter1]: value };
+          const overrides: Record<string, number> = { [effectiveParameter1]: value };
 
           const simResults = await bnglService.simulateCached(modelId, overrides, simulationOptions, {
             signal: controller.signal,
-            description: `Parameter scan (${parameter1}=${value})`,
+            description: `Parameter scan (${effectiveParameter1}=${value})`,
           });
           const lastPoint = simResults.data.at(-1) ?? {};
           const observables = observableNames.reduce<Record<string, number>>((acc, name) => {
@@ -515,12 +515,12 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         for (let yi = 0; yi < range2.length; yi += 1) {
           for (let xi = 0; xi < range1.length; xi += 1) {
             const overrides: Record<string, number> = {
-              [parameter1]: range1[xi],
-              [parameter2]: range2[yi],
+              [effectiveParameter1]: range1[xi],
+              [effectiveParameter2]: range2[yi],
             };
             const simResults = await bnglService.simulateCached(modelId, overrides, simulationOptions, {
               signal: controller.signal,
-              description: `2D parameter scan (${parameter1}, ${parameter2})`,
+              description: `2D parameter scan (${effectiveParameter1}, ${effectiveParameter2})`,
             });
             const lastPoint = simResults.data.at(-1) ?? {};
             observableNames.forEach((name) => {
@@ -534,7 +534,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         }
         if (isMountedRef.current) {
           setTwoDResult({
-            parameterNames: [parameter1, parameter2],
+            parameterNames: [effectiveParameter1, effectiveParameter2],
             xValues: range1,
             yValues: range2,
             grid,
@@ -655,8 +655,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       modelSource: scanModelSource,
       settings: {
         scanType,
-        parameter1,
-        parameter2: scanType === '2d' ? parameter2 : undefined,
+        parameter1: effectiveParameter1,
+        parameter2: scanType === '2d' ? effectiveParameter2 : undefined,
         parameter1Range: { start: effectiveParam1Start, end: effectiveParam1End, steps: param1Steps },
         parameter2Range: scanType === '2d' ? { start: effectiveParam2Start, end: effectiveParam2End, steps: param2Steps } : undefined,
         method,
@@ -692,8 +692,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     oneDResult,
     param1Steps,
     param2Steps,
-    parameter1,
-    parameter2,
+    effectiveParameter1,
+    effectiveParameter2,
     scanModelSource,
     scanType,
     selectedObservable,
@@ -892,7 +892,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               ? 'This model has no observables to plot. Add at least one observable before running a scan.'
               : !selectedObservable
                 ? 'Select an observable to plot before running the scan.'
-                : scanType === '2d' && parameter1 && parameter2 === parameter1
+                : scanType === '2d' && effectiveParameter1 && effectiveParameter2 === effectiveParameter1
                   ? 'Choose a different second parameter for a 2D scan.'
                   : `Choose a ${scanType === '2d' ? 'different parameter or species amount for each axis, enter start and end values, and set scan points' : 'parameter or species amount, enter start and end values, and set scan points'} to enable Run Scan.`}
           </p>

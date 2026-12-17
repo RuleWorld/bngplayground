@@ -273,18 +273,6 @@
                 };
             });
 
-            // Optionally restrict to verified/visible models
-            try {
-                const vresp = await fetch('./visible-models.json');
-                const vjson = await vresp.json();
-                const visibleSet = new Set(vjson.models || []);
-                const before = models.length;
-                models = models.filter(m => visibleSet.has(m.id) || visibleSet.has((m.path||m.filename||'').replace(/\.bngl$/i, '')));
-                console.log('UMAP: filtered models from', before, 'to', models.length, 'using visible-models.json');
-            } catch (e) {
-                console.warn('UMAP: visible-models.json not available, showing all models');
-            }
-
             // Optionally enrich with constants-derived category memberships.
             // This supports overlapping categories (one model can belong to many).
             try {

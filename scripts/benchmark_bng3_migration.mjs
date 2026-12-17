@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const DIST_BNG3 = join(REPO_ROOT, 'dist', 'bng3');
 const REPORT_OUT = process.env.R4_BENCHMARK_OUT
-  || '/Users/akutuva/.gemini/antigravity/brain/187b4a0c-f575-4326-bfef-624e49883fdd/scratch/.agents/teamwork/orchestrator/R4_BENCHMARK_REPORT.json';
+  || join(REPO_ROOT, 'artifacts', 'R4_BENCHMARK_REPORT.json');
 
 const MODELS = {
   small_ode: `begin model
@@ -170,7 +170,9 @@ async function run() {
 
   // 3. Browser (Chromium over vite preview) cold startup, WASM fetch+init, and peak memory
   const port = 4191;
-  const previewUrl = `http://127.0.0.1:${port}/bngplayground/`;
+  const rawBase = process.env.VITE_BASE_PATH || '/bngplayground/';
+  const basePath = `${rawBase.startsWith('/') ? '' : '/'}${rawBase}${rawBase.endsWith('/') ? '' : '/'}`;
+  const previewUrl = `http://127.0.0.1:${port}${basePath}`;
   const proc = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
     cwd: REPO_ROOT,
     stdio: 'ignore',

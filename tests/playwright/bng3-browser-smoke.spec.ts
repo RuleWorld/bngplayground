@@ -10,7 +10,9 @@ const PINNED_MANIFEST = JSON.parse(
 ) as { bng3_commit: string };
 const PINNED_SHORT_COMMIT = PINNED_MANIFEST.bng3_commit.slice(0, 8);
 const PREVIEW_PORT = Number(process.env.BNG3_SMOKE_PORT || 4191);
-const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}/bngplayground/`;
+const RAW_BASE_PATH = process.env.VITE_BASE_PATH || '/bngplayground/';
+const BASE_PATH = `${RAW_BASE_PATH.startsWith('/') ? '' : '/'}${RAW_BASE_PATH}${RAW_BASE_PATH.endsWith('/') ? '' : '/'}`;
+const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}${BASE_PATH}`;
 const TARGET_BROWSER = (process.env.BNG3_PLAYWRIGHT_BROWSER || 'chromium').toLowerCase();
 
 const TEST_BNGL = `begin model

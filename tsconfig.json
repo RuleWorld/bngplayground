@@ -60,15 +60,6 @@
     "artifacts",
     "wasm-*",
     "tests/**",
-    "changes/**",
-    "tools/validation/benchmark_vs_bng2.ts",
-    "tools/validation/compare_bng2.ts",
-    "tools/validation/compare_networks.ts",
-    "tools/validation/complete_benchmark.ts",
-    "tools/validation/full_benchmark.ts",
-    "tools/validation/full_ode_benchmark.ts",
-    "tools/validation/generate_refs.ts",
-    "tools/validation/verify_all.ts",
-    "tools/validation/verify_models.ts"
+    "changes/**"
   ]
 }
