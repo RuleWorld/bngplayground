@@ -156,8 +156,14 @@ async function main() {
     }
     console.log('');
 
-    const runtimeErrors = allErrors.filter((e) =>
-      /import|runtime|WASM|nfsim|module|importScripts|worker.error/i.test(e),
+    const IGNORED_EXTERNAL_CONSOLE_ERRORS = [
+      /Failed trying to load default language strings.*monaco-editor/i,
+      /cdn\.jsdelivr\.net\/npm\/monaco-editor@.*simpleWorker\.nls\.js/i,
+    ];
+    const runtimeErrors = allErrors.filter(
+      (e) =>
+        /import|runtime|WASM|nfsim|module|importScripts|worker.error/i.test(e) &&
+        !IGNORED_EXTERNAL_CONSOLE_ERRORS.some((pat) => pat.test(e)),
     );
     if (runtimeErrors.length > 0) {
       console.error('Runtime/import errors detected in console:');
