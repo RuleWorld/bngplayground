@@ -40,7 +40,7 @@ try {
     resource_templates: templates.resourceTemplates.length,
     parse_is_error: parsed.isError === true,
   }, null, 2) + '\n');
-  if (client.getProtocolEra() !== 'modern' || tools.tools.length !== 36 || parsed.isError === true) process.exitCode = 1;
+  if (client.getProtocolEra() !== 'modern' || tools.tools.length !== 31 || parsed.isError === true) process.exitCode = 1;
 } finally {
   await client.close();
 }
