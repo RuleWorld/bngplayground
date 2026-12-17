@@ -306,20 +306,65 @@ test.describe('BNG3 Pre-Cutover Browser E2E (dist/ over vite preview HTTP)', () 
     }, { timeout: 20_000 }).toBe(true);
     await ctx1.close();
 
-    // Part B: Cancellation & worker recovery in fresh real browser context
+    // Part B: Deterministic in-flight cancellation & worker recovery in fresh real browser context
     const ctx2 = await browser.newContext();
     const p2 = await ctx2.newPage();
     await p2.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
     await p2.locator('button[aria-label="Run simulation"]:not([disabled])').waitFor({ timeout: 20_000 });
-    // Trigger simulation, immediately click Cancel if SimulationModal appears, then re-run cleanly
+
+    // Load a high-propensity 2-species SSA model (~10s runtime, negligible memory) so SimulationModal Cancel is always visible
+    const slowSsaPath = join(tmpDir, 'slow_ssa_cancel.bngl');
+    writeFileSync(
+      slowSsaPath,
+      `begin model
+begin parameters
+  kf 2000
+  kr 2000
+end parameters
+begin molecule types
+  A()
+  B()
+end molecule types
+begin seed species
+  A() 20000
+  B() 0
+end seed species
+begin observables
+  Molecules A A()
+  Molecules B B()
+end observables
+begin reaction rules
+  A() <-> B() kf, kr
+end reaction rules
+end model`,
+    );
+    await p2.locator('input[data-testid="editor-load-input"]').setInputFiles(slowSsaPath);
+    await p2.locator('button[aria-label="Parse BNGL code"]').click();
+    await p2.waitForTimeout(300);
+    await p2.locator('button[aria-label="Configure simulation options"]').click();
+    await p2.locator('button[aria-label="Select SSA method"]').click();
+    await p2.locator('#sim-tend').fill('50');
+    await p2.locator('#sim-steps').fill('2000');
+    await p2.locator('button[aria-label="Configure simulation options"]').click();
+
     await p2.locator('button[aria-label="Run simulation"]').click();
     const cancelBtn = p2.locator('[role="dialog"][aria-label="Simulation progress"] button:has-text("Cancel")');
-    if (await cancelBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-      await cancelBtn.click();
-    } else {
-      await p2.locator('[data-testid="bng3-provenance-badge"]').waitFor({ timeout: 20_000 });
-    }
-    // Now run ODE again and assert worker is healthy & returns provenance
+    await cancelBtn.waitFor({ state: 'visible', timeout: 10_000 });
+    await cancelBtn.click();
+    await cancelBtn.waitFor({ state: 'detached', timeout: 10_000 });
+
+    // Now load fast two-parameter model, switch back to ODE, run, and assert worker recovered with provenance
+    const fastOdePath = join(tmpDir, 'fast_ode_recover.bngl');
+    writeFileSync(fastOdePath, TEST_BNGL);
+    await p2.locator('input[data-testid="editor-load-input"]').setInputFiles(fastOdePath);
+    await p2.locator('button[aria-label="Parse BNGL code"]').click();
+    await p2.waitForTimeout(300);
+    await p2.locator('button[aria-label="Configure simulation options"]').click();
+    await p2.locator('button[aria-label="Select ODE method"]').click();
+    await p2.locator('#sim-tend').fill('10');
+    await p2.locator('#sim-steps').fill('20');
+    await p2.locator('button[aria-label="Configure simulation options"]').click();
+
     await p2.locator('button[aria-label="Run simulation"]').click();
     await p2.locator('[data-testid="bng3-provenance-badge"]').waitFor({ timeout: 20_000 });
     await expect(p2.locator('[data-testid="bng3-provenance-badge"]')).toContainText(PINNED_SHORT_COMMIT);
