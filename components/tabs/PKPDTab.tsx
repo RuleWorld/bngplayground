@@ -103,9 +103,9 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
   const handleGenerateModel = useCallback(async () => {
     setError(null);
     try {
-      const engine = await import('@bngplayground/engine');
-      if (engine.generatePKModel) {
-        const result = engine.generatePKModel({
+      const { generatePKModel } = await import('../../services/analysis/pkpd/PKTemplates');
+      if (generatePKModel) {
+        const result = generatePKModel({
           type: modelType,
           drugName,
           route,

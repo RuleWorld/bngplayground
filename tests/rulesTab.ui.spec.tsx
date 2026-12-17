@@ -2,7 +2,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { parseBNGLStrict } from '../packages/engine/src/parser/BNGLParserWrapper';
+import { parseBNGL as parseBNGLStrict } from '../services/parseBNGL';
 import { RulesTab } from '../components/tabs/RulesTab';
 
 const STATE_CHANGE_MODEL = `begin model

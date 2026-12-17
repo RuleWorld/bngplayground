@@ -1,21 +1,17 @@
-import {
-    BNGLModel,
-    parseBNGLWithANTLR,
-    generateExpandedNetwork,
-    extractMoleculeNames,
-    updateMassActionRates,
-    forkPreparedModel,
-    updatePreparedModel,
-    findUnreachableRules,
-    buildContactMap,
-    validateModel,
-} from '@bngplayground/engine';
+import type { BNGLModel, BNGLReaction } from '../../../../types/engine.ts';
+import { parseBNGL } from '../../../../services/parseBNGL.ts';
+import { extractMoleculeNames } from '../../../../services/bngl/patternTokens.ts';
+import { findUnreachableRules } from '../../../../services/bngl/UnreachableRules.ts';
+import { buildContactMap } from '../../../../services/bngl/ContactMapBuilder.ts';
+import { validateModel } from '../../../../services/bngl/ValidateModel.ts';
+import { forkPreparedModel, updatePreparedModel } from '../../../../services/bngl/preparedModel.ts';
+import { parseNetFile } from '../../../../services/bngl/NetParser.ts';
 import { z } from 'zod';
 import {
     ToolArgs,
     ToolResult,
 } from '../types/index.js';
-import { assertSupportedMcpSolver } from '../bng3NodeClient.js';
+import { assertSupportedMcpSolver, bng3NodeExportText } from '../bng3NodeClient.js';
 
 /**
  * Wraps a payload into a standardized Model Context Protocol (MCP) tool response format.
@@ -134,14 +130,15 @@ export function parseArgs<T extends z.ZodTypeAny>(toolName: string, schema: T, a
  * @throws {Error} If parsing fails, throws an Error containing details about the parse failures.
  */
 export function parseModelOrThrow(code: string): BNGLModel {
-    const result = parseBNGLWithANTLR(code);
-    if (!result.success || !result.model) {
-        const message = result.errors.length > 0
-            ? result.errors.map((error: any) => `line ${error.line}:${error.column} ${error.message}`).join('; ')
-            : 'Unknown BNGL parse failure';
-        throw new Error(`BNGL parse failed: ${message}`);
+    if (!code || !code.trim()) {
+        throw new Error('BNGL parse failed: Empty model input');
     }
-    return result.model;
+    try {
+        return parseBNGL(code);
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`BNGL parse failed: ${message}`, { cause: err });
+    }
 }
 
 /**
@@ -250,15 +247,20 @@ export function applyNetworkOptions<T extends { max_agents?: number; max_reactio
  * @param model The unexpanded or partially expanded BNGLModel object.
  * @returns A promise that resolves to the fully expanded BNGLModel.
  */
-export async function expandModel(model: BNGLModel): Promise<BNGLModel> {
-    return generateExpandedNetwork(
-        model,
-        () => { },
-        () => { },
-    );
+export async function expandModel(model: BNGLModel, bnglCode?: string): Promise<BNGLModel> {
+    if (!bnglCode?.trim()) {
+        return model;
+    }
+    const netText = await bng3NodeExportText(bnglCode, 'net', { generateNetwork: true });
+    const parsedNet = parseNetFile(netText);
+    return {
+        ...model,
+        species: parsedNet.model.species.length > 0 ? parsedNet.model.species : model.species,
+        reactions: parsedNet.model.reactions,
+    };
 }
 
-// Molecule-name extraction and unreachable rules analysis live in `@bngplayground/engine`;
+// Molecule-name extraction and unreachable rules analysis live in relocated pure helpers;
 // re-exported here so existing importers of this module keep working.
 export { extractMoleculeNames, findUnreachableRules, validateModel, buildContactMap };
 
@@ -298,4 +300,14 @@ export function applyPreparedModelOverrides(model: BNGLModel, overrides: Record<
     return updatePreparedModel(prepared, overrides, { mutate: true }).model;
 }
 
-export { updateMassActionRates };
+export function updateMassActionRates(
+    reactions: BNGLReaction[],
+    parameters: Record<string, number>,
+): void {
+    for (const reaction of reactions) {
+        const expr = reaction.rateExpression ?? reaction.rate;
+        if (typeof expr === 'string' && expr in parameters && Number.isFinite(parameters[expr])) {
+            reaction.rateConstant = parameters[expr];
+        }
+    }
+}

@@ -57,7 +57,7 @@ describe('MCP 2026-07-28 HTTP serving', () => {
       expect(client.getInstructions()).toContain('RuleHub');
 
       const tools = await client.listTools();
-      expect(tools.tools).toHaveLength(36);
+      expect(tools.tools).toHaveLength(31);
       const simulate = tools.tools.find((tool) => tool.name === 'simulate');
       expect(simulate?._meta?.ui).toEqual({ resourceUri: SIMULATION_APP_URI });
       expect(tools.tools.find((tool) => tool.name === 'compose_model')).toBeUndefined();

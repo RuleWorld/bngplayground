@@ -146,17 +146,13 @@ describe('Offline Packaged Node Compatibility & Real MCP Stdio Client', () => {
       if (entry === '@bngplayground' || entry === '.bin') continue;
       symlinkSync(join(REPO_ROOT, 'node_modules', entry), join(nmDir, entry));
     }
-    // Also provide compiled @bngplayground/engine & @bngplayground/rulehub from the packed tarball's own dist/
+    // Also provide compiled @bngplayground/rulehub from the packed tarball's own dist/
     const bngScopeDir = join(nmDir, '@bngplayground');
     rmSync(bngScopeDir, { recursive: true, force: true });
     mkdirSync(bngScopeDir, { recursive: true });
-    const engPkg = join(bngScopeDir, 'engine');
     const rhPkg = join(bngScopeDir, 'rulehub');
-    mkdirSync(engPkg, { recursive: true });
     mkdirSync(rhPkg, { recursive: true });
-    execFileSync('ln', ['-s', join(pkgRoot, 'dist', 'packages', 'engine', 'src'), join(engPkg, 'dist')]);
     execFileSync('ln', ['-s', join(pkgRoot, 'dist', 'packages', 'rulehub', 'src'), join(rhPkg, 'dist')]);
-    execFileSync('cp', [join(REPO_ROOT, 'packages', 'engine', 'package.json'), join(engPkg, 'package.json')]);
     execFileSync('cp', [join(REPO_ROOT, 'packages', 'rulehub', 'package.json'), join(rhPkg, 'package.json')]);
 
     // Launch real .bin/ruleworld-mcp symlink over stdio without MCP_SERVER_RUN=true and with no python3 on PATH

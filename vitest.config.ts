@@ -5,7 +5,6 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "./"),
-      "@bngplayground/engine": resolve(__dirname, "packages/engine/src"),
       "@bngplayground/rulehub": resolve(__dirname, "packages/rulehub/src"),
     },
   },
@@ -16,7 +15,6 @@ export default defineConfig({
     include: [
       "tests/**/*.{test,spec}.{ts,tsx}",
       "src/**/*.{test,spec}.{ts,tsx}",
-      "packages/engine/tests/**/*.{test,spec}.ts",
       "packages/mcp-server/tests/**/*.{test,spec}.ts",
     ],
 

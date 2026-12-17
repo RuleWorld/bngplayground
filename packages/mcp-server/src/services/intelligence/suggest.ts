@@ -1,5 +1,5 @@
 import { parseModelOrThrow, validateModel } from '../../services/engine.js';
-import { formatBNGL } from '@bngplayground/engine';
+import { formatBNGL } from '../../../../../services/bngl/formatBNGL.ts';
 import type { SuggestedFix } from './types.js';
 import { ensureModelEnvelope, insertIntoBlock } from './utils/codeUtils.js';
 

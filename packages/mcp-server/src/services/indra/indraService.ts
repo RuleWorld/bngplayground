@@ -1,7 +1,5 @@
 import type { INDRADBQueryParams, INDRAStatement } from './types.js';
-import {
-    ensureDefaultActions,
-} from '@bngplayground/engine';
+import { ensureDefaultActions } from '../../../../../services/bngl/indraModelPrep.ts';
 
 const INDRA_API_BASE = (process.env.INDRA_API_BASE ?? 'http://api.indra.bio:8000').replace(/\/$/, '');
 const INDRA_DB_BASE = (process.env.INDRA_DB_BASE ?? 'https://db.indra.bio').replace(/\/$/, '');

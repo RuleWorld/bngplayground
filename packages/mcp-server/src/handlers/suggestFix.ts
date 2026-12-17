@@ -1,16 +1,14 @@
 import { ToolArgs, ToolResult } from '../types/index.js';
-import { suggestFixArgsSchema } from '../schemas/index.js';
-import { createToolResult, parseArgs } from '../services/engine.js';
-import { suggestModelFixes } from '../services/intelligence.js';
-import { structureError } from '../services/errors.js';
+import { createToolErrorResult } from '../services/engine.js';
 
-export async function handleSuggestFix(args: ToolArgs): Promise<ToolResult<any>> {
-    try {
-        const parsedArgs = parseArgs('suggest_fix', suggestFixArgsSchema, args);
-        const suggestions = suggestModelFixes(parsedArgs.code, parsedArgs.include_auto_corrected_code ?? false);
-        return createToolResult(suggestions);
-    } catch (error) {
-        const structured = structureError(error instanceof Error ? error : new Error(String(error), { cause: error }));
-        return createToolResult(structured);
-    }
+export async function handleSuggestFix(_args: ToolArgs): Promise<ToolResult<any>> {
+    return createToolErrorResult({
+        code: 'UNSUPPORTED_LEGACY_TOOL',
+        tool: 'suggest_fix',
+        error: 'The legacy "suggest_fix" alias has been retired in BNG3 PR-P5.',
+        diagnosis: 'Standalone legacy fix-suggestion alias was consolidated into diagnose_model and validate_model.',
+        recovery: 'Use "diagnose_model" with include_fix_suggestions=true or "validate_model". See docs/MCP_MIGRATION_v1.md.',
+        severity: 'fatal',
+        relatedTools: ['diagnose_model', 'validate_model'],
+    });
 }

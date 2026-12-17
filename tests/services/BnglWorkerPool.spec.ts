@@ -414,16 +414,19 @@ describe('BnglWorkerPool class', () => {
         await expect(firstError).resolves.toMatchObject({ message: 'Worker global error: worker process crashed' });
         await expect(secondError).resolves.toMatchObject({ message: 'Worker global error: worker process crashed' });
 
-        // The pending map was cleared, so the permanent dispatcher can serve a
-        // later request without stale callbacks or additional listeners.
+        // Dead worker was terminated and replaced; the replacement worker serves subsequent requests.
+        expect(worker.terminate).toHaveBeenCalledTimes(1);
+        const replacementWorker = mockWorkerInsts.at(-1)!;
+        expect(replacementWorker).not.toBe(worker);
+
         const recovery = pool.simulate({} as any, {} as any);
         await Promise.resolve();
-        const recoveryRequest = worker.postMessage.mock.calls.at(-1)[0];
+        const recoveryRequest = replacementWorker.postMessage.mock.calls.at(-1)[0];
         const recoveryResult = { headers: [], data: [] };
-        worker.trigger({ id: recoveryRequest.id, type: 'simulate_success', payload: recoveryResult });
+        replacementWorker.trigger({ id: recoveryRequest.id, type: 'simulate_success', payload: recoveryResult });
 
         await expect(recovery).resolves.toEqual(recoveryResult);
-        expect(worker.handlers).toHaveLength(1);
+        expect(replacementWorker.handlers).toHaveLength(1);
     });
 
     it('runs an ensemble simulation automatically responding', async () => {

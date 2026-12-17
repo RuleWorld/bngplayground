@@ -6,7 +6,7 @@ import { SettingsIcon } from './icons/SettingsIcon';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SimulationOptions } from '../types';
-import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
+import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { assertSupportedSolver } from '../services/legacySolverGuard';
 
 interface SimulationControlsProps {

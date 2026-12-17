@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, it, expect } from 'vitest';
-import { SafeExpressionEvaluator } from '@bngplayground/engine';
+import { SafeExpressionEvaluator } from '../services/bngl/safeExpressionEvaluator';
 
 const compile = SafeExpressionEvaluator.compile;
 const evaluateConstant = SafeExpressionEvaluator.evaluateConstant;

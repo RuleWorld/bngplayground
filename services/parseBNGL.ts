@@ -7,9 +7,8 @@
  */
 
 import type { BNGLAlgebraicRule, BNGLModel, BNGLEvent, BNGLReactionConversionFactor, BNGLVariableStoichiometry } from '../types.ts';
-import { BNGLParser } from '@bngplayground/engine';
-import { SafeExpressionEvaluator } from '@bngplayground/engine';
-import { parseBNGLWithANTLR } from '@bngplayground/engine';
+import { BNGLParser } from './bngl/core/BNGLParser';
+import { SafeExpressionEvaluator } from './bngl/safeExpressionEvaluator';
 
 interface NetworkGenerationOptions {
   maxStoich?: Record<string, number>;
@@ -348,47 +347,37 @@ export function parseBNGL(code: string, options: ParseBNGLOptions = {}): BNGLMod
     options.checkCancelled();
   }
 
-  const result = parseBNGLWithANTLR(code);
-  if (!result.model) {
-    const errorMsg = result.errors.map(e => `Line ${e.line}:${e.column}: ${e.message}`).join('\n');
-    throw new Error(`BNGL parse error:\n${errorMsg}`);
-  }
-
-  if (!result.success && options.debug) {
-    const errorMsg = result.errors.map(e => `Line ${e.line}:${e.column}: ${e.message}`).join('\n');
-    console.warn(`[parseBNGL] ANTLR parse reported errors (best-effort model returned):\n${errorMsg}`);
-  }
-
-  if (!result.model.name && options.modelName) {
-    result.model.name = options.modelName;
+  const parsedModel = parseBNGLRegexDeprecated(code, options);
+  if (!parsedModel.name && options.modelName) {
+    parsedModel.name = options.modelName;
   }
 
   const eventMetadata = extractSBMLEventMetadata(code);
   if (eventMetadata.length > 0) {
-    result.model.events = eventMetadata;
+    parsedModel.events = eventMetadata;
   }
   const algebraicMetadata = extractSBMLAlgebraicMetadata(code);
   if (algebraicMetadata.length > 0) {
-    result.model.algebraicRules = algebraicMetadata;
+    parsedModel.algebraicRules = algebraicMetadata;
   }
   const reactionConversionFactors = extractSBMLReactionConversionFactors(code);
   if (reactionConversionFactors.length > 0) {
-    result.model.reactionConversionFactors = reactionConversionFactors;
+    parsedModel.reactionConversionFactors = reactionConversionFactors;
   }
   const speciesValueTypes = extractSBMLSpeciesValueTypes(code);
   if (Object.keys(speciesValueTypes).length > 0) {
-    result.model.speciesValueTypes = speciesValueTypes;
+    parsedModel.speciesValueTypes = speciesValueTypes;
   }
   const variableStoichiometries = extractSBMLVariableStoichiometries(code);
   if (variableStoichiometries.length > 0) {
-    result.model.variableStoichiometries = variableStoichiometries;
+    parsedModel.variableStoichiometries = variableStoichiometries;
     const byRule = new Map<string, BNGLVariableStoichiometry[]>();
     for (const entry of variableStoichiometries) {
       const existing = byRule.get(entry.ruleName);
       if (existing) existing.push(entry);
       else byRule.set(entry.ruleName, [entry]);
     }
-    for (const rule of result.model.reactionRules) {
+    for (const rule of parsedModel.reactionRules) {
       if (!rule.name) continue;
       const entries = byRule.get(rule.name);
       if (entries && entries.length > 0) {
@@ -396,7 +385,7 @@ export function parseBNGL(code: string, options: ParseBNGLOptions = {}): BNGLMod
         rule.totalRate = true;
       }
     }
-    for (const reaction of result.model.reactions) {
+    for (const reaction of parsedModel.reactions) {
       if (!reaction.name) continue;
       const entries = byRule.get(reaction.name);
       if (!entries || entries.length === 0) continue;
@@ -410,7 +399,7 @@ export function parseBNGL(code: string, options: ParseBNGLOptions = {}): BNGLMod
     }
   }
 
-  return result.model;
+  return parsedModel;
 }
 
 /**
@@ -556,6 +545,19 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
   if (speciesContent) {
     const parametersMap = new Map(Object.entries(model.parameters));
     const seedSpeciesMap = BNGLParser.parseSeedSpecies(speciesContent, parametersMap);
+    const seedExprMap = new Map<string, string>();
+    for (const raw of speciesContent.split(LINE_SPLIT_REGEX)) {
+      const cleaned = cleanLine(raw);
+      if (!cleaned) continue;
+      let remaining = cleaned.replace(/^\d+\s+/, '').replace(/^\S+:\s+/, '');
+      const firstSpace = remaining.search(/\s/);
+      if (firstSpace === -1) continue;
+      const speciesStr = remaining.slice(0, firstSpace);
+      const concentrationStr = remaining.slice(firstSpace).trim();
+      if (speciesStr && concentrationStr && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(concentrationStr)) {
+        seedExprMap.set(speciesStr, concentrationStr);
+      }
+    }
 
     const completeSpeciesName = (partial: string): string => {
       if (partial.includes('.')) {
@@ -583,8 +585,13 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
     for (const [s, amt] of seedSpeciesMap.entries()) {
       maybeCancel();
       const completed = completeSpeciesName(s);
+      const initialExpression = seedExprMap.get(s);
       logDebug('[parseBNGL] seed species', s, '=>', completed, amt);
-      model.species.push({ name: completed, initialConcentration: amt });
+      model.species.push({
+        name: completed,
+        initialConcentration: amt,
+        ...(initialExpression ? { initialExpression } : {}),
+      });
     }
   }
 
@@ -814,7 +821,7 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
       }
 
       model.reactionRules.push({
-        name: ruleName,
+        name: ruleName ?? `_R${model.reactionRules.length + 1}`,
         reactants,
         products,
         rate: forwardRateLabel,

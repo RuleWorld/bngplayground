@@ -1,98 +1,31 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { handleComposeModel } from '../src/handlers/composeModel';
 
-const originalFetch = global.fetch;
-
-afterEach(() => {
-    vi.restoreAllMocks();
-    global.fetch = originalFetch;
-});
-
-describe('compose_model INDRA sources', () => {
-    it('composes from INDRA NLP statements', async () => {
-        global.fetch = vi.fn()
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: () => 'application/json' },
-                json: async () => ({
-                    statements: [{
-                        type: 'Phosphorylation',
-                        enz: { name: 'BRAF', db_refs: {} },
-                        sub: { name: 'MAP2K1', db_refs: {} },
-                    }],
-                }),
-            })
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: () => 'application/json' },
-                json: async () => ({
-                    model: `begin model
-begin molecule types
-  BRAF()
-  MAP2K1()
-end molecule types
-begin reaction rules
-  r1: BRAF() -> MAP2K1() k1
-end reaction rules
-end model`,
-                }),
-            }) as unknown as typeof fetch;
-
+describe('compose_model (retired in PR-P5)', () => {
+    it('returns explicit UNSUPPORTED_LEGACY_TOOL error with migration guidance for indra_nlp', async () => {
         const result = await handleComposeModel({
             source: 'indra_nlp',
             indra_text: 'BRAF phosphorylates MAP2K1',
         });
 
-        expect(result.structuredContent.code).toContain('begin reaction rules');
-        expect(result.structuredContent.analysis.recognizedCount).toBe(1);
-        expect(result.structuredContent.confirmation).toContain('INDRA NLP');
+        expect(result.isError).toBe(true);
+        const sc = result.structuredContent as { code: string; tool: string; recovery: string; relatedTools: string[] };
+        expect(sc.code).toBe('UNSUPPORTED_LEGACY_TOOL');
+        expect(sc.tool).toBe('compose_model');
+        expect(sc.recovery).toContain('edit_model');
+        expect(sc.recovery).toContain('MCP_MIGRATION_v1.md');
+        expect(sc.relatedTools).toContain('edit_model');
     });
 
-    it('composes from INDRA DB statements', async () => {
-        global.fetch = vi.fn()
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: () => 'application/json' },
-                json: async () => ({
-                    results: {
-                        h1: {
-                            type: 'Phosphorylation',
-                            enz: { name: 'BRAF', db_refs: {} },
-                            sub: { name: 'MAP2K1', db_refs: {} },
-                            belief: 0.99,
-                            evidence: [{ source_api: 'reach' }],
-                        },
-                    },
-                    evidence_totals: { h1: 42 },
-                }),
-            })
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: () => 'application/json' },
-                json: async () => ({
-                    model: `begin model
-begin molecule types
-  BRAF()
-  MAP2K1()
-end molecule types
-begin reaction rules
-  r1: BRAF() -> MAP2K1() k1
-end reaction rules
-end model`,
-                }),
-            }) as unknown as typeof fetch;
-
+    it('returns explicit UNSUPPORTED_LEGACY_TOOL error with migration guidance for indra_db', async () => {
         const result = await handleComposeModel({
             source: 'indra_db',
             indra_query: { subject: 'BRAF', object: 'MAP2K1', type: 'Phosphorylation' },
         });
 
-        expect(result.structuredContent.analysis.recognizedCount).toBe(1);
-        expect(result.structuredContent.confirmation).toContain('INDRA DB');
-        expect(result.structuredContent.confirmation).toContain('42');
+        expect(result.isError).toBe(true);
+        const sc = result.structuredContent as { code: string; tool: string };
+        expect(sc.code).toBe('UNSUPPORTED_LEGACY_TOOL');
+        expect(sc.tool).toBe('compose_model');
     });
 });

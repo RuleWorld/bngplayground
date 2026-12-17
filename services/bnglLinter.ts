@@ -11,7 +11,8 @@ import type {
   ValidationSeverity,
   EditorMarker,
 } from '../types.ts';
-import { BNGLParser, extractMoleculeNames as extractMoleculeNamesRaw } from '@bngplayground/engine';
+import { BNGLParser } from './bngl/core/BNGLParser';
+import { extractMoleculeNames as extractMoleculeNamesRaw } from './bngl/patternTokens';
 
 // ============================================================================
 // Types

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from '@bngplayground/engine';
+import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from '../../services/bngl/paramUtils';
 
 describe('paramUtils', () => {
   it('parses parameters block', () => {

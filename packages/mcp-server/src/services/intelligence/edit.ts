@@ -11,7 +11,8 @@ import {
     removeLineInBlock,
 } from './utils/codeUtils.js';
 import type { DriftInfo, ScopeInfo } from './types.js';
-import { formatBNGL, SeededRandom } from '@bngplayground/engine';
+import { formatBNGL } from '../../../../../services/bngl/formatBNGL.ts';
+import { SeededRandom } from '../../../../../services/bngl/random.ts';
 import { parseModelOrThrow, validateModel } from '../../services/engine.js';
 import { composeModelFromStatements } from './compose.js';
 

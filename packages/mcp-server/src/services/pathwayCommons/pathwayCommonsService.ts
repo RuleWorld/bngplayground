@@ -5,7 +5,7 @@
  * interactions and pathways.
  */
 
-import { parseBNGLWithANTLR } from '@bngplayground/engine';
+import { parseModelOrThrow } from '../engine.js';
 
 const PC_API_BASE = 'https://www.pathwaycommons.org/pc2';
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -114,12 +114,7 @@ async function searchPathways(molecule: string): Promise<PCPathway[]> {
 }
 
 export async function queryPathwayCommons(bnglCode: string): Promise<PCQueryResult> {
-  const parseResult = parseBNGLWithANTLR(bnglCode);
-  if (!parseResult.success || !parseResult.model) {
-    throw new Error(`Failed to parse BNGL: ${parseResult.errors.map((e) => e.message).join(', ')}`);
-  }
-
-  const model = parseResult.model;
+  const model = parseModelOrThrow(bnglCode);
   const moleculeNames = model.moleculeTypes.map((mt) => mt.name);
 
   if (moleculeNames.length === 0) {

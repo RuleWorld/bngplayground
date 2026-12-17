@@ -12,11 +12,8 @@ import type {
   NetworkAnalysisPayload,
 } from '../../types';
 
-import {
-  generateExpandedNetwork as generateExpandedNetworkService,
-  loadEvaluator,
-} from '@bngplayground/engine';
-import { analyzeWithBng3 } from '../bng3Loader';
+import { analyzeWithBng3, exportTextWithBng3, generateNetworkWithBng3 } from '../bng3Loader';
+import { parseNetFile } from '../bngl/NetParser';
 import { tsAnalyseGraph } from '../tsNetworkAnalysis';
 import type { JobState } from './types';
 
@@ -45,14 +42,11 @@ export async function handleGenerateNetwork(
   if (!jobEntry) return; // Should not happen
 
   try {
-    // Initialize evaluator for functional rates
-    await loadEvaluator();
-
     if (!payload || typeof payload !== 'object') {
       throw new Error('Generate network payload missing');
     }
 
-    const p = payload as { model: BNGLModel; options?: NetworkGeneratorOptions };
+    const p = payload as { model: BNGLModel; options?: NetworkGeneratorOptions; bnglSource?: string; source?: string };
     let { model, options } = p;
 
     if (!model) {
@@ -109,17 +103,47 @@ export async function handleGenerateNetwork(
           : options.maxStoich;
     }
 
-    const modelWithOptions = {
+    const bnglSource =
+      (typeof p.bnglSource === 'string' && p.bnglSource.trim())
+        ? p.bnglSource
+        : (typeof p.source === 'string' && p.source.trim())
+          ? p.source
+          : ((model as unknown as { bnglSource?: string; source?: string }).bnglSource ??
+             (model as unknown as { bnglSource?: string; source?: string }).source);
+
+    if (!bnglSource?.trim()) {
+      throw new Error('Network generation requires original BNGL source for BNG3 WASM execution.');
+    }
+
+    const netResp = await generateNetworkWithBng3({
+      bnglSource,
+      sourceName: model.name ?? 'inline.bngl',
+      ...(mergedNetworkOptions.maxSpecies !== undefined ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) } : {}),
+      ...(mergedNetworkOptions.maxReactions !== undefined ? { maxReactions: Number(mergedNetworkOptions.maxReactions) } : {}),
+      ...(mergedNetworkOptions.maxIter !== undefined ? { maxIterations: Number(mergedNetworkOptions.maxIter) } : {}),
+      ...(mergedNetworkOptions.maxAgg !== undefined ? { maxAgg: Number(mergedNetworkOptions.maxAgg) } : {}),
+    });
+    if (netResp.status === 'limit' || netResp.provenance?.truncated) {
+      throw new Error(
+        `Network generation budget exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ${netResp.species_count} species, ${netResp.reaction_count} reactions.`,
+      );
+    }
+    const netText = await exportTextWithBng3({
+      bnglSource,
+      sourceName: model.name ?? 'inline.bngl',
+      format: 'net',
+      generateNetwork: true,
+      ...(mergedNetworkOptions.maxSpecies !== undefined ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) } : {}),
+      ...(mergedNetworkOptions.maxReactions !== undefined ? { maxReactions: Number(mergedNetworkOptions.maxReactions) } : {}),
+      ...(mergedNetworkOptions.maxIter !== undefined ? { maxIterations: Number(mergedNetworkOptions.maxIter) } : {}),
+    });
+    const parsedNet = parseNetFile(netText);
+    const generatedModel: BNGLModel = {
       ...model,
       networkOptions: mergedNetworkOptions,
+      species: parsedNet.model.species.length > 0 ? parsedNet.model.species : model.species,
+      reactions: parsedNet.model.reactions,
     };
-
-    // Call service
-    const generatedModel = await generateExpandedNetworkService(
-      modelWithOptions,
-      () => ctx.ensureNotCancelled(id),
-      (p) => ctx.safePostMessage({ id, type: 'generate_network_progress', payload: p }),
-    );
 
     const response: WorkerResponse = {
       id,

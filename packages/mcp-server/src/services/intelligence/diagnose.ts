@@ -1,19 +1,14 @@
-import {
-    analyzeModelStiffness,
-    analyzeReactionInformation,
-    computeFIM,
-    profileLikelihood,
-    sobolSensitivity,
-} from '@bngplayground/engine';
+import { analyzeReactionInformation } from '../../../../../services/analysis/ReactionInformationTheory.ts';
+import { profileLikelihood, type ProfileLikelihoodResult as EngineProfileLikelihoodResult } from '../../../../../services/analysis/ProfileLikelihood.ts';
+import { sobolSensitivity } from '../../../../../services/analysis/SobolSensitivity.ts';
 import {
     parseModelOrThrow,
     validateModel,
-    expandModel,
     buildSimulationOptions,
     withDataOnlySimulationOutput,
     findUnreachableRules,
 } from '../../services/engine.js';
-import { bng3NodeSimulate } from '../../bng3NodeClient.js';
+import { bng3NodeAnalyze, bng3NodeGenerateNetwork, bng3NodeSimulate } from '../../bng3NodeClient.js';
 import { handleSimulate } from '../../handlers/simulate.js';
 import { handleGetContactMap } from '../../handlers/getContactMap.js';
 import {
@@ -120,18 +115,24 @@ export async function diagnoseModelDeep(args: {
 
     const crosstalkWarnings = detectCrosstalk(reactionRules, model.moleculeTypes ?? []);
 
-    const rateConstants = reactionRules.map((rule) => {
-        if (rule.isFunctionalRate) return NaN;
-        const paramValue = model.parameters[rule.rate];
-        if (Number.isFinite(paramValue)) return Number(paramValue);
-        const numericRate = Number(rule.rate);
-        return Number.isFinite(numericRate) ? numericRate : NaN;
-    }).filter((value) => Number.isFinite(value)) as number[];
-
-    const stiffness = analyzeModelStiffness(rateConstants, {
-        hasFunctionalRates: reactionRules.some((rule) => rule.isFunctionalRate),
-        systemSize: model.species.length,
-    });
+    let stiffness: StiffnessResult = { category: 'mild', ratio: 1, features: [] };
+    try {
+        const bng3Stiff = await bng3NodeAnalyze<{
+            category?: StiffnessResult['category'];
+            rateDynamicRange?: number;
+            stiffnessRatio?: number;
+            rateRatio?: number;
+            ratio?: number;
+            features?: string[];
+        }>('stiffness', args.code);
+        stiffness = {
+            category: bng3Stiff.category ?? 'mild',
+            ratio: Number(bng3Stiff.rateDynamicRange ?? bng3Stiff.rateRatio ?? bng3Stiff.stiffnessRatio ?? bng3Stiff.ratio ?? 1),
+            features: Array.isArray(bng3Stiff.features) ? bng3Stiff.features : [],
+        };
+    } catch {
+        // Fallback summary if model has zero reactions/rules or stiffness analyzer rejects incomplete snippet
+    }
 
     const simulation = await handleSimulate({
         code: args.code,
@@ -141,7 +142,9 @@ export async function diagnoseModelDeep(args: {
         include_species_data: false,
     });
 
-    const timeSeries = simulation.structuredContent.data as Array<Record<string, number>>;
+    const timeSeries = Array.isArray(simulation.structuredContent?.data)
+        ? (simulation.structuredContent.data as Array<Record<string, number>>)
+        : [];
     const observableNames = model.observables.map((obs) => obs.name).filter((name) => name in (timeSeries[0] ?? {}));
     const firstObservable = observableNames[0];
     const series = firstObservable ? timeSeries.map((row) => Number(row[firstObservable] ?? 0)) : [];
@@ -191,10 +194,9 @@ export async function diagnoseModelDeep(args: {
             molecules: new Set(extractMoleculeNames(observable.pattern)),
         }));
 
-        const expandedModel = await expandModel(model);
-        
-        const numGeneratedSpecies = expandedModel.species?.length ?? 0;
-        const numGeneratedReactions = expandedModel.reactions?.length ?? 0;
+        const netResp = await bng3NodeGenerateNetwork(args.code);
+        const numGeneratedSpecies = netResp.speciesCount;
+        const numGeneratedReactions = netResp.reactionCount;
         const numRules = reactionRules.length;
         
         const surpriseResult = detectCompilationSurprise(numRules, numGeneratedSpecies, numGeneratedReactions);
@@ -457,8 +459,7 @@ export async function diagnoseModelDeep(args: {
             // transfer-entropy graph. Guarded so a failure never breaks the diagnosis.
             if (args.validate_dynamics && ruleAttribution && ruleAttribution.some((r) => r.route && r.route.length > 0)) {
                 try {
-                    const reactions = expandedModel.reactions ?? [];
-                    if (reactions.length > 0) {
+                    if (numGeneratedReactions > 0) {
                         const simRes = await bng3NodeSimulate(args.code!, {
                             method: 'ssa',
                             t_end: args.t_end ?? 100,
@@ -471,10 +472,10 @@ export async function diagnoseModelDeep(args: {
                             time: ev.time,
                             reactionIndex: ev.reactionIndex,
                             propensity: 1,
-                            ruleName: reactions[ev.reactionIndex]?.name,
+                            ruleName: undefined as string | undefined,
                         }));
                         if (firingLog.length >= 50) {
-                            const analysis = analyzeReactionInformation({ firingLog, nReactions: reactions.length });
+                            const analysis = analyzeReactionInformation({ firingLog, nReactions: numGeneratedReactions });
                             const reactionRule = buildReactionRuleMap(firingLog);
                             const activeRules = activeRulesFromFiringLog(firingLog);
                             const ruleFlow = projectEmpiricalToRuleFlow(analysis.empiricalCausalGraph, reactionRule);
@@ -496,16 +497,22 @@ export async function diagnoseModelDeep(args: {
             }
         }
 
-        const fimResult = await computeFIM({
-            simulate: simulateWithOverrides,
-            parameters: Object.fromEntries(parameterEntries),
-            parameterNames: parameterEntries.map(([name]) => name),
-            allTimepoints: true,
-            logParameters: false,
-            approxProfile: false,
+        const fimParamNames = parameterEntries.map(([name]) => name);
+        const bng3Fim = await bng3NodeAnalyze<{
+            conditionNumber?: number;
+            unidentifiableParameters?: string[];
+        }>('fim', args.code, {
+            parameter_names: fimParamNames,
+            observable_names: model.observables.map((o) => o.name),
+            ode_options: { t_end: simOptions.t_end, n_steps: simOptions.n_steps },
+            log_parameters: false,
         });
-
-        fimSummary = { conditionNumber: fimResult.conditionNumber, identifiableParams: fimResult.identifiableParams, unidentifiableParams: fimResult.unidentifiableParams };
+        const unidentifiableSet = new Set(bng3Fim.unidentifiableParameters ?? []);
+        fimSummary = {
+            conditionNumber: Number(bng3Fim.conditionNumber ?? Infinity),
+            identifiableParams: fimParamNames.filter((p) => !unidentifiableSet.has(p)),
+            unidentifiableParams: [...unidentifiableSet],
+        };
 
         if (args.experimental_data && args.experimental_data.length > 0) {
             try {
@@ -536,7 +543,7 @@ export async function diagnoseModelDeep(args: {
         sobol: sobolSummary,
         fim: fimSummary,
         profileLikelihood: profileLikelihoodResult,
-        stiffness: { category: stiffness.category, ratio: stiffness.rateRatio, features: stiffness.features },
+        stiffness: { category: stiffness.category, ratio: stiffness.ratio, features: stiffness.features },
         dynamics: { reaches_steady_state: reachedSteadyState(series), likely_oscillatory: detectOscillation(series) },
         structure: { species: model.species.length, reactionRules: reactionRules.length, observables: model.observables.length, parameters: Object.keys(model.parameters).length },
         ruleAttribution,
@@ -569,7 +576,7 @@ export async function diagnoseModelDeep(args: {
     return {
         validation: { valid: validation.valid, errors: validation.summary.errors, warnings: validation.summary.warnings },
         structure: { species: model.species.length, reactionRules: reactionRules.length, observables: model.observables.length, parameters: Object.keys(model.parameters).length },
-        stiffness: { category: stiffness.category, ratio: stiffness.rateRatio, features: stiffness.features },
+        stiffness: { category: stiffness.category, ratio: stiffness.ratio, features: stiffness.features },
         dynamics: { reaches_steady_state: reachedSteadyState(series), likely_oscillatory: detectOscillation(series) },
         conservation: { count: conservationPreview.length, preview: conservationPreview },
         compilationSurprise,

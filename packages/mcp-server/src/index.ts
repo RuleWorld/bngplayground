@@ -36,6 +36,6 @@ if (isMain) {
 export { buildServer, resolveToolProfile, listRegisteredTools } from './server.js';
 export { createHttpHandler, httpHandler } from './http.js';
 export { serveMcpStdio } from './stdio.js';
-export { getToolDefinitions, getToolNames, stableToolNames, fullToolNames } from './toolRegistry.js';
+export { RETIRED_MCP_TOOLS, getToolDefinitions, getToolNames, stableToolNames, fullToolNames } from './toolRegistry.js';
 export type { BuildServerOptions } from './server.js';
 export type { ToolProfile, BngToolDefinition } from './toolRegistry.js';

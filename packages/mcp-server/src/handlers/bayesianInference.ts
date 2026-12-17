@@ -1,4 +1,4 @@
-import { abcSMC, type ABCSMCConfig } from '@bngplayground/engine';
+import { abcSMC, type ABCSMCConfig } from '../../../../services/analysis/inference/ABCSMC.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { bayesianInferenceArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, buildSimulationOptions } from '../services/engine.js';

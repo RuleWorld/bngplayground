@@ -4,7 +4,7 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
-import { computeDynamicObservable } from '@bngplayground/engine';
+import { computeDynamicObservable } from '../services/bngl/dynamicObservable';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';

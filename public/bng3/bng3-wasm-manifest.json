@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "f4537ae8c815d7f9b30c6c6f65805a8e86ee2d3d",
+  "bng3_commit": "aef78a02062db8acd18d4ad025297012ed94ee24",
   "abi_version": 65536,
   "emsdk_version": "6.0.10-git",
   "ci_emsdk_pin": "4.0.4",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-16T23:37:52.363Z",
+  "built_at": "2026-12-17T00:28:05.177Z",
   "modules": {
     "bng3_finite": {
       "js": {
@@ -18,9 +18,9 @@
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "4fb1af73ae47948304e9a34637fba8bd80492eb4b5f275fe3318748f09e84869",
+        "sha256": "64f51b5f8ee00bbcb98dbbd0e1515d0955e4c15cc4a526388e7fbc3ba6791b72",
         "bytes": 4785169,
-        "gzip_bytes": 1437912
+        "gzip_bytes": 1437901
       },
       "capabilities": [
         "hello",
@@ -46,9 +46,9 @@
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "5715e363b8cad9757e79495cd2277a136fd02caad9bd200663921ae08a234fab",
+        "sha256": "07b0831e96af89f1ab1a0bd7dee35c4e36b90912e1a2cc0593ded4aedd07a7ec",
         "bytes": 4124651,
-        "gzip_bytes": 1266701
+        "gzip_bytes": 1266673
       },
       "capabilities": [
         "hello",
@@ -60,15 +60,15 @@
     "bng3_interchange": {
       "js": {
         "path": "bng3_interchange.mjs",
-        "sha256": "02b64b92508104703a5344ca924f919488d93a996c4e03dc33dc5d835c554570",
+        "sha256": "7253a2b5a7a657bca13789b0ea1b3690fc296fbafdb1fc64252d397de275f6b4",
         "bytes": 37850,
         "gzip_bytes": 7129
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "88c117e52a4c18c25576c86a2359f97316f395950ab9d45ea7e9815c5c5a3b7c",
-        "bytes": 5391980,
-        "gzip_bytes": 1616573
+        "sha256": "9353936511b5259906e1ed9a0206b0d4264aa2bce783992724dbd96222c2df7c",
+        "bytes": 5421713,
+        "gzip_bytes": 1623715
       },
       "capabilities": [
         "hello",

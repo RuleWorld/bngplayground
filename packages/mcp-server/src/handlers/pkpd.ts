@@ -1,12 +1,17 @@
 import {
   generatePKModel,
+  type PKModelType,
+} from '../../../../services/analysis/pkpd/PKTemplates.ts';
+import {
   generateDosingSchedule,
   dosingToSimulationPhases,
+  type StandardDosingConfig,
+} from '../../../../services/analysis/pkpd/DosingSchedule.ts';
+import {
   generatePopulation,
   populationSimulation,
   summarizePopulationParameters,
-} from '@bngplayground/engine';
-import type { PKModelType, StandardDosingConfig } from '@bngplayground/engine';
+} from '../../../../services/analysis/pkpd/VirtualPopulation.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import {
   createToolResult,

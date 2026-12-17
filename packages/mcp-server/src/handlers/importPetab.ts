@@ -1,4 +1,5 @@
-import { parsePEtab, fitParameters } from '@bngplayground/engine';
+import { parsePEtab } from '../../../../services/bngl/petabImport.ts';
+import { fitParameters } from '../../../../services/analysis/paramFitter.ts';
 import type { ToolArgs, ToolResult } from '../types/index.js';
 import { importPetabArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, parseModelOrThrow } from '../services/engine.js';

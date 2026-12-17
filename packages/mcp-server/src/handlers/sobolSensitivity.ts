@@ -1,4 +1,4 @@
-import type { SobolResult } from '@bngplayground/engine';
+import type { SobolResult } from '../../../../services/analysis/SobolSensitivity.ts';
 import type { ToolArgs, ToolResult, MCPErrorResult } from '../types/index.js';
 import { sobolSensitivityArgsSchema } from '../schemas/index.js';
 import { createToolResult, parseArgs, applyNetworkOptions, parseModelOrThrow, buildSimulationOptions } from '../services/engine.js';
