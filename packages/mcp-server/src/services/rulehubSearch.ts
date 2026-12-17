@@ -118,9 +118,10 @@ export async function searchRuleHubModels(
     .filter((entry) => matchesSearchFilters(entry, input));
   const index = await loadEmbeddingsIndex();
   const records = new Map(index?.models.map((record) => [record.id, record]) ?? []);
+  const offlineMode = process.env.RULEHUB_OFFLINE === '1' || process.env.RULEHUB_OFFLINE === 'true';
   let queryEmbedding: number[] | undefined;
   let searchMode: SearchModelsResult['search_mode'] = 'lexical_fallback';
-  if (index) {
+  if (index && !offlineMode) {
     try {
       queryEmbedding = await (await getQueryEmbedder())(input.query);
       searchMode = 'semantic';

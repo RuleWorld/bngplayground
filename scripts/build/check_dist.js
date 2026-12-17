@@ -6,6 +6,7 @@
 //   3. Zero legacy WASM files (cvode, nfsim, nauty, igraph, libbng, libsbml, spatial)
 //      in dist/ or public/
 //   4. Required pinned BNG3 WASMs + manifest exist in dist/bng3/ and public/bng3/
+import { createHash } from 'crypto';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import path from 'path';
 
@@ -122,11 +123,45 @@ for (const [label, files] of [['dist', distFiles], ['public', publicFiles]]) {
   }
 }
 
-// 4. Verify required BNG3 WASMs & manifest exist in dist/bng3/ and public/bng3/
-for (const [label, dir] of [['dist/bng3', path.join(DIST, 'bng3')], ['public/bng3', path.join(PUBLIC, 'bng3')]]) {
+// 4. Verify required BNG3 WASMs & manifest exist and match pinned SHA-256 digests across dist, public, src/config, and MCP
+const manifestLocations = [
+  ['dist/bng3', path.join(DIST, 'bng3')],
+  ['public/bng3', path.join(PUBLIC, 'bng3')],
+  ['packages/mcp-server/wasm', path.resolve(ROOT, 'packages/mcp-server/wasm')],
+];
+for (const [label, dir] of manifestLocations) {
   for (const file of requiredBng3Files) {
     if (!statSync(path.join(dir, file), { throwIfNoEntry: false })) {
       problems.push(`${label}: missing required BNG3 artifact "${file}"`);
+    }
+  }
+}
+
+const configManifestPath = path.resolve(ROOT, 'src/config/bng3-wasm-manifest.json');
+if (!statSync(configManifestPath, { throwIfNoEntry: false })) {
+  problems.push('src/config: missing bng3-wasm-manifest.json');
+} else {
+  const refRaw = readFileSync(configManifestPath, 'utf8');
+  const manifest = JSON.parse(refRaw);
+  if (manifest.ci_emsdk_pin && manifest.emsdk_version !== manifest.ci_emsdk_pin) {
+    problems.push(
+      `bng3-wasm-manifest.json: emsdk_version (${manifest.emsdk_version}) !== ci_emsdk_pin (${manifest.ci_emsdk_pin})`,
+    );
+  }
+  for (const [label, dir] of manifestLocations) {
+    const mPath = path.join(dir, 'bng3-wasm-manifest.json');
+    if (statSync(mPath, { throwIfNoEntry: false }) && readFileSync(mPath, 'utf8') !== refRaw) {
+      problems.push(`${label}: bng3-wasm-manifest.json differs from src/config/bng3-wasm-manifest.json`);
+    }
+    for (const mod of Object.values(manifest.modules || {})) {
+      for (const entry of [mod.js, mod.wasm]) {
+        const assetPath = path.join(dir, entry.path);
+        if (!statSync(assetPath, { throwIfNoEntry: false })) continue;
+        const actualSha = createHash('sha256').update(readFileSync(assetPath)).digest('hex');
+        if (actualSha !== entry.sha256) {
+          problems.push(`${label}/${entry.path}: sha256 mismatch (${actualSha} !== ${entry.sha256})`);
+        }
+      }
     }
   }
 }

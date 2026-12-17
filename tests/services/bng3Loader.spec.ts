@@ -51,17 +51,22 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     resetBng3Loaders();
   });
 
-  it('verifies pinned manifest commit, abi_version, and file SHA-256 digests for bng3_finite and bng3_nf', async () => {
+  it('verifies pinned manifest commit, emsdk pin, abi_version, and file SHA-256 digests for bng3_finite and bng3_nf', async () => {
     const manifest = getPinnedBng3Manifest();
-    expect(manifest.bng3_commit).toBe('aef78a02062db8acd18d4ad025297012ed94ee24');
+    expect(manifest.bng3_commit).toBe('c4fe50860e4deff3cd42c031ff6391ba3a953872');
+    expect(manifest.emsdk_version).toBe('4.0.4');
+    expect(manifest.ci_emsdk_pin).toBe('4.0.4');
     expect(manifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
     expect(manifest.modules.bng3_finite?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(manifest.modules.bng3_interchange?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
 
     const finite = await getBng3Client('bng3_finite');
     const nf = await getBng3Client('bng3_nf');
+    const interchange = await getBng3Client('bng3_interchange');
     expect(finite.hello().bng3_commit).toBe(manifest.bng3_commit);
     expect(nf.hello().bng3_commit).toBe(manifest.bng3_commit);
+    expect(interchange.hello().bng3_commit).toBe(manifest.bng3_commit);
   });
 
   it('fails loudly with WASM_MANIFEST_MISMATCH on mismatched commit or artifact digest', async () => {
@@ -225,5 +230,82 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
       options: { times: [0, 1, 2, 4, 8], concentrations: [10, 8, 5, 2, 0.5], dose: 10 },
     });
     expect(nca.result.cmax).toBe(10);
+  });
+
+  it('executes upstream ODE zero-start rootfinder and NFsim symmetric FunctionProduct regressions in emsdk 4.0.4 WASM', async () => {
+    const odeZeroStart = `begin model
+begin parameters
+  offset 50
+end parameters
+begin molecule types
+  Voice()
+  Cos()
+  Clock()
+end molecule types
+begin seed species
+  Voice() 50
+  Cos() 75
+  Clock() 0
+end seed species
+begin observables
+  Molecules Voice1 Voice()
+  Molecules V1c Cos()
+  Molecules ObsTime Clock()
+end observables
+begin functions
+  freq1() = if(ObsTime < 1.0, 2.0, 4.0)
+  dv1() = freq1() * (V1c - offset)
+  dc1() = -freq1() * (Voice1 - offset)
+end functions
+begin reaction rules
+  0 -> Clock() 1
+  0 -> Voice() dv1()
+  0 -> Cos() dc1()
+end reaction rules
+end model`;
+    const odeRes = await runFiniteActionsWithBng3({
+      bnglSource: odeZeroStart,
+      mode: 'one_phase',
+      phaseOptions: { method: 'ode', t_end: 2.0, n_steps: 20, atol: 1e-8, rtol: 1e-8 },
+    });
+    expect(odeRes.data.length).toBe(21);
+    expect(odeRes.data[20].time).toBeCloseTo(2.0, 6);
+    // Analytic: phi(2) = 2*1 + 4*1 = 6 rad => Voice1 = 50 + 25*sin(6)
+    expect(odeRes.data[20].Voice1).toBeCloseTo(50 + 25 * Math.sin(6), 3);
+
+    const nfSymFuncProd = `begin model
+begin parameters
+  kpx 0.05
+  km 0.1
+end parameters
+begin molecule types
+  L(s,s)
+  R(s,s)
+end molecule types
+begin seed species
+  L(s,s) 40
+  R(s,s) 40
+end seed species
+begin observables
+  Molecules Bonds L(s!1).R(s!1)
+end observables
+begin functions
+  mob(x) = 1 / (1 + Bonds)
+end functions
+begin reaction rules
+  %x:L(s) + %y:R(s) -> %x:L(s!1).%y:R(s!1) FunctionProduct("kpx*mob(x)", "(0.5+0.5*mob(y))")
+  L(s!1).R(s!1) -> L(s) + R(s) km
+end reaction rules
+end model`;
+    const nfRes = await runNfWithBng3({
+      bngl_source: nfSymFuncProd,
+      t_end: 1.0,
+      n_steps: 10,
+      seed: 42,
+    });
+    expect(nfRes.provenance?.network_free).toBe(true);
+    expect(nfRes.provenance?.engine_core).toBe('nfcore');
+    expect(nfRes.data.length).toBe(11);
+    expect(nfRes.data[10].Bonds).toBeGreaterThan(0);
   });
 });

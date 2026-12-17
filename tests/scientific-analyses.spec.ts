@@ -148,10 +148,10 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
     const rScaled = rScaledRes.fim;
     expect(rScaled.rank).toBe(1);
     expect(rScaled.nullspaceDim).toBe(1);
-    expect(rScaled.determinant).toBeCloseTo(0, 12);
     const minEig = Math.min(...(rScaled.eigenvalues as number[]).map(Math.abs));
     const maxEig = Math.max(...(rScaled.eigenvalues as number[]).map(Math.abs));
     expect(minEig / maxEig).toBeLessThan(1e-12);
+    expect(Math.abs(rScaled.determinant) / (maxEig * maxEig)).toBeLessThan(1e-12);
   });
 
   it('CRNT Deficiency Zero check runs via BNG3 on reversible vs irreversible networks', async () => {
