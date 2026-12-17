@@ -139,7 +139,7 @@
     "ip-address": "^10.7.4",
     "zod": "$zod",
     "sharp": "$sharp",
-    "protobufjs": "7.6.5",
+    "protobufjs": "^7.6.6",
     "eslint-plugin-react": {
       "eslint": "^10.0.0"
     }
