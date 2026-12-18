@@ -1,7 +1,10 @@
 /**
  * Hook and utilities for sharing models via URL.
- * Encodes model source code as base64 in URL hash.
+ * Encodes model source code using raw-deflate + URL-safe base64 (prefixed with `z.`)
+ * when smaller than raw base64, while staying backward-compatible with legacy base64 links.
  */
+
+import { deflateRaw, inflateRaw } from 'pako';
 
 export interface SharedModelPayload {
   code: string;
@@ -9,21 +12,68 @@ export interface SharedModelPayload {
   modelId?: string;
 }
 
+const COMPRESSED_PREFIX = 'z.';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK_SIZE = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    const slice = bytes.subarray(i, i + CHUNK_SIZE);
+    parts.push(String.fromCharCode(...slice));
+  }
+  return btoa(parts.join(''));
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  return bytesToBase64(bytes)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function base64UrlDecode(value: string): Uint8Array {
+  const padded =
+    value.replace(/-/g, '+').replace(/_/g, '/') +
+    '==='.slice((value.length + 3) % 4);
+  const binString = atob(padded);
+  const bytes = new Uint8Array(binString.length);
+  for (let i = 0; i < binString.length; i++) {
+    bytes[i] = binString.charCodeAt(i);
+  }
+  return bytes;
+}
+
 // Compress and encode BNGL code for URL
 export function encodeModelForUrl(code: string): string {
   try {
-    // Use TextEncoder for proper UTF-8 handling, then base64
     const bytes = new TextEncoder().encode(code);
-    const binString = Array.from(bytes, (b) => String.fromCodePoint(b)).join('');
-    return btoa(binString);
+    const rawBase64 = bytesToBase64(bytes);
+
+    try {
+      const deflated = deflateRaw(bytes, { level: 9 });
+      const compressed = `${COMPRESSED_PREFIX}${base64UrlEncode(deflated)}`;
+      if (compressed.length < encodeURIComponent(rawBase64).length) {
+        return compressed;
+      }
+    } catch {
+      // Fall back to uncompressed base64 if deflate fails
+    }
+
+    return rawBase64;
   } catch {
     // Fallback to simple base64
     return btoa(unescape(encodeURIComponent(code)));
   }
 }
 
-// Decode BNGL code from URL
+// Decode BNGL code from URL (supports both compressed `z.` and legacy base64 payloads)
 export function decodeModelFromUrl(encoded: string): string {
+  if (encoded.startsWith(COMPRESSED_PREFIX)) {
+    const compressedBytes = base64UrlDecode(encoded.slice(COMPRESSED_PREFIX.length));
+    const inflated = inflateRaw(compressedBytes);
+    return new TextDecoder().decode(inflated);
+  }
+
   try {
     const binString = atob(encoded);
     const bytes = Uint8Array.from(binString, (c) => c.codePointAt(0) ?? 0);
