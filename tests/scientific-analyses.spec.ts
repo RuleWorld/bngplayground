@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeWithBng3 } from '../services/bng3Loader';
-import { handleLnaAnalysis } from '../packages/mcp-server/src/handlers/lnaAnalysis';
-import { handleComputeFim } from '../packages/mcp-server/src/handlers/computeFim';
+import { analyzeWithBng3, runFiniteActionsWithBng3 } from '../services/bng3Loader';
 
 const build = ({
   params = 'k 1',
@@ -37,15 +35,34 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
         seeds: `A() ${a0}\n B() ${100 - a0}`,
         rule: 'A() <-> B() k,k',
       });
-      const res = await handleLnaAnalysis({ code });
-      const ans = res.structuredContent as any;
-      expect(ans.converged).toBe(true);
-      expect(ans.mean[0]).toBeCloseTo(50, 6);
-      expect(ans.mean[1]).toBeCloseTo(50, 6);
-      expect(ans.covariance[0][0]).toBeCloseTo(25, 5);
-      expect(ans.covariance[1][1]).toBeCloseTo(25, 5);
-      expect(ans.fano[0]).toBeCloseTo(0.5, 5);
-      expect(ans.fano[1]).toBeCloseTo(0.5, 5);
+      const [lnaRes, ssSim] = await Promise.all([
+        analyzeWithBng3<{
+          isStable: boolean;
+          isCovariancePsd: boolean;
+          variances: number[];
+          fanoFactors: number[];
+        }>({
+          analysis: 'lna',
+          bnglSource: code,
+          options: { volume: 1 },
+        }),
+        runFiniteActionsWithBng3({
+          bnglSource: code,
+          mode: 'one_phase',
+          phaseOptions: { method: 'ode', t_end: 1000, n_steps: 2, steady_state: true },
+          includeSpeciesData: true,
+        }),
+      ]);
+      const ans = lnaRes.result;
+      const mean = ssSim.terminalState?.species_concentrations ?? [];
+      expect(ans.isStable).toBe(true);
+      expect(ans.isCovariancePsd).toBe(true);
+      expect(mean[0]).toBeCloseTo(50, 6);
+      expect(mean[1]).toBeCloseTo(50, 6);
+      expect(ans.variances[0]).toBeCloseTo(25, 5);
+      expect(ans.variances[1]).toBeCloseTo(25, 5);
+      expect(ans.fanoFactors[0]).toBeCloseTo(0.5, 5);
+      expect(ans.fanoFactors[1]).toBeCloseTo(0.5, 5);
     }
   });
 
@@ -56,25 +73,50 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
       obs: 'Molecules nA A()',
       rule: '0 -> A() 110/(1+nA)\n A() -> 0 k',
     });
-    const fbRes = (await handleLnaAnalysis({ code: feedback })).structuredContent as any;
-    expect(fbRes.converged).toBe(true);
-    expect(fbRes.mean[0]).toBeCloseTo(10, 6);
+    const [fbLna, fbSim] = await Promise.all([
+      analyzeWithBng3<{ isStable: boolean; isCovariancePsd: boolean; variances: number[] }>({
+        analysis: 'lna',
+        bnglSource: feedback,
+        options: { volume: 1 },
+      }),
+      runFiniteActionsWithBng3({
+        bnglSource: feedback,
+        mode: 'one_phase',
+          phaseOptions: { method: 'ode', t_end: 1000, n_steps: 2, steady_state: true },
+        includeSpeciesData: true,
+      }),
+    ]);
+    expect(fbLna.result.isStable).toBe(true);
+    expect(fbLna.result.isCovariancePsd).toBe(true);
+    expect(fbSim.terminalState?.species_concentrations?.[0]).toBeCloseTo(10, 6);
     // Exact variance for 110/(1+x) - x at x=10: D=20, A=-1-110/121=-231/121 => C = 20 / (2*231/121) = 1210/231 ≈ 5.238095
-    expect(fbRes.covariance[0][0]).toBeCloseTo(1210 / 231, 4);
+    expect(fbLna.result.variances[0]).toBeCloseTo(1210 / 231, 4);
 
     const reservoir = build({
       seeds: '$A() 10',
       rule: 'A() -> B() k\n B() -> 0 k',
     });
-    const resRes = (await handleLnaAnalysis({ code: reservoir })).structuredContent as any;
-    expect(resRes.converged).toBe(true);
-    expect(resRes.mean[0]).toBeCloseTo(10, 6);
-    expect(resRes.mean[1]).toBeCloseTo(10, 6);
-    expect(resRes.covariance[0][0]).toBeCloseTo(0, 6);
-    expect(resRes.covariance[1][1]).toBeCloseTo(10, 5);
+    const [resLna, resSim] = await Promise.all([
+      analyzeWithBng3<{ isStable: boolean; isCovariancePsd: boolean; variances: number[] }>({
+        analysis: 'lna',
+        bnglSource: reservoir,
+        options: { volume: 1 },
+      }),
+      runFiniteActionsWithBng3({
+        bnglSource: reservoir,
+        mode: 'one_phase',
+          phaseOptions: { method: 'ode', t_end: 1000, n_steps: 2, steady_state: true },
+        includeSpeciesData: true,
+      }),
+    ]);
+    expect(resLna.result.isStable).toBe(true);
+    expect(resSim.terminalState?.species_concentrations?.[0]).toBeCloseTo(10, 6);
+    expect(resSim.terminalState?.species_concentrations?.[1]).toBeCloseTo(10, 6);
+    expect(resLna.result.variances[0]).toBeCloseTo(0, 6);
+    expect(resLna.result.variances[1]).toBeCloseTo(10, 5);
   });
 
-  it('LNA direct BNG3 API matches MCP handler on conserved and fixed models', async () => {
+  it('LNA direct BNG3 API succeeds on conserved and fixed models', async () => {
     const code = build({
       seeds: 'A() 80\n B() 20',
       rule: 'A() <-> B() k,k',
@@ -94,40 +136,50 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
   });
 
   it('FIM marks zero-information parameters unidentifiable and is invariant to rate rescaling', async () => {
+    type FimResult = {
+      eigenvalues: number[];
+      determinant: number;
+      rank: number;
+      nullspaceDim: number;
+      unidentifiableParameters: string[];
+    };
+
     // Zero-information single parameter
     const unusedOnly = build({
       params: 'k 1\n unused 9',
       seeds: 'A() 100',
       rule: 'A() -> B() k',
     });
-    const rUnusedRes = (
-      await handleComputeFim({
-        code: unusedOnly,
-        parameters: ['unused'],
-        method: 'ode',
-        t_end: 1,
-        n_steps: 5,
-        compute_collinearity: true,
+    const rUnused = (
+      await analyzeWithBng3<FimResult>({
+        analysis: 'fim',
+        bnglSource: unusedOnly,
+        options: {
+          parameter_names: ['unused'],
+          observable_names: ['nA', 'nB'],
+          ode_options: { t_end: 1, n_steps: 5 },
+          log_parameters: false,
+        },
       })
-    ).structuredContent as any;
-    const rUnused = rUnusedRes.fim;
-    expect(rUnused.identifiableParams).toEqual([]);
-    expect(rUnused.unidentifiableParams).toEqual(['unused']);
+    ).result;
+    expect(rUnused.unidentifiableParameters).toEqual(['unused']);
     expect(rUnused.nullspaceDim).toBe(1);
-    expect(rUnusedRes.collinearity.collinearGroups).toEqual([['unused']]);
 
     // k identifiable, unused unidentifiable
     const rBoth = (
-      await handleComputeFim({
-        code: unusedOnly,
-        parameters: ['k', 'unused'],
-        method: 'ode',
-        t_end: 1,
-        n_steps: 5,
+      await analyzeWithBng3<FimResult>({
+        analysis: 'fim',
+        bnglSource: unusedOnly,
+        options: {
+          parameter_names: ['k', 'unused'],
+          observable_names: ['nA', 'nB'],
+          ode_options: { t_end: 1, n_steps: 5 },
+          log_parameters: false,
+        },
       })
-    ).structuredContent?.fim as any;
-    expect(rBoth.identifiableParams).toEqual(['k']);
-    expect(rBoth.unidentifiableParams).toEqual(['unused']);
+    ).result;
+    expect(rBoth.unidentifiableParameters).toEqual(['unused']);
+    expect(rBoth.rank).toBe(1);
 
     // Rate 10*k + q: neither k nor q is individually identifiable despite 10x scale factor
     const scaledCollinear = build({
@@ -135,17 +187,18 @@ describe('Scientific analyses correctness (audit findings 10-15)', () => {
       seeds: 'A() 100',
       rule: 'A() -> B() 10*k+q',
     });
-    const rScaledRes = (
-      await handleComputeFim({
-        code: scaledCollinear,
-        parameters: ['k', 'q'],
-        method: 'ode',
-        t_end: 1,
-        n_steps: 5,
-        compute_collinearity: true,
+    const rScaled = (
+      await analyzeWithBng3<FimResult>({
+        analysis: 'fim',
+        bnglSource: scaledCollinear,
+        options: {
+          parameter_names: ['k', 'q'],
+          observable_names: ['nA', 'nB'],
+          ode_options: { t_end: 1, n_steps: 5 },
+          log_parameters: false,
+        },
       })
-    ).structuredContent as any;
-    const rScaled = rScaledRes.fim;
+    ).result;
     expect(rScaled.rank).toBe(1);
     expect(rScaled.nullspaceDim).toBe(1);
     const minEig = Math.min(...(rScaled.eigenvalues as number[]).map(Math.abs));

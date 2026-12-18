@@ -50,7 +50,10 @@ interface VisualizationPanelProps {
   bnglCode?: string;
   modelSource?: string | null;
   simulationOptions?: SimulationOptions | null;
+  modelId?: string | null;
+  modelName?: string | null;
   onLoadModel?: (code: string, name: string, id: string) => void;
+  onRestoreVersion?: (code: string) => void;
   onRequestPreparedNetwork?: () => Promise<void>;
   onRequestSpeciesData?: () => Promise<SimulationResults>;
 }
@@ -90,7 +93,10 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   bnglCode,
   modelSource,
   simulationOptions,
+  modelId,
+  modelName,
   onLoadModel,
+  onRestoreVersion,
   onRequestPreparedNetwork,
   onRequestSpeciesData,
 }) => {
@@ -917,7 +923,15 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             <VersionHistoryTab
               model={model}
               bnglCode={bnglCode || ''}
-              onCodeChange={(code: string) => onLoadModel?.(code, model?.name || 'Loaded Version', '')}
+              modelId={modelId}
+              modelName={modelName}
+              onCodeChange={(restoredCode: string) => {
+                if (onRestoreVersion) {
+                  onRestoreVersion(restoredCode);
+                } else {
+                  onLoadModel?.(restoredCode, modelName || model?.name || 'Loaded Version', modelId || '');
+                }
+              }}
               results={results}
               onSimulate={onSimulate}
               isSimulating={isSimulating}

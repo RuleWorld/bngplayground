@@ -94,11 +94,6 @@ jobs:
       - name: Verify dist & BNG3 WASM bundle (zero legacy engine/WASMs)
         run: npm run build:verify
 
-      - name: Build and test @bngplayground/mcp-server
-        run: |
-          npm --prefix packages/mcp-server run build
-          npm --prefix packages/mcp-server test
-      
       - name: Check build output
         run: |
           if [ ! -d "dist" ]; then
@@ -174,11 +169,11 @@ jobs:
       - name: Run tool initialization safety check
         run: npm run test:tool-init
 
-  # Full BNG3 WASM qualification & MCP inspector suite - runs on main,
+  # Full BNG3 WASM qualification suite - runs on main,
   # manual trigger, or when commit message includes [full-tests].
-  # Upstream engine/BNG2 parity is owned by RuleWorld/BNG3 CI.
+  # Upstream engine/BNG2 parity and MCP server live in RuleWorld/BNG3.
   bng3-wasm-qualification:
-    name: BNG3 WASM qualification & MCP smoke
+    name: BNG3 WASM qualification
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: |
@@ -209,11 +204,4 @@ jobs:
         run: npm run test:full:safe
         env:
           NODE_ENV: test
-          RULEHUB_ROOT: ${{ github.workspace }}/RuleHub
-
-      - name: Run MCP Inspector smoke test
-        run: |
-          npm --prefix packages/mcp-server run build
-          npm run test:mcp-inspector
-        env:
           RULEHUB_ROOT: ${{ github.workspace }}/RuleHub

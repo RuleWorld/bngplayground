@@ -3,4 +3,3 @@ name: "CodeQL custom configuration"
 paths-ignore:
   - 'node_modules/**'
   - 'public/bng3/**'
-  - 'packages/mcp-server/wasm/**'

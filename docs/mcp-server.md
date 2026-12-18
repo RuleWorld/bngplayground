@@ -1,12 +1,10 @@
-# MCP Server Installation
+# MCP Server
 
-The maintained cross-platform installation and client guide is in [`packages/mcp-server/README.md`](../packages/mcp-server/README.md).
+The BioNetGen MCP server has moved directly into upstream **[RuleWorld/BNG3](https://github.com/RuleWorld/BNG3)** as a native Python server (`python/bionetgen/mcp/`, invoked via `bionetgen mcp [--profile stable|full]`).
 
-It covers:
+It runs directly on BNG3's C++20 engine with zero TypeScript or WebAssembly overhead, and includes:
 
-- local setup on Windows, macOS, and Linux;
-- Claude Desktop, Claude Code, and Codex configuration;
-- the remote-transport requirements for ChatGPT, Claude.ai, and Claude Cowork;
-- MCP Apps setup and the interactive simulation/contact-map result views;
-- the complete tool capability list (36 tools in the default `stable` profile; 45 tools in the opt-in `full` profile); and
-- startup, path, cloud-sync, and module-resolution troubleshooting.
+- full tool coverage for BNGL parsing, validation, network generation, ODE/SSA/PLA/PSA/NFsim simulation, SBML atomization (`from_sbml`), PEtab import (`import_petab`), sensitivity/FIM/identifiability/Bayesian/bifurcation/LNA/CRNT/QSSA/PKPD analyses, Pathway Commons lookup, and RuleHub discovery (`search_models` + `rulehub://model/{id}` resources); and
+- the interactive MCP App result views (`ui://bngplayground/*`) for trajectories, contact maps, model structure, parameter scans, and validation reports.
+
+See the `RuleWorld/BNG3` repository documentation for installation and MCP client configuration.

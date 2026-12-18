@@ -472,6 +472,20 @@ export interface ExtendedError extends Error {
     cause?: unknown;
 }
 
+export interface AtomizeWorkerPayload {
+    sbmlXml: string;
+    atomize?: boolean;
+    sourceName?: string;
+    bng2Dialect?: boolean;
+    allowLossy?: boolean;
+    useId?: boolean;
+    annotation?: boolean;
+    tEnd?: number;
+    nSteps?: number;
+    actions?: string;
+    replaceLocParams?: boolean;
+}
+
 export type WorkerRequest =
     | { id: number; type: 'parse'; payload: string }
     | { id: number; type: 'simulate'; payload: { model: BNGLModel; options: SimulationOptions } }
@@ -480,7 +494,7 @@ export type WorkerRequest =
     | { id: number; type: 'get_prepared_network'; payload: { modelId: number; parameterOverrides?: Record<string, number> } }
     | { id: number; type: 'simulate'; payload: { modelId: number; parameterOverrides?: Record<string, number>; options: SimulationOptions; sharedOutput?: SharedSimulationOutputDescriptor } }
     | { id: number; type: 'generate_network'; payload: { model: BNGLModel; options?: NetworkGeneratorOptions } }
-    | { id: number; type: 'atomize'; payload: string }
+    | { id: number; type: 'atomize'; payload: string | AtomizeWorkerPayload }
     | { id: number; type: 'cancel'; payload: { targetId: number } }
     | { id: number; type: 'analyse_network'; payload: NetworkAnalysisPayload };
 

@@ -663,10 +663,34 @@ if (typeof ctx.addEventListener === 'function') {
           : (isRecord(rawPayload) && typeof rawPayload.sbmlXml === 'string' ? rawPayload.sbmlXml : '');
         const atomizeOpt = isRecord(rawPayload) && typeof rawPayload.atomize === 'boolean'
           ? rawPayload.atomize
-          : false;
+          : true;
         const sourceName = isRecord(rawPayload) && typeof rawPayload.sourceName === 'string'
           ? rawPayload.sourceName
           : 'model.sbml';
+        const bng2Dialect = isRecord(rawPayload) && typeof rawPayload.bng2Dialect === 'boolean'
+          ? rawPayload.bng2Dialect
+          : undefined;
+        const allowLossy = isRecord(rawPayload) && typeof rawPayload.allowLossy === 'boolean'
+          ? rawPayload.allowLossy
+          : undefined;
+        const useId = isRecord(rawPayload) && typeof rawPayload.useId === 'boolean'
+          ? rawPayload.useId
+          : undefined;
+        const annotation = isRecord(rawPayload) && typeof rawPayload.annotation === 'boolean'
+          ? rawPayload.annotation
+          : undefined;
+        const tEnd = isRecord(rawPayload) && typeof rawPayload.tEnd === 'number'
+          ? rawPayload.tEnd
+          : undefined;
+        const nSteps = isRecord(rawPayload) && typeof rawPayload.nSteps === 'number'
+          ? rawPayload.nSteps
+          : undefined;
+        const actions = isRecord(rawPayload) && typeof rawPayload.actions === 'string'
+          ? rawPayload.actions
+          : undefined;
+        const replaceLocParams = isRecord(rawPayload) && typeof rawPayload.replaceLocParams === 'boolean'
+          ? rawPayload.replaceLocParams
+          : undefined;
 
         if (!sbmlXml.trim()) {
           throw new Error('SBML XML input is empty');
@@ -676,6 +700,14 @@ if (typeof ctx.addEventListener === 'function') {
           sbmlXml,
           atomize: atomizeOpt,
           sourceName,
+          bng2Dialect,
+          allowLossy,
+          useId,
+          annotation,
+          tEnd,
+          nSteps,
+          actions,
+          replaceLocParams,
         });
         const response: WorkerResponse = {
           id,

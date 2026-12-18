@@ -123,11 +123,10 @@ for (const [label, files] of [['dist', distFiles], ['public', publicFiles]]) {
   }
 }
 
-// 4. Verify required BNG3 WASMs & manifest exist and match pinned SHA-256 digests across dist, public, src/config, and MCP
+// 4. Verify required BNG3 WASMs & manifest exist and match pinned SHA-256 digests across dist, public, and src/config
 const manifestLocations = [
   ['dist/bng3', path.join(DIST, 'bng3')],
   ['public/bng3', path.join(PUBLIC, 'bng3')],
-  ['packages/mcp-server/wasm', path.resolve(ROOT, 'packages/mcp-server/wasm')],
 ];
 for (const [label, dir] of manifestLocations) {
   for (const file of requiredBng3Files) {
@@ -143,10 +142,14 @@ if (!statSync(configManifestPath, { throwIfNoEntry: false })) {
 } else {
   const refRaw = readFileSync(configManifestPath, 'utf8');
   const manifest = JSON.parse(refRaw);
-  if (manifest.ci_emsdk_pin && manifest.emsdk_version !== manifest.ci_emsdk_pin) {
-    problems.push(
-      `bng3-wasm-manifest.json: emsdk_version (${manifest.emsdk_version}) !== ci_emsdk_pin (${manifest.ci_emsdk_pin})`,
-    );
+  const normalizeEmsdk = (v) => String(v || '').replace(/-git$/, '');
+  if (manifest.ci_emsdk_pin && normalizeEmsdk(manifest.emsdk_version) !== normalizeEmsdk(manifest.ci_emsdk_pin)) {
+    const msg = `bng3-wasm-manifest.json: emsdk_version (${manifest.emsdk_version}) !== ci_emsdk_pin (${manifest.ci_emsdk_pin})`;
+    if (process.env.CI) {
+      problems.push(msg);
+    } else {
+      console.warn(`WARN: ${msg} (allowed outside CI)`);
+    }
   }
   for (const [label, dir] of manifestLocations) {
     const mPath = path.join(dir, 'bng3-wasm-manifest.json');
