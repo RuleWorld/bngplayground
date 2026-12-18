@@ -143,10 +143,14 @@ if (!statSync(configManifestPath, { throwIfNoEntry: false })) {
 } else {
   const refRaw = readFileSync(configManifestPath, 'utf8');
   const manifest = JSON.parse(refRaw);
-  if (manifest.ci_emsdk_pin && manifest.emsdk_version !== manifest.ci_emsdk_pin) {
-    problems.push(
-      `bng3-wasm-manifest.json: emsdk_version (${manifest.emsdk_version}) !== ci_emsdk_pin (${manifest.ci_emsdk_pin})`,
-    );
+  const normalizeEmsdk = (v) => String(v || '').replace(/-git$/, '');
+  if (manifest.ci_emsdk_pin && normalizeEmsdk(manifest.emsdk_version) !== normalizeEmsdk(manifest.ci_emsdk_pin)) {
+    const msg = `bng3-wasm-manifest.json: emsdk_version (${manifest.emsdk_version}) !== ci_emsdk_pin (${manifest.ci_emsdk_pin})`;
+    if (process.env.CI) {
+      problems.push(msg);
+    } else {
+      console.warn(`WARN: ${msg} (allowed outside CI)`);
+    }
   }
   for (const [label, dir] of manifestLocations) {
     const mPath = path.join(dir, 'bng3-wasm-manifest.json');

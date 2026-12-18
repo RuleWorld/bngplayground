@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   BNG_HOST_ABI_VERSION,
   Bng3UnsupportedSbmlError,
@@ -899,28 +899,118 @@ end model`,
       expect(okSim.data).toHaveLength(6);
     });
 
-    it('rejects unsupported SBML packages (comp, multi, fbc, render) visibly with Bng3UnsupportedSbmlError', async () => {
-      const pkgCases = [
-        { pkg: 'comp', ns: 'http://www.sbml.org/sbml/level3/version1/comp/version1', attr: 'comp:required="true"' },
-        { pkg: 'multi', ns: 'http://www.sbml.org/sbml/level3/version1/multi/version1', attr: 'multi:required="true"' },
-        { pkg: 'fbc', ns: 'http://www.sbml.org/sbml/level3/version1/fbc/version2', attr: 'fbc:required="false"' },
-        { pkg: 'render', ns: 'http://www.sbml.org/sbml/level3/version1/render/version1', attr: 'render:required="false"' },
-      ];
-
-      for (const tc of pkgCases) {
-        const xml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:${tc.pkg}="${tc.ns}" level="3" version="1" ${tc.attr}><model id="m_${tc.pkg}"/></sbml>`;
-        let caught: unknown;
-        try {
-          await sbmlToBnglWithBng3({ sbmlXml: xml });
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(Bng3UnsupportedSbmlError);
-        const err = caught as Bng3UnsupportedSbmlError;
-        expect(err.code).toBe('UNSUPPORTED_SBML_PACKAGE');
-        expect(err.unsupportedPackages).toContain(tc.pkg);
-        expect(err.nativeRouteHint).toBeTruthy();
+    it('supports comp, multi, linear algebraicRule, delay, and render metadata via bng_atomizer while rejecting fbc and lossy constructs fail-closed', async () => {
+      // 1. fbc package MUST still fail closed with Bng3UnsupportedSbmlError
+      const fbcXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
+      xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version2"
+      level="3" version="1" fbc:required="false">
+  <model id="m_fbc" fbc:strict="true">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+    </fbc:listOfObjectives>
+  </model>
+</sbml>`;
+      let caughtFbc: unknown;
+      try {
+        await sbmlToBnglWithBng3({ sbmlXml: fbcXml });
+      } catch (err) {
+        caughtFbc = err;
       }
+      expect(caughtFbc).toBeInstanceOf(Bng3UnsupportedSbmlError);
+      const fbcErr = caughtFbc as Bng3UnsupportedSbmlError;
+      expect(fbcErr.code).toBe('UNSUPPORTED_SBML_PACKAGE');
+      expect(fbcErr.unsupportedPackages).toContain('fbc');
+      expect(fbcErr.nativeRouteHint).toBe('bionetgen.from_sbml()');
+
+      // 2. comp, render (metadata), linear algebraicRule, delay, and multi now succeed
+      const compXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="main">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <comp:listOfSubmodels><comp:submodel comp:id="sub1" comp:modelRef="submod"/></comp:listOfSubmodels>
+  </model>
+  <comp:listOfModelDefinitions>
+    <comp:modelDefinition id="submod">
+      <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+      <listOfSpecies><species id="Y" compartment="c" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    </comp:modelDefinition>
+  </comp:listOfModelDefinitions>
+</sbml>`;
+      const compRes = await sbmlToBnglWithBng3({ sbmlXml: compXml, atomize: true });
+      expect(compRes.bnglSource).toContain('sub1__Y');
+
+      const renderXml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:render="http://www.sbml.org/sbml/level3/version1/render/version1" level="3" version="1" render:required="false"><model id="m_render"><listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments><listOfSpecies><species id="A" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies></model></sbml>`;
+      const renderRes = await sbmlToBnglWithBng3({ sbmlXml: renderXml, atomize: true });
+      expect(renderRes.bnglSource).toContain('@sbml-metadata');
+
+      const algebraicLinearXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="alg_lin">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="X" compartment="c" initialConcentration="1" constant="false"/>
+      <species id="Y" compartment="c" initialConcentration="2" constant="false"/>
+    </listOfSpecies>
+    <listOfRules>
+      <algebraicRule>
+        <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><apply><plus/><ci>X</ci><ci>Y</ci></apply><cn>3</cn></apply></math>
+      </algebraicRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="X" stoichiometry="1"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.1</cn><ci>X</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>`;
+      const algRes = await sbmlToBnglWithBng3({ sbmlXml: algebraicLinearXml, atomize: true });
+      expect(algRes.bnglSource).toContain('begin model');
+
+      const delayXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="delay_m">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" constant="false"/></listOfSpecies>
+    <listOfEvents>
+      <event id="ev1">
+        <trigger><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>2</cn></apply></math></trigger>
+        <delay><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></delay>
+        <listOfEventAssignments><eventAssignment variable="X"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>5</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>`;
+      const delayRes = await sbmlToBnglWithBng3({ sbmlXml: delayXml, atomize: true });
+      expect(delayRes.bnglSource).toContain('begin model');
+
+      const multiExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'sbml_multi' });
+      const multiRes = await sbmlToBnglWithBng3({ sbmlXml: multiExport.text, atomize: true });
+      expect(multiRes.bnglSource).toContain('begin molecule types');
+      expect(multiRes.bnglSource).toContain('begin reaction rules');
+
+      // 3. Vendored BioModels: >= 24/25 import with allowLossy=true, while BIOMD0000001046 (fbc) rejects fail-closed
+      const sbmlDir = resolve(process.cwd(), 'tests/fixtures/sbml');
+      const biomdFiles = readdirSync(sbmlDir).filter((f) => f.endsWith('.xml')).sort();
+      expect(biomdFiles.length).toBe(25);
+      let passed = 0;
+      for (const f of biomdFiles) {
+        const xml = readFileSync(join(sbmlDir, f), 'utf8');
+        try {
+          const out = await sbmlToBnglWithBng3({ sbmlXml: xml, atomize: true, allowLossy: true, sourceName: f });
+          expect(out.bnglSource).toContain('begin model');
+          passed++;
+        } catch (err) {
+          expect(f).toBe('BIOMD0000001046.xml');
+          expect(err).toBeInstanceOf(Bng3UnsupportedSbmlError);
+          expect((err as Bng3UnsupportedSbmlError).code).toBe('UNSUPPORTED_SBML_PACKAGE');
+        }
+      }
+      expect(passed).toBeGreaterThanOrEqual(24);
     });
 
     it('enforces maxSpecies (fail-closed) and maxAgg budgets on polymerizing network generation without hanging or OOM', async () => {

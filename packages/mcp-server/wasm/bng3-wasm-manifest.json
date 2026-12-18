@@ -1,26 +1,26 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "c4fe50860e4deff3cd42c031ff6391ba3a953872",
+  "bng3_commit": "4c0ff1fe9ca882ef3f7c8975ea4983dc65c131eb",
   "abi_version": 65536,
-  "emsdk_version": "4.0.4",
-  "ci_emsdk_pin": "4.0.4",
+  "emsdk_version": "6.0.10-git",
+  "ci_emsdk_pin": "6.0.10",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-17T01:48:23.427Z",
+  "built_at": "2026-12-18T01:26:20.846Z",
   "modules": {
     "bng3_finite": {
       "js": {
         "path": "bng3_finite.mjs",
-        "sha256": "ec5563d42491bc4dd8a329d32152099c822bfd88f2e978e92c639473e6772ccb",
-        "bytes": 37370,
-        "gzip_bytes": 7485
+        "sha256": "4cc25203e9ed40e33a1d84e82d7ed2fcf83e030fc996b7619344c65201a85138",
+        "bytes": 14661,
+        "gzip_bytes": 5033
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "c1de25cbb71fa918f878c77d964ec2b960bf7b75eaf27e7bcf49508a7f210c39",
-        "bytes": 4894727,
-        "gzip_bytes": 1464877
+        "sha256": "8001d8057d391e7461de2a25ef2c67c8dbf94bd43a1af3786e69075e89a60e6d",
+        "bytes": 2274907,
+        "gzip_bytes": 839527
       },
       "capabilities": [
         "hello",
@@ -40,15 +40,15 @@
     "bng3_nf": {
       "js": {
         "path": "bng3_nf.mjs",
-        "sha256": "9d8c9ee4e9d4e29072b6963696ded3a6278a40b0796254950b70e806a46fa192",
-        "bytes": 34793,
-        "gzip_bytes": 7259
+        "sha256": "33e5f078e6d0215c74718f5bc264d8eb31ed2f4970110094898223e4b988bdf4",
+        "bytes": 14347,
+        "gzip_bytes": 4955
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "fc14072af4dc1c450a68b76cc30d3272bea8a6eda25f47903f6cd7e0047c9c4c",
-        "bytes": 4234583,
-        "gzip_bytes": 1301273
+        "sha256": "d61adaa521780c58679ab540103887f1d99586847836853f8272cfe6b4a3498d",
+        "bytes": 2038272,
+        "gzip_bytes": 761070
       },
       "capabilities": [
         "hello",
@@ -60,15 +60,15 @@
     "bng3_interchange": {
       "js": {
         "path": "bng3_interchange.mjs",
-        "sha256": "f7354ece1e055db39cca6992de66685eb6cd7740a7712f26bf874bd36aa7c96e",
-        "bytes": 37493,
-        "gzip_bytes": 7443
+        "sha256": "b9d1d89ffcaf30e9563866392a9a566e51f50624261c184522572682b46bb517",
+        "bytes": 14342,
+        "gzip_bytes": 4957
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "0beba544174e794c6a984f02bc221fa7c392c529b1b96503eaa77ee696fc6ec7",
-        "bytes": 5548061,
-        "gzip_bytes": 1652592
+        "sha256": "965b11886dfa7cd04e215b5eadd9363e2a9ae1a9a98b68a2fb547c7a800e62d2",
+        "bytes": 4826754,
+        "gzip_bytes": 1762846
       },
       "capabilities": [
         "hello",

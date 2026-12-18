@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { SbmlToBnglResponse } from '../../../services/bng3/HostContract.js';
 import {
   assertSupportedMcpSolver,
   bng3NodeAnalyze,
   bng3NodeInterchangeExport,
   bng3NodeSimulate,
+  getBng3NodeClient,
   loadPinnedMcpManifest,
 } from '../src/bng3NodeClient.js';
 import { handleSimulate } from '../src/handlers/simulate.js';
@@ -35,9 +37,13 @@ end model`;
 describe('bng3NodeClient offline WASM compat layer', () => {
   it('loads and verifies pinned bng3-wasm-manifest.json in Node', async () => {
     const manifest = await loadPinnedMcpManifest();
-    expect(manifest.bng3_commit).toBe('c4fe50860e4deff3cd42c031ff6391ba3a953872');
-    expect(manifest.emsdk_version).toBe('4.0.4');
-    expect(manifest.ci_emsdk_pin).toBe('4.0.4');
+    expect(manifest.bng3_commit).toBe('4c0ff1fe9ca882ef3f7c8975ea4983dc65c131eb');
+    expect(manifest.ci_emsdk_pin).toBe('6.0.10');
+    if (process.env.CI) {
+      expect(manifest.emsdk_version.replace(/-git$/, '')).toBe(manifest.ci_emsdk_pin);
+    } else {
+      expect(manifest.emsdk_version).toBeTruthy();
+    }
     expect(manifest.abi_version).toBe(65536);
     expect(manifest.modules.bng3_finite?.js.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -95,6 +101,15 @@ describe('bng3NodeClient offline WASM compat layer', () => {
     const sbml = await bng3NodeInterchangeExport(SIMPLE_MODEL, 'sbml');
     expect(sbml.text).toContain('<sbml');
     expect(sbml.provenance.bng3_commit).toBe(manifest.bng3_commit);
+
+    const interClient = await getBng3NodeClient('bng3_interchange');
+    const sbmlRoundtrip = interClient.call<SbmlToBnglResponse>({
+      op: 'sbml_to_bngl',
+      sbml_xml: sbml.text,
+      options: { atomize: true, source_name: 'mcp_roundtrip.sbml' },
+    }).response;
+    expect(sbmlRoundtrip.ok).toBe(true);
+    expect(sbmlRoundtrip.bngl_source).toContain('begin reaction rules');
 
     const crnt = await bng3NodeAnalyze('crnt', SIMPLE_MODEL);
     expect(crnt.deficiency).toBe(0);

@@ -1129,6 +1129,7 @@ function App() {
         timeoutMs: SBML_IMPORT_TIMEOUT_MS,
         description: `SBML import (${file.name})`,
         sourceName: file.name,
+        atomize: true,
       });
       if (result.success && result.bngl) {
         handleCodeChange(result.bngl);
