@@ -1,26 +1,26 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "4c0ff1fe9ca882ef3f7c8975ea4983dc65c131eb",
+  "bng3_commit": "0995e1711fd74c422087613913fa1b3ba2694b72",
   "abi_version": 65536,
-  "emsdk_version": "6.0.10-git",
+  "emsdk_version": "6.0.10",
   "ci_emsdk_pin": "6.0.10",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-18T01:26:20.846Z",
+  "built_at": "2026-12-18T22:03:19.262Z",
   "modules": {
     "bng3_finite": {
       "js": {
         "path": "bng3_finite.mjs",
         "sha256": "4cc25203e9ed40e33a1d84e82d7ed2fcf83e030fc996b7619344c65201a85138",
         "bytes": 14661,
-        "gzip_bytes": 5033
+        "gzip_bytes": 5076
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "8001d8057d391e7461de2a25ef2c67c8dbf94bd43a1af3786e69075e89a60e6d",
-        "bytes": 2274907,
-        "gzip_bytes": 839527
+        "sha256": "3743a97ef9eb4a5fde6c64f679a688f9632177b3f6881fa27a43bef3f32e2993",
+        "bytes": 2300915,
+        "gzip_bytes": 858986
       },
       "capabilities": [
         "hello",
@@ -42,13 +42,13 @@
         "path": "bng3_nf.mjs",
         "sha256": "33e5f078e6d0215c74718f5bc264d8eb31ed2f4970110094898223e4b988bdf4",
         "bytes": 14347,
-        "gzip_bytes": 4955
+        "gzip_bytes": 4994
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "d61adaa521780c58679ab540103887f1d99586847836853f8272cfe6b4a3498d",
-        "bytes": 2038272,
-        "gzip_bytes": 761070
+        "sha256": "c9b04761ffb95f14eaddb09daf858c6edd64def2695962cf420d129e049064dc",
+        "bytes": 2075033,
+        "gzip_bytes": 782843
       },
       "capabilities": [
         "hello",
@@ -62,13 +62,13 @@
         "path": "bng3_interchange.mjs",
         "sha256": "b9d1d89ffcaf30e9563866392a9a566e51f50624261c184522572682b46bb517",
         "bytes": 14342,
-        "gzip_bytes": 4957
+        "gzip_bytes": 4997
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "965b11886dfa7cd04e215b5eadd9363e2a9ae1a9a98b68a2fb547c7a800e62d2",
-        "bytes": 4826754,
-        "gzip_bytes": 1762846
+        "sha256": "1f92d9ee94d3a3cd89f46b104f80c6617b0194af42181f17f7c345815c4d4b7e",
+        "bytes": 4886917,
+        "gzip_bytes": 1793705
       },
       "capabilities": [
         "hello",

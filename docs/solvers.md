@@ -6,9 +6,9 @@ BioNetGen Playground runs all parsing, network generation, simulation, and model
 
 | Module | Uncompressed / Gzip Size | Role |
 | --- | --- | --- |
-| `bng3_finite.wasm` | `2,274,907 B` / `839,527 B` | Session management, network generation (with integrated Nauty symmetry reduction), deterministic ODE integration (SUNDIALS `v7.6.0` CVODE, RK4, Euler), SSA/PLA/PSA, and parameter scans |
-| `bng3_nf.wasm` | `2,038,272 B` / `761,070 B` | Network-free stochastic simulation (`nf_run` with `nfcore` / `nfnext`) |
-| `bng3_interchange.wasm` | `4,826,754 B` / `1,762,846 B` | Unified C++20 SBML atomizer (`sbml_to_bngl`), model exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`) |
+| `bng3_finite.wasm` | `2,300,915 B` / `858,986 B` | Session management, network generation (with integrated Nauty symmetry reduction), deterministic ODE integration (SUNDIALS `v7.6.0` CVODE, RK4, Euler), SSA/PLA/PSA, and parameter scans |
+| `bng3_nf.wasm` | `2,075,033 B` / `782,843 B` | Network-free stochastic simulation (`nf_run` with `nfcore` / `nfnext`) |
+| `bng3_interchange.wasm` | `4,886,917 B` / `1,793,705 B` | Unified C++20 SBML atomizer (`sbml_to_bngl`), model exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`) |
 
 ---
 

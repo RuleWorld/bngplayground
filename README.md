@@ -67,9 +67,9 @@ The BioNetGen MCP server has moved upstream into [`RuleWorld/BNG3`](https://gith
 
 The browser app loads pinned **RuleWorld/BNG3** WebAssembly modules from `public/bng3/`:
 
-- `bng3_finite.wasm` (`2,274,907 B` / `839,527 B` gzip) — session management, network generation with integrated Nauty symmetry reduction, SUNDIALS `v7.6.0` CVODE / RK4 / Euler, SSA / PLA / PSA, and parameter scans
-- `bng3_nf.wasm` (`2,038,272 B` / `761,070 B` gzip) — network-free NFsim (`nfcore` / `nfnext`)
-- `bng3_interchange.wasm` (`4,826,754 B` / `1,762,846 B` gzip) — unified C++20 SBML atomizer (`sbml_to_bngl`), interchange exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`)
+- `bng3_finite.wasm` (`2,300,915 B` / `858,986 B` gzip) — session management, network generation with integrated Nauty symmetry reduction, SUNDIALS `v7.6.0` CVODE / RK4 / Euler, SSA / PLA / PSA, and parameter scans
+- `bng3_nf.wasm` (`2,075,033 B` / `782,843 B` gzip) — network-free NFsim (`nfcore` / `nfnext`)
+- `bng3_interchange.wasm` (`4,886,917 B` / `1,793,705 B` gzip) — unified C++20 SBML atomizer (`sbml_to_bngl`), interchange exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`)
 
 Every artifact is pinned by SHA-256 digest, `abi_version` (`65536`), and `bng3_commit` in `src/config/bng3-wasm-manifest.json` and verified at runtime by `services/bng3Loader.ts`, and at build time by `npm run build:verify`.
 

@@ -1,0 +1,149 @@
+name: Sync BNG3 WASM Bundle
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-bng3-wasm
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Check and sync BNG3 WASM from RuleWorld/BNG3@wasm-dist
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check remote BNG3 wasm-dist manifest
+        id: check
+        run: |
+          set -euo pipefail
+          BASE_URL="https://raw.githubusercontent.com/RuleWorld/BNG3/wasm-dist"
+          TMP_DIR="${{ runner.temp }}/bng3-wasm-sync"
+          rm -rf "${TMP_DIR}"
+          mkdir -p "${TMP_DIR}"
+
+          if ! curl -fsSL "${BASE_URL}/bng3-wasm-manifest.json" -o "${TMP_DIR}/bng3-wasm-manifest.json"; then
+            echo "No published RuleWorld/BNG3@wasm-dist manifest found yet; skipping."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          REMOTE_SHA=$(node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(m.abi_version!==0x00010000) process.exit(1); console.log(m.bng3_commit);" "${TMP_DIR}/bng3-wasm-manifest.json")
+          LOCAL_SHA=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src/config/bng3-wasm-manifest.json','utf8')).bng3_commit)")
+          echo "remote_sha=${REMOTE_SHA}" >> "$GITHUB_OUTPUT"
+          echo "remote_short=${REMOTE_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "local_sha=${LOCAL_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "${REMOTE_SHA}" = "${LOCAL_SHA}" ]; then
+            echo "BNG3 WASM bundle is already up to date (${LOCAL_SHA})."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New BNG3 WASM bundle detected: ${LOCAL_SHA} -> ${REMOTE_SHA}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download and verify BNG3 WASM bundle checksums
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          BASE_URL="https://raw.githubusercontent.com/RuleWorld/BNG3/wasm-dist"
+          TMP_DIR="${{ runner.temp }}/bng3-wasm-sync"
+
+          for f in \
+            bng3_finite.mjs bng3_finite.wasm \
+            bng3_nf.mjs bng3_nf.wasm \
+            bng3_interchange.mjs bng3_interchange.wasm \
+            SHA256SUMS.txt; do
+            curl -fsSL "${BASE_URL}/${f}" -o "${TMP_DIR}/${f}"
+          done
+
+          (
+            cd "${TMP_DIR}"
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (m.abi_version !== 0x00010000) throw new Error("Unexpected abi_version: " + m.abi_version);
+            for (const k of ["bng3_finite", "bng3_nf", "bng3_interchange"]) {
+              if (!m.modules || !m.modules[k]) throw new Error("Missing module: " + k);
+            }
+          ' "${TMP_DIR}/bng3-wasm-manifest.json"
+
+          mkdir -p public/bng3
+          for f in \
+            bng3_finite.mjs bng3_finite.wasm \
+            bng3_nf.mjs bng3_nf.wasm \
+            bng3_interchange.mjs bng3_interchange.wasm \
+            bng3-wasm-manifest.json; do
+            cp "${TMP_DIR}/${f}" "public/bng3/${f}"
+          done
+          cp "${TMP_DIR}/bng3-wasm-manifest.json" src/config/bng3-wasm-manifest.json
+
+      - name: Setup Node.js
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify Playground type-check, build, and fast tests
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          npm ci
+          npm run type-check
+          npm run build:quick
+          npm run build:verify
+          npm run test:fast
+
+      - name: Create or update BNG3 WASM bump PR
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REMOTE_SHA: ${{ steps.check.outputs.remote_sha }}
+          REMOTE_SHORT: ${{ steps.check.outputs.remote_short }}
+          LOCAL_SHA: ${{ steps.check.outputs.local_sha }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/sync-bng3-wasm"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${BRANCH}"
+          git add public/bng3/ src/config/bng3-wasm-manifest.json
+          if git diff --cached --quiet; then
+            echo "No staged changes after sync."
+            exit 0
+          fi
+          git commit -m "chore(wasm): bump BNG3 WASM bundle to ${REMOTE_SHORT}"
+          git push --force origin "${BRANCH}"
+
+          PR_TITLE="chore(wasm): bump BNG3 WASM bundle to ${REMOTE_SHORT}"
+          PR_BODY=$(cat <<EOF
+          Automated BNG3 WASM bundle update from \`RuleWorld/BNG3@wasm-dist\`.
+
+          - Previous \`bng3_commit\`: \`${LOCAL_SHA}\`
+          - Updated \`bng3_commit\`: \`${REMOTE_SHA}\`
+          - Upstream commit: https://github.com/RuleWorld/BNG3/commit/${REMOTE_SHA}
+
+          ### Pre-PR Verification
+          - \`sha256sum -c SHA256SUMS.txt\` passed
+          - Manifest \`abi_version === 0x00010000\` verified
+          - \`npm run type-check\`, \`npm run build:quick\`, \`npm run build:verify\`, and \`npm run test:fast\` passed
+          EOF
+          )
+
+          EXISTING=$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')
+          if [ -n "${EXISTING}" ]; then
+            gh pr edit "${EXISTING}" --title "${PR_TITLE}" --body "${PR_BODY}"
+          else
+            gh pr create --base main --head "${BRANCH}" --title "${PR_TITLE}" --body "${PR_BODY}"
+          fi

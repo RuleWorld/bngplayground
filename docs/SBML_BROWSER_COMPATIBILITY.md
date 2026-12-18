@@ -1,10 +1,10 @@
 # SBML Browser Compatibility (BNG3 `bng3_interchange.wasm`)
 
-Pinned BNG3 release commit: `4c0ff1fe9ca882ef3f7c8975ea4983dc65c131eb` (`bng3_version=3.0.0a1`, `abi_version=65536`, `emsdk=6.0.10`, `sundials=v7.6.0`, `antlr4=4.13.2`).
+Pinned BNG3 release commit: `0995e1711fd74c422087613913fa1b3ba2694b72` (`bng3_version=3.0.0a1`, `abi_version=65536`, `emsdk=6.0.10`, `sundials=v7.6.0`, `antlr4=4.13.2`).
 
 ## Overview
 
-Browser SBML import (`sbml_to_bngl`) and export (`bngl_to_export: sbml` / `sbml_multi` / `sedml` / `omex` / `ode` / `net`) execute inside `public/bng3/bng3_interchange.wasm` (`4,826,754 B`; `1,762,846 B` gzip) using the unified C++20 atomizer (`cpp/atomizer/` / `bng_atomizer`), without `libsbml.wasm`, `libsbmljs_stable`, or legacy TypeScript Atomizer fallbacks.
+Browser SBML import (`sbml_to_bngl`) and export (`bngl_to_export: sbml` / `sbml_multi` / `sedml` / `omex` / `ode` / `net`) execute inside `public/bng3/bng3_interchange.wasm` (`4,886,917 B`; `1,793,705 B` gzip) using the unified C++20 atomizer (`cpp/atomizer/` / `bng_atomizer`), without `libsbml.wasm`, `libsbmljs_stable`, or legacy TypeScript Atomizer fallbacks.
 
 `sbml_to_bngl` exposes the native atomizer options in `services/bng3/HostContract.ts` and `services/bng3Loader.ts`:
 
@@ -24,7 +24,7 @@ In accordance with BNG3 semantic integrity rules, unsupported SBML packages (suc
 | Lossy constructs (`allowLossy=false` default) | Silent degradation or synthetic `rate=1` | Explicitly rejected (`UNSUPPORTED_SBML_FEATURE` / `Bng3UnsupportedSbmlError`) with `bionetgen.from_sbml()` hint |
 | Unsupported packages (e.g. `fbc`) | Partial / silent strip | Explicitly rejected fail-closed (`UNSUPPORTED_SBML_PACKAGE`, `native_route_hint: "bionetgen.from_sbml()"`) |
 | Export formats (`sbml`, `sbml_multi`, `sedml`, `omex`, `ode`, `net`) | Independent JS writers | Native C++ BNG3 interchange writers |
-| Offline WASM footprint | `libsbml.wasm` (~15 MB+) + JS atomizer | `bng3_interchange.wasm` (`4,826,754 B`; gzip `1,762,846 B`) |
+| Offline WASM footprint | `libsbml.wasm` (~15 MB+) + JS atomizer | `bng3_interchange.wasm` (`4,886,917 B`; gzip `1,793,705 B`) |
 
 ## Conversion (`bng3_interchange.wasm`) vs. ODE Execution (`bng3_finite.wasm`)
 
