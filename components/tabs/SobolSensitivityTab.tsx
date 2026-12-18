@@ -5,8 +5,9 @@ import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
-import { sobolSensitivity, SobolResult } from '@bngplayground/engine';
 import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
+import type { SobolResult } from '../../services/analysis/SobolSensitivity';
 import { formatValue } from '../../src/utils/formatValue';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
@@ -53,8 +54,8 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
       const initial: typeof paramBounds = {};
       Object.entries(model.parameters).forEach(([name, value]) => {
         initial[name] = {
-          min: value * 0.1,
-          max: value * 10,
+          min: Number((value * 0.1).toPrecision(6)),
+          max: Number((value * 10).toPrecision(6)),
           active: true
         };
       });
@@ -82,36 +83,44 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
 
     try {
       const abortController = new AbortController();
+      const source = bnglText || getRegisteredModelSource(model);
+      if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+        throw new Error('Sobol sensitivity requires the loaded BNGL source and BNG3 WASM worker.');
+      }
 
-      // Prepare model for efficient repeated simulations
-      const modelId = await bnglService.prepareModel(model, { signal: abortController.signal });
+      const { result: sobol } = await bnglService.analyze<{
+        totalEvaluations: number;
+        outputVariance: number;
+        s1: number[];
+        sT: number[];
+      }>('sobol', {
+        bnglSource: source,
+        analysisOptions: {
+          parameter_names: activeParams.map((p) => p.name),
+          lower_bounds: activeParams.map((p) => p.min),
+          upper_bounds: activeParams.map((p) => p.max),
+          observable: selectedObs,
+          metric: 'final',
+          base_samples: nSamples,
+          num_bootstrap: 50,
+          confidence_level: 0.95,
+        },
+      }, { signal: abortController.signal });
 
-      const simulate = async (overrides: Record<string, number>) => {
-        const results = await bnglService.simulateCached(modelId, overrides, {
-          method: 'ode',
-          t_end: 100, // Default for sensitivity
-          n_steps: 10, // Few steps needed for t_end value
-          includeSpeciesData: false,
-          includeExpandedNetwork: false,
-        }, { signal: abortController.signal });
-        return { data: results.data };
-      };
-
-      const res = await sobolSensitivity({
-        simulate,
-        params: activeParams,
-        N: nSamples,
-        logScale,
-        observables: [selectedObs],
-        onProgress: (current, total) => setProgress({ current, total }),
-        signal: abortController.signal
-      });
-
-      setResults(res);
-      setCompletedModelSource(bnglText || null);
-      
-      // Cleanup
-      await bnglService.releaseModel(modelId).catch(() => {});
+      const mapped: SobolResult[] = [{
+        observable: selectedObs,
+        firstOrder: activeParams.map((p, idx) => {
+          const v = Number(sobol.s1?.[idx] ?? 0);
+          return { name: p.name, value: v, ci: [v, v] as [number, number] };
+        }),
+        totalOrder: activeParams.map((p, idx) => {
+          const v = Number(sobol.sT?.[idx] ?? 0);
+          return { name: p.name, value: v, ci: [v, v] as [number, number] };
+        }),
+        sampleCount: Number(sobol.totalEvaluations ?? nSamples),
+      } as unknown as SobolResult];
+      setResults(mapped);
+      setCompletedModelSource(bnglText || source);
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         setError(err.message || 'Analysis failed');
@@ -257,7 +266,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>{progress.current}/{progress.total}</span>
+                  <span>{progress.total > 0 ? `${progress.current}/${progress.total}` : 'Running...'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -413,7 +422,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       cursor={{ fill: 'rgba(245, 158, 11, 0.05)' }}
                       contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.95)', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '11px', boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)' }}
                       itemStyle={{ fontWeight: 'bold' }}
-                      formatter={(v) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), 'Index']}
+                      formatter={(v, name) => [formatValue(typeof v === 'number' ? v : Number(v ?? 0)), String(name ?? 'Index')]}
                     />
                     <Legend 
                       verticalAlign="top" 

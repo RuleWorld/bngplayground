@@ -1,7 +1,13 @@
-import type { Example } from '@bngplayground/engine';
+import type { Example } from '../types';
 import { EXAMPLES, MODEL_CATEGORIES } from '../src/constants';
 import { getManifest, getManifestSync, type ManifestEntry, type ModelManifest } from './modelLoader';
 import { getEnvString } from './envUtils';
+import {
+  formatPublishedModelDescription,
+  formatPublishedModelLabel,
+  isPublishedModelPath,
+  repairMojibake,
+} from '../src/utils/publishedModelLabels';
 
 export interface CatalogExample extends Example {
   path?: string;
@@ -70,8 +76,27 @@ function buildManifestIndex(manifest: ModelManifest): Map<string, ManifestEntry>
 }
 
 function mergeExample(base: Example, entry: ManifestEntry, categoryId?: string): CatalogExample {
+  // Always format published models as "Author Year" across every tab (not only Published Models)
+  const isPublished =
+    categoryId === 'published-models' ||
+    (entry.origin === 'published' && isPublishedModelPath(entry.path));
+  const labelInput = {
+    id: base.id,
+    name: base.name,
+    path: entry.path,
+    description: base.description,
+  };
+  const displayName = isPublished
+    ? formatPublishedModelLabel(labelInput)
+    : repairMojibake(base.name);
+  const displayDescription = isPublished
+    ? formatPublishedModelDescription(labelInput, displayName)
+    : repairMojibake(base.description);
+
   return {
     ...base,
+    name: displayName,
+    description: displayDescription,
     path: entry.path,
     origin: entry.origin,
     category: categoryId ?? entry.category ?? 'uncategorized',
@@ -91,26 +116,157 @@ function resolveManifestEntry(index: Map<string, ManifestEntry>, example: Exampl
   return null;
 }
 
+const FEATURE_DEMO_PATH_RE = /^Examples\/(?:feature-demos|nfsim|compartments|energy|processes)\//i;
+const GENERIC_TUTORIAL_IDS_EXCLUDED_FROM_METABOLISM = new Set(['AB', 'ABC', 'ABp']);
+
+const CATEGORY_ORDER: string[] = [
+  'published-models',
+  'tutorials',
+  'example-models',
+  'feature-demos',
+  'cancer',
+  'immunology',
+  'neuroscience',
+  'cell-cycle',
+  'metabolism',
+  'developmental',
+  'synbio',
+  'ecology',
+  'physics',
+  'cs-ml',
+];
+
+function dedupeModels(models: CatalogExample[]): CatalogExample[] {
+  const seen = new Set<string>();
+  const out: CatalogExample[] = [];
+  for (const m of models) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
 function buildCategories(manifest: ModelManifest): CatalogCategory[] {
   const manifestIndex = buildManifestIndex(manifest);
+  const rawById = new Map<string, { name: string; description: string; models: CatalogExample[] }>();
 
-  return MODEL_CATEGORIES
-    .map((category) => {
-      const models = category.models
-        .map((example) => {
-          const entry = resolveManifestEntry(manifestIndex, example);
-          return entry ? mergeExample(example, entry, category.id) : null;
-        })
-        .filter((example): example is CatalogExample => example !== null);
+  for (const category of MODEL_CATEGORIES) {
+    // Drop the 1-model "multistage" execution-pattern tab (Hat 2016 stays in Published Models & domains)
+    if (category.id === 'multistage') continue;
 
-      return {
-        id: category.id,
-        name: category.name,
-        description: category.description,
-        models,
-      };
-    })
-    .filter((category) => category.models.length > 0);
+    const models = category.models
+      .map((example) => {
+        const entry = resolveManifestEntry(manifestIndex, example);
+        if (!entry) return null;
+        if (category.id === 'published-models' && !isPublishedModelPath(entry.path)) {
+          return null;
+        }
+        if (category.id === 'metabolism' && GENERIC_TUTORIAL_IDS_EXCLUDED_FROM_METABOLISM.has(example.id)) {
+          return null;
+        }
+        return mergeExample(example, entry, category.id);
+      })
+      .filter((example): example is CatalogExample => example !== null);
+
+    rawById.set(category.id, {
+      name: category.name,
+      description: category.description,
+      models,
+    });
+  }
+
+  const organized = new Map<string, CatalogCategory>();
+
+  // 1. Merge Tutorials + Native Tutorials into one clean Tutorials tab
+  const tutBase = rawById.get('tutorials');
+  const nativeTut = rawById.get('native-tutorials');
+  if (tutBase || nativeTut) {
+    const mergedTutorials = dedupeModels([
+      ...(nativeTut?.models ?? []),
+      ...(tutBase?.models ?? []),
+    ]).map((m) => ({ ...m, category: 'tutorials' }));
+    organized.set('tutorials', {
+      id: 'tutorials',
+      name: 'Tutorials',
+      description: 'Step-by-step BioNetGen tutorials covering rule-based modeling fundamentals, kinetics, and actions.',
+      models: mergedTutorials,
+    });
+  }
+
+  // 2. Rename "Test Models" (Examples/*) -> "Example Models" + split out "Feature Demos & NFsim"
+  const rawExamples = rawById.get('test-models');
+  if (rawExamples) {
+    const featureDemos: CatalogExample[] = [];
+    const generalExamples: CatalogExample[] = [];
+    for (const m of rawExamples.models) {
+      if (m.path && FEATURE_DEMO_PATH_RE.test(m.path)) {
+        featureDemos.push({ ...m, category: 'feature-demos' });
+      } else {
+        generalExamples.push({ ...m, category: 'example-models' });
+      }
+    }
+    if (generalExamples.length > 0) {
+      organized.set('example-models', {
+        id: 'example-models',
+        name: 'Example Models',
+        description: 'Curated biological pathways and example BNGL models ready to simulate and explore.',
+        models: dedupeModels(generalExamples),
+      });
+    }
+    if (featureDemos.length > 0) {
+      organized.set('feature-demos', {
+        id: 'feature-demos',
+        name: 'Feature Demos & NFsim',
+        description: 'Focused demonstrations of compartments, energy BNGL, NFsim network-free kinetics, and BNGL language features.',
+        models: dedupeModels(featureDemos),
+      });
+    }
+  }
+
+  // 3. Combine Computer Science + ML / Signal Processing into one clean computational tab
+  const csCat = rawById.get('cs');
+  const mlCat = rawById.get('ml-signal');
+  if (csCat || mlCat) {
+    const mergedCsMl = dedupeModels([
+      ...(csCat?.models ?? []),
+      ...(mlCat?.models ?? []),
+    ]).map((m) => ({ ...m, category: 'cs-ml' }));
+    organized.set('cs-ml', {
+      id: 'cs-ml',
+      name: 'CS & ML / Signal',
+      description: 'Rule-based encodings of computer science, machine learning, and signal processing algorithms.',
+      models: mergedCsMl,
+    });
+  }
+
+  // 4. Carry over Published Models and all biological/physical domain tabs
+  for (const [id, data] of rawById.entries()) {
+    if (id === 'tutorials' || id === 'native-tutorials' || id === 'test-models' || id === 'cs' || id === 'ml-signal') {
+      continue;
+    }
+    organized.set(id, {
+      id,
+      name: data.name,
+      description: data.description,
+      models: dedupeModels(data.models),
+    });
+  }
+
+  // Return in canonical order (collections first, then biological domains, then physical/computational)
+  const ordered: CatalogCategory[] = [];
+  for (const id of CATEGORY_ORDER) {
+    const cat = organized.get(id);
+    if (cat && cat.models.length > 0) {
+      ordered.push(cat);
+      organized.delete(id);
+    }
+  }
+  for (const cat of organized.values()) {
+    if (cat.models.length > 0) ordered.push(cat);
+  }
+  return ordered;
 }
 
 function findInExamples(examples: CatalogExample[], query: string): CatalogExample | null {

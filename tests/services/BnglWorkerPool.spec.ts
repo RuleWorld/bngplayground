@@ -414,16 +414,19 @@ describe('BnglWorkerPool class', () => {
         await expect(firstError).resolves.toMatchObject({ message: 'Worker global error: worker process crashed' });
         await expect(secondError).resolves.toMatchObject({ message: 'Worker global error: worker process crashed' });
 
-        // The pending map was cleared, so the permanent dispatcher can serve a
-        // later request without stale callbacks or additional listeners.
+        // Dead worker was terminated and replaced; the replacement worker serves subsequent requests.
+        expect(worker.terminate).toHaveBeenCalledTimes(1);
+        const replacementWorker = mockWorkerInsts.at(-1)!;
+        expect(replacementWorker).not.toBe(worker);
+
         const recovery = pool.simulate({} as any, {} as any);
         await Promise.resolve();
-        const recoveryRequest = worker.postMessage.mock.calls.at(-1)[0];
+        const recoveryRequest = replacementWorker.postMessage.mock.calls.at(-1)[0];
         const recoveryResult = { headers: [], data: [] };
-        worker.trigger({ id: recoveryRequest.id, type: 'simulate_success', payload: recoveryResult });
+        replacementWorker.trigger({ id: recoveryRequest.id, type: 'simulate_success', payload: recoveryResult });
 
         await expect(recovery).resolves.toEqual(recoveryResult);
-        expect(worker.handlers).toHaveLength(1);
+        expect(replacementWorker.handlers).toHaveLength(1);
     });
 
     it('runs an ensemble simulation automatically responding', async () => {
@@ -795,5 +798,26 @@ describe('BnglWorkerPool class', () => {
         ))).toBe(true);
         expect(mockWorkerInsts.every(worker => worker.releaseWhileActive === false)).toBe(true);
         expect(mockWorkerInsts.every(worker => worker.activeSimulations === 0)).toBe(true);
+    });
+
+    it('respawns crashed workers after fatal worker_internal_error so subsequent runs succeed', async () => {
+        const pool = new BnglWorkerPool(1);
+        await pool.initialize();
+        const deadWorker = mockWorkerInsts[0];
+
+        const firstPromise = pool.simulate({} as any, {} as any);
+        await new Promise(r => setTimeout(r, 0));
+        deadWorker.trigger({ id: -1, type: 'worker_internal_error', payload: { message: 'Fatal WASM trap' } });
+        await expect(firstPromise).rejects.toThrow(/Fatal WASM trap/);
+        expect(deadWorker.terminate).toHaveBeenCalled();
+        expect(mockWorkerInsts.length).toBe(2);
+
+        const freshWorker = mockWorkerInsts[1];
+        const nextPromise = pool.simulate({} as any, {} as any);
+        await new Promise(r => setTimeout(r, 0));
+        const nextId = freshWorker.postMessage.mock.calls[0][0].id;
+        freshWorker.trigger({ id: nextId, type: 'simulate_success', payload: { headers: ['time'], data: [{ time: 0 }] } });
+        await expect(nextPromise).resolves.toEqual({ headers: ['time'], data: [{ time: 0 }] });
+        pool.terminate();
     });
 });

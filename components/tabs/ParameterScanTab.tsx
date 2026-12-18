@@ -7,18 +7,19 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { Card } from '../ui/Card';
 import { DataTable } from '../ui/DataTable';
 import { bnglService } from '../../services/bnglService';
+import { assertSupportedSolver } from '../../services/legacySolverGuard';
 import { CHART_COLORS } from '../../src/utils/chartColors';
 import HeatmapChart from '../HeatmapChart';
 
 
 // reusable helpers for parameter scanning logic and formatting
+import { findSeedSpeciesForParameter } from '../../services/bngl/preparedModel';
 import {
   roundForInput,
   computeDefaultBounds,
   generateRange,
   formatNumber,
-  findSeedSpeciesForParameter,
-} from '@bngplayground/engine';
+} from '../../services/analysis/ParameterScan';
 import { TimeSeriesChart, TimeSeriesSeries } from '../charts/TimeSeriesChart';
 import { toggleSetMember } from '../../services/collections';
 import { ResultsExportControl } from '../ResultsExportDialog';
@@ -60,7 +61,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   const [param2End, setParam2End] = useState('');
   const [param2Steps, setParam2Steps] = useState('5');
   const [method, setMethod] = useState<'ode' | 'ssa'>('ode');
-  const [solver, setSolver] = useState<'auto' | 'cvode' | 'cvode_sparse' | 'rosenbrock23' | 'rk45' | 'rk4' | 'webgpu_rk4'>('auto');
+  const [solver, setSolver] = useState<'auto' | 'cvode' | 'cvode_sparse' | 'rk4'>('auto');
   const [tEnd, setTEnd] = useState('100');
   const [nSteps, setNSteps] = useState('100');
   const [selectedObservable, setSelectedObservable] = useState('');
@@ -80,25 +81,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   // Series visibility for 1D chart
   const [visibleObservables, setVisibleObservables] = useState<Set<string>>(new Set());
   const [scanModelSource, setScanModelSource] = useState<string | null>(null);
-
-  // Neural ODE Surrogate state
-  const [useSurrogate, setUseSurrogate] = useState(false);
-  const [surrogateStatus, setSurrogateStatus] = useState<'none' | 'training' | 'ready' | 'error'>('none');
-  const [surrogateProgress, setSurrogateProgress] = useState<{
-    phase: 'data' | 'train';
-    current: number;
-    total: number;
-    loss: number;
-  }>({ phase: 'data', current: 0, total: 0, loss: 0 });
-  const [surrogateMetrics, setSurrogateMetrics] = useState<{ mse: number; mae: number; r2: number[] } | null>(null);
-  const [activeBackend, setActiveBackend] = useState<string>('');
-  const surrogateRef = useRef<any>(null); // Will hold NeuralODESurrogate instance
-
-  // Surrogate training controls (defaults enabled)
-  const [surrogateTrainingSims, setSurrogateTrainingSims] = useState('200');
-  const [surrogateTrainingEpochs, setSurrogateTrainingEpochs] = useState('100');
-  // Network size: 'auto' | 'light' | 'standard' | 'full'
-  const [surrogateNetworkSize, setSurrogateNetworkSize] = useState<'auto' | 'light' | 'standard' | 'full'>('auto');
+  const [scanProvenance, setScanProvenance] = useState<{ bng3_commit?: string; abi_version?: number } | null>(null);
 
   // Use refs for lifecycle-bound cancellers and mounts to avoid setState-after-unmount races
   const scanAbortControllerRef = useRef<AbortController | null>(null);
@@ -210,16 +193,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     return null;
   })();
 
-  // Cleanup surrogate when model changes
-  useEffect(() => {
-    if (surrogateRef.current) {
-      surrogateRef.current.dispose?.();
-      surrogateRef.current = null;
-      setSurrogateStatus('none');
-      setSurrogateMetrics(null);
-    }
-  }, [model]);
-
   const cancelActiveScan = useCallback((reason?: string) => {
     const controller = scanAbortControllerRef.current;
     if (controller) {
@@ -227,290 +200,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       scanAbortControllerRef.current = null;
     }
   }, []);
-
-  // Train Neural ODE Surrogate
-  const handleTrainSurrogate = useCallback(async () => {
-    if (!model || !parameter1) return;
-
-    const nTrainingSamples = Math.max(5, Math.min(2000, Math.floor(Number(surrogateTrainingSims) || 200)));
-    const trainingEpochs = Math.max(1, Math.min(500, Math.floor(Number(surrogateTrainingEpochs) || 100)));
-
-    setSurrogateStatus('training');
-    setSurrogateProgress({ phase: 'data', current: 0, total: nTrainingSamples, loss: 0 });
-    setError(null);
-
-    try {
-      // Dynamically import TensorFlow.js and surrogate module
-      const [tf, { NeuralODESurrogate, SurrogateDatasetGenerator }] = await Promise.all([
-        import('@tensorflow/tfjs'),
-        import('../../src/services/NeuralODESurrogate')
-      ]);
-
-      if (isMountedRef.current) {
-        setActiveBackend(tf.getBackend());
-      }
-
-      const maybeSwitchBackend = async (backend: string): Promise<boolean> => {
-        try {
-          const current = tf.getBackend();
-          if (current === backend) return true;
-          const ok = await tf.setBackend(backend);
-          await tf.ready();
-          if (ok && isMountedRef.current) {
-            setActiveBackend(backend);
-          }
-          return ok;
-        } catch {
-          return false;
-        }
-      };
-
-      const isWebglBackendError = (err: unknown): boolean => {
-        const msg = err instanceof Error ? err.message : String(err);
-        // Cover a broader set of TFJS/WebGL failures observed in the wild:
-        // - shader linking failures
-        // - context creation failures
-        // - exhausted driver options / ANGLE errors
-        // - backend initialization failures
-        return /(?:Failed to link vertex and fragment shaders|Failed to create WebGL context|Could not get context for WebGL|Exhausted GL driver options|Initialization of backend webgl failed|webgl creation failed|ANGLE|Exhausted GL driver)/i.test(msg);
-      };
-
-      // Determine parameters to vary
-      const paramsToVary = scanType === '2d' && parameter2 ? [parameter1, parameter2] : [parameter1];
-      const paramRanges: [number, number][] = paramsToVary.map(p => {
-        const baseValue = Object.hasOwn(model.parameters, p)
-          ? model.parameters[p]
-          : model.species.find(species => species.name === p)?.initialConcentration ?? 1;
-        return [baseValue * 0.1, baseValue * 10];
-      });
-
-      // Generate training data using ODE solver
-      const timePoints = Array.from({ length: 51 }, (_, i) => i * 2); // 0 to 100
-
-      // Create sample parameter sets.
-      // If ranges are strictly positive and span orders of magnitude, sample in log-space.
-      const shouldLogSample = paramRanges.every(([min, max]) => min > 0 && max / Math.max(min, 1e-12) >= 50);
-      const parameterSets = shouldLogSample
-        ? SurrogateDatasetGenerator
-          .latinHypercubeSample(paramRanges.map(([min, max]) => [Math.log(min), Math.log(max)]), nTrainingSamples)
-          .map((row) => row.map((v) => Math.exp(v)))
-        : SurrogateDatasetGenerator.latinHypercubeSample(paramRanges, nTrainingSamples);
-
-      // Run simulations for training data
-      const concentrations: number[][][] = [];
-      const modelId = await bnglService.prepareModel(model, {});
-
-      for (let i = 0; i < parameterSets.length; i++) {
-        const overrides: Record<string, number> = {};
-        paramsToVary.forEach((p, idx) => {
-          overrides[p] = parameterSets[i][idx];
-        });
-
-        const simResult = await bnglService.simulateCached(modelId, overrides, {
-          method: 'ode',
-          t_end: 100,
-          n_steps: 50,
-          solver: 'cvode',
-          includeSpeciesData: false,
-          includeExpandedNetwork: false,
-        } as any, {});
-
-        // Extract observable values at each time point
-        const trajectory: number[][] = simResult.data.map(point =>
-          observableNames.map(obs => point[obs] as number ?? 0)
-        );
-        concentrations.push(trajectory);
-
-        if (isMountedRef.current) {
-          setSurrogateProgress((prev) => ({
-            ...prev,
-            phase: 'data',
-            current: i + 1,
-            total: nTrainingSamples
-          }));
-        }
-
-        // Yield occasionally to keep the browser responsive.
-        if (i % 2 === 0) {
-          await tf.nextFrame();
-        }
-      }
-
-      await bnglService.releaseModel(modelId);
-
-      // Create training dataset
-      const trainingData = {
-        parameters: parameterSets,
-        timePoints,
-        concentrations
-      };
-
-      // Create and train surrogate
-      let surrogate = new NeuralODESurrogate(paramsToVary.length, observableNames.length);
-
-      const trainWithRetry = async (): Promise<void> => {
-        if (isMountedRef.current) {
-          setSurrogateProgress((prev) => ({
-            ...prev,
-            phase: 'train',
-            current: 0,
-            total: trainingEpochs
-          }));
-        }
-
-        try {
-          await surrogate.train(trainingData, {
-            epochs: trainingEpochs,
-            batchSize: 16,
-            validationSplit: 0.1,
-            learningRate: 0.001,
-            earlyStopping: true,
-            patience: Math.max(10, Math.floor(trainingEpochs / 10)),
-            verbose: false,
-            onEpochEnd: async (epoch, logs) => {
-              if (!isMountedRef.current) return;
-              const loss = typeof logs?.loss === 'number' ? (logs.loss as number) : undefined;
-              setSurrogateProgress((prev) => ({
-                ...prev,
-                phase: 'train',
-                current: Math.max(prev.current, epoch + 1),
-                total: trainingEpochs,
-                loss: loss ?? prev.loss
-              }));
-            }
-          });
-          return;
-        } catch (err) {
-          console.error('Surrogate training error (attempting fallback):', err);
-          // Some GPUs/drivers fail TFJS WebGL shader compilation/linking.
-          // Retry once on CPU backend for robustness (slower but typically reliable).
-          // If the error looks like a WebGL/backend initialization failure, fall back to CPU and retry.
-          if (!isWebglBackendError(err)) {
-            throw err;
-          }
-
-          const switched = await maybeSwitchBackend('cpu');
-          console.info('maybeSwitchBackend returned', switched, 'current backend after setBackend:', tf.getBackend());
-          if (!switched) {
-            throw err;
-          }
-
-          console.warn('TFJS WebGL shader link failed; falling back to CPU backend for training.');
-          if (isMountedRef.current) {
-            // Include a short excerpt of the original error to help debugging without flooding the UI
-            setError(`WebGL backend failed on this device. Falling back to CPU for surrogate training (slower). Error: ${String(err).slice(0, 300)}`);
-          }
-
-          // Dispose of the old surrogate/model and create a fresh one for the new backend
-          surrogate.dispose();
-          surrogate = new NeuralODESurrogate(paramsToVary.length, observableNames.length);
-
-          // Reset progress for retry
-          if (isMountedRef.current) {
-            setSurrogateProgress((prev) => ({
-              ...prev,
-              phase: 'train',
-              current: 0,
-              total: trainingEpochs
-            }));
-          }
-
-          await surrogate.train(trainingData, {
-            epochs: trainingEpochs,
-            batchSize: 16,
-            validationSplit: 0.1,
-            learningRate: 0.001,
-            earlyStopping: true,
-            patience: Math.max(10, Math.floor(trainingEpochs / 10)),
-            verbose: false,
-            onEpochEnd: async (epoch, logs) => {
-              if (!isMountedRef.current) return;
-              const loss = typeof logs?.loss === 'number' ? (logs.loss as number) : undefined;
-              setSurrogateProgress((prev) => ({
-                ...prev,
-                phase: 'train',
-                current: Math.max(prev.current, epoch + 1),
-                total: trainingEpochs,
-                loss: loss ?? prev.loss
-              }));
-            }
-          });
-        }
-      };
-
-      try {
-        await trainWithRetry();
-      } catch (err) {
-        console.error('Error after trainWithRetry, will attempt outer CPU retry if applicable:', err);
-        // If fallback inside trainWithRetry didn't cover a backend initialization error,
-        // attempt one more explicit retry on CPU (covers errors thrown before training loop).
-        if (isWebglBackendError(err)) {
-          const switched = await maybeSwitchBackend('cpu');
-          console.info('Outer retry maybeSwitchBackend returned', switched, 'backend now:', tf.getBackend());
-          if (switched) {
-            surrogate.dispose();
-            surrogate = new NeuralODESurrogate(paramsToVary.length, observableNames.length);
-            await trainWithRetry();
-          } else {
-            throw err;
-          }
-        } else {
-          throw err;
-        }
-      }
-
-      // Evaluate surrogate
-      const testData = {
-        parameters: shouldLogSample
-          ? SurrogateDatasetGenerator
-            .latinHypercubeSample(paramRanges.map(([min, max]) => [Math.log(min), Math.log(max)]), 20)
-            .map((row) => row.map((v) => Math.exp(v)))
-          : SurrogateDatasetGenerator.latinHypercubeSample(paramRanges, 20),
-        timePoints,
-        concentrations: [] as number[][][]
-      };
-
-      // Generate test data
-      const testModelId = await bnglService.prepareModel(model, {});
-      for (const params of testData.parameters) {
-        const overrides: Record<string, number> = {};
-        paramsToVary.forEach((p, idx) => {
-          overrides[p] = params[idx];
-        });
-
-        const simResult = await bnglService.simulateCached(testModelId, overrides, {
-          method: 'ode',
-          t_end: 100,
-          n_steps: 50,
-          solver: 'cvode',
-          includeSpeciesData: false,
-          includeExpandedNetwork: false,
-        } as any, {});
-
-        const trajectory = simResult.data.map(point =>
-          observableNames.map(obs => point[obs] as number ?? 0)
-        );
-        testData.concentrations.push(trajectory);
-      }
-      await bnglService.releaseModel(testModelId);
-
-      const metrics = surrogate.evaluate(testData);
-
-      surrogateRef.current = surrogate;
-      if (isMountedRef.current) {
-        setSurrogateStatus('ready');
-        setSurrogateMetrics(metrics);
-      }
-
-    } catch (err) {
-      console.error('Surrogate training failed:', err);
-      if (isMountedRef.current) {
-        setSurrogateStatus('error');
-        setError(`Surrogate training failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }, [model, parameter1, parameter2, scanType, observableNames, surrogateTrainingSims, surrogateTrainingEpochs]);
-
 
   const oneDChartData = useMemo(() => {
     if (!oneDResult) return [];
@@ -564,18 +253,18 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   // Bounds must use the quantity being scanned. For a seed amount of 2*L0,
   // scanning L0=10 must center around 10, not the seed concentration 20.
   const baseParam1 = useMemo(() => {
-    if (!parameter1 || !model) return undefined;
-    return parameterTypeMap[parameter1] === 'parameter'
-      ? model.parameters[parameter1]
-      : speciesMap.get(parameter1)?.initialConcentration;
-  }, [parameter1, model, parameterTypeMap, speciesMap]);
+    if (!effectiveParameter1 || !model) return undefined;
+    return parameterTypeMap[effectiveParameter1] === 'parameter'
+      ? model.parameters[effectiveParameter1]
+      : speciesMap.get(effectiveParameter1)?.initialConcentration;
+  }, [effectiveParameter1, model, parameterTypeMap, speciesMap]);
 
   const baseParam2 = useMemo(() => {
-    if (!parameter2 || !model) return undefined;
-    return parameterTypeMap[parameter2] === 'parameter'
-      ? model.parameters[parameter2]
-      : speciesMap.get(parameter2)?.initialConcentration;
-  }, [parameter2, model, parameterTypeMap, speciesMap]);
+    if (!effectiveParameter2 || !model) return undefined;
+    return parameterTypeMap[effectiveParameter2] === 'parameter'
+      ? model.parameters[effectiveParameter2]
+      : speciesMap.get(effectiveParameter2)?.initialConcentration;
+  }, [effectiveParameter2, model, parameterTypeMap, speciesMap]);
 
   const [defaultParam1Lower, defaultParam1Upper] = useMemo(() => {
     if (baseParam1 === undefined) return [0, 0];
@@ -640,9 +329,9 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
   const canRunScan = () => {
     if (!selectedObservable || !observableNames.includes(selectedObservable)) return false;
-    if (!parameter1 || !effectiveParam1Start || !effectiveParam1End || !param1Steps) return false;
+    if (!effectiveParameter1 || !effectiveParam1Start || !effectiveParam1End || !param1Steps) return false;
     if (isLogScale && (Number(effectiveParam1Start) <= 0 || Number(effectiveParam1End) <= 0)) return false;
-    if (scanType === '2d' && (!parameter2 || parameter2 === parameter1 || !effectiveParam2Start || !effectiveParam2End || !param2Steps)) {
+    if (scanType === '2d' && (!effectiveParameter2 || effectiveParameter2 === effectiveParameter1 || !effectiveParam2Start || !effectiveParam2End || !param2Steps)) {
       return false;
     }
     if (scanType === '2d' && isLogScale && (Number(effectiveParam2Start) <= 0 || Number(effectiveParam2End) <= 0)) return false;
@@ -685,7 +374,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         setError('Please provide valid numeric settings for the second parameter.');
         return;
       }
-      if (parameter2 === parameter1) {
+      if (effectiveParameter2 === effectiveParameter1) {
         setError('Select two different parameters for a 2D scan.');
         return;
       }
@@ -696,6 +385,15 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     if (totalRuns > 400) {
       setError('Please reduce the number of combinations (limit 400) to keep the scan responsive.');
       return;
+    }
+
+    if (method === 'ode') {
+      try {
+        assertSupportedSolver(solver);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return;
+      }
     }
 
     setError(null);
@@ -721,21 +419,76 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     let modelId: number | null = null;
 
     try {
-      // Cache the base model in the worker to avoid serializing the full model for every run.
+      const scanSource = bnglText || (typeof bnglService.getModelSource === 'function' ? bnglService.getModelSource(model) : undefined);
+      const isDirectSpeciesScan =
+        parameterTypeMap[effectiveParameter1] === 'species' ||
+        (scanType === '2d' && parameterTypeMap[effectiveParameter2] === 'species');
+
+      // Prefer BNG3 native C++ session_parameter_scan when scanning BNGL parameters with source available.
+      if (
+        scanSource &&
+        !isDirectSpeciesScan &&
+        typeof bnglService.parameterScan === 'function'
+      ) {
+        const axes =
+          scanType === '1d'
+            ? [{ name: effectiveParameter1, values: range1 }]
+            : [
+                { name: effectiveParameter1, values: range1 },
+                { name: effectiveParameter2, values: range2 },
+              ];
+        const scanResult = await bnglService.parameterScan(
+          {
+            bnglSource: scanSource,
+            sourceName: model.name ?? 'inline.bngl',
+            parameters: axes,
+            mode: 'one_phase',
+            phaseOptions: {
+              method,
+              ...(method === 'ode' ? { solver } : {}),
+              t_end: tEndValue,
+              n_steps: nStepsValue,
+            },
+            resetState: true,
+            observableNames,
+          },
+          { signal: controller.signal, description: `BNG3 ${scanType.toUpperCase()} parameter scan` },
+        );
+
+        if (scanType === '1d' && scanResult.oneD) {
+          if (isMountedRef.current) {
+            setOneDResult(scanResult.oneD);
+            setVisibleObservables(new Set([selectedObservable]));
+            setScanModelSource(scanSource);
+            setScanProvenance(scanResult.provenance ?? null);
+          }
+          return;
+        }
+        if (scanType === '2d' && scanResult.twoD) {
+          if (isMountedRef.current) {
+            setTwoDResult(scanResult.twoD);
+            setScanModelSource(scanSource);
+            setScanProvenance(scanResult.provenance ?? null);
+          }
+          return;
+        }
+      }
+
+      // Direct initial-amount species scans or mock fallback: cache base model in worker and sweep.
       modelId = await bnglService.prepareModel(model, { signal: controller.signal });
       cachedModelIdRef.current = modelId;
 
       if (scanType === '1d') {
-        const result: OneDResult = { parameterName: parameter1, values: [] };
+        const result: OneDResult = { parameterName: effectiveParameter1, values: [] };
         let completed = 0;
         for (const value of range1) {
           // The engine refreshes all dependent species using their complete
           // initial expressions; copying `value` to seeds breaks 2*L0, etc.
-          const overrides: Record<string, number> = { [parameter1]: value };
+          const overrides: Record<string, number> = { [effectiveParameter1]: value };
 
           const simResults = await bnglService.simulateCached(modelId, overrides, simulationOptions, {
             signal: controller.signal,
-            description: `Parameter scan (${parameter1}=${value})`,
+            description: `Parameter scan (${effectiveParameter1}=${value})`,
           });
           const lastPoint = simResults.data.at(-1) ?? {};
           const observables = observableNames.reduce<Record<string, number>>((acc, name) => {
@@ -762,12 +515,12 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         for (let yi = 0; yi < range2.length; yi += 1) {
           for (let xi = 0; xi < range1.length; xi += 1) {
             const overrides: Record<string, number> = {
-              [parameter1]: range1[xi],
-              [parameter2]: range2[yi],
+              [effectiveParameter1]: range1[xi],
+              [effectiveParameter2]: range2[yi],
             };
             const simResults = await bnglService.simulateCached(modelId, overrides, simulationOptions, {
               signal: controller.signal,
-              description: `2D parameter scan (${parameter1}, ${parameter2})`,
+              description: `2D parameter scan (${effectiveParameter1}, ${effectiveParameter2})`,
             });
             const lastPoint = simResults.data.at(-1) ?? {};
             observableNames.forEach((name) => {
@@ -781,7 +534,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         }
         if (isMountedRef.current) {
           setTwoDResult({
-            parameterNames: [parameter1, parameter2],
+            parameterNames: [effectiveParameter1, effectiveParameter2],
             xValues: range1,
             yValues: range2,
             grid,
@@ -902,8 +655,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       modelSource: scanModelSource,
       settings: {
         scanType,
-        parameter1,
-        parameter2: scanType === '2d' ? parameter2 : undefined,
+        parameter1: effectiveParameter1,
+        parameter2: scanType === '2d' ? effectiveParameter2 : undefined,
         parameter1Range: { start: effectiveParam1Start, end: effectiveParam1End, steps: param1Steps },
         parameter2Range: scanType === '2d' ? { start: effectiveParam2Start, end: effectiveParam2End, steps: param2Steps } : undefined,
         method,
@@ -939,8 +692,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     oneDResult,
     param1Steps,
     param2Steps,
-    parameter1,
-    parameter2,
+    effectiveParameter1,
+    effectiveParameter2,
     scanModelSource,
     scanType,
     selectedObservable,
@@ -1083,10 +836,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               <Select id="ps-solver" value={solver} onChange={(event) => setSolver(event.target.value as typeof solver)}>
                 <option value="cvode">CVODE (Recommended)</option>
                 <option value="cvode_sparse">CVODE Sparse</option>
-                <option value="rosenbrock23">Rosenbrock23</option>
-                <option value="rk45">RK45 (Dormand-Prince)</option>
                 <option value="rk4">RK4 (Fixed-step)</option>
-                <option value="webgpu_rk4">WebGPU RK4 (Experimental)</option>
                 <option value="auto">Auto</option>
               </Select>
             </div>
@@ -1142,185 +892,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               ? 'This model has no observables to plot. Add at least one observable before running a scan.'
               : !selectedObservable
                 ? 'Select an observable to plot before running the scan.'
-                : scanType === '2d' && parameter1 && parameter2 === parameter1
+                : scanType === '2d' && effectiveParameter1 && effectiveParameter2 === effectiveParameter1
                   ? 'Choose a different second parameter for a 2D scan.'
                   : `Choose a ${scanType === '2d' ? 'different parameter or species amount for each axis, enter start and end values, and set scan points' : 'parameter or species amount, enter start and end values, and set scan points'} to enable Run Scan.`}
           </p>
         )}
-      </Card>
-
-      {/* Neural ODE Surrogate Card */}
-      <Card className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              🚀 Neural ODE Surrogate (Beta)
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-300 mt-1">
-              Train a neural network to approximate ODE simulations for 100x faster parameter sweeps
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {surrogateStatus === 'ready' && (
-              <div className="flex flex-col items-end">
-                <span className="px-2 py-1 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300">
-                  ✓ Surrogate Ready
-                </span>
-                {activeBackend && (
-                  <span className="text-[10px] text-slate-400 mt-0.5 uppercase">
-                    Backend: {activeBackend}
-                  </span>
-                )}
-              </div>
-            )}
-            {surrogateStatus === 'training' && (
-              <div className="flex flex-col items-end">
-                <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300 flex items-center gap-1">
-                  <LoadingSpinner className="w-3 h-3" />
-                  Training...
-                </span>
-                {activeBackend && (
-                  <span className="text-[10px] text-slate-400 mt-0.5 uppercase">
-                    Backend: {activeBackend}
-                  </span>
-                )}
-              </div>
-            )}
-            {surrogateStatus === 'error' && (
-              <span className="px-2 py-1 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300">
-                ✗ Training Failed
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={useSurrogate}
-              onChange={(e) => setUseSurrogate(e.target.checked)}
-              disabled={surrogateStatus !== 'ready'}
-              className="rounded border-slate-300 dark:border-slate-600 text-primary focus:ring-primary disabled:opacity-50"
-            />
-            Use surrogate for scans
-          </label>
-
-          <div className="grid grid-cols-2 gap-3 items-end">
-            <label className="text-xs text-slate-600 dark:text-slate-300">
-              Training sims
-              <Input
-                type="number"
-                min={20}
-                max={2000}
-                step={10}
-                value={surrogateTrainingSims}
-                onChange={(e) => setSurrogateTrainingSims(e.target.value)}
-                disabled={surrogateStatus === 'training'}
-                className="mt-1"
-              />
-            </label>
-            <label className="text-xs text-slate-600 dark:text-slate-300">
-              Epochs
-              <Input
-                type="number"
-                min={10}
-                max={500}
-                step={10}
-                value={surrogateTrainingEpochs}
-                onChange={(e) => setSurrogateTrainingEpochs(e.target.value)}
-                disabled={surrogateStatus === 'training'}
-                className="mt-1"
-              />
-            </label>
-            <label className="text-xs text-slate-600 dark:text-slate-300">
-              Network Size
-              <select
-                value={surrogateNetworkSize}
-                onChange={(e) => setSurrogateNetworkSize(e.target.value as typeof surrogateNetworkSize)}
-                disabled={surrogateStatus === 'training'}
-                className="mt-1 block w-full rounded-md border-slate-300 dark:border-slate-600 shadow-sm focus:border-primary focus:ring-primary text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-slate-200"
-              >
-                <option value="auto">Auto (based on species)</option>
-                <option value="light">Light [32,32] ~2K params</option>
-                <option value="standard">Standard [64,64] ~8K params</option>
-                <option value="full">Full [128,128,64] ~25K params</option>
-              </select>
-            </label>
-          </div>
-
-          <Button
-            variant="subtle"
-            onClick={handleTrainSurrogate}
-            disabled={surrogateStatus === 'training' || !model || !parameter1}
-          >
-            {surrogateStatus === 'training' ? 'Training...' :
-              surrogateStatus === 'ready' ? 'Retrain Surrogate' : 'Train Surrogate'}
-          </Button>
-
-          {(surrogateStatus === 'ready' || surrogateStatus === 'error') && (
-            <Button
-              variant="subtle"
-              onClick={() => {
-                surrogateRef.current?.dispose();
-                surrogateRef.current = null;
-                setSurrogateStatus('none');
-                setSurrogateMetrics(null);
-                setUseSurrogate(false);
-              }}
-            >
-              Clear Surrogate
-            </Button>
-          )}
-        </div>
-
-        {surrogateStatus === 'training' && (
-          <div className="w-full">
-            <div className="text-xs text-slate-500 dark:text-slate-300 mb-1">
-              {surrogateProgress.phase === 'data'
-                ? `Generating training data: ${surrogateProgress.current} / ${surrogateProgress.total}`
-                : `Training surrogate: Epoch ${surrogateProgress.current} / ${surrogateProgress.total}`}
-            </div>
-            <div className="w-full bg-slate-200 rounded-full h-1.5 dark:bg-slate-700">
-              <div
-                className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
-                style={{ width: `${(surrogateProgress.current / Math.max(1, surrogateProgress.total)) * 100}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {surrogateMetrics && surrogateStatus === 'ready' && (
-          <div className="grid grid-cols-3 gap-4 text-center">
-            <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded p-2">
-              <div className="text-xs text-slate-500 dark:text-slate-300">MSE</div>
-              <div className="text-sm font-medium">{surrogateMetrics.mse.toExponential(2)}</div>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded p-2">
-              <div className="text-xs text-slate-500 dark:text-slate-300">MAE</div>
-              <div className="text-sm font-medium">{surrogateMetrics.mae.toExponential(2)}</div>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded p-2">
-              <div className="text-xs text-slate-500 dark:text-slate-300">Mean R²</div>
-              <div className="text-sm font-medium">
-                {(surrogateMetrics.r2.reduce((a, b) => a + b, 0) / surrogateMetrics.r2.length).toFixed(3)}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="text-xs text-slate-500 dark:text-slate-300">
-          💡 Tip: Train a surrogate once, then run unlimited parameter sweeps instantly.
-          Best for exploring large parameter spaces.
-        </div>
-        {activeBackend === 'cpu' && surrogateStatus !== 'none' && (
-          <div className="text-xs text-amber-600 dark:text-amber-400 mt-2 flex items-center gap-1">
-            ⚠️ Running on CPU (slow). Use a GPU-enabled browser (Chrome/Edge with WebGL) for 10-50x faster training.
-          </div>
-        )}
-        <div className="text-xs text-slate-400 dark:text-slate-500 dark:text-slate-400 mt-2">
-          🖥️ For best performance, use Chrome or Edge with GPU acceleration enabled. Training uses WebGL when available.
-        </div>
       </Card>
 
       {error && (
@@ -1389,7 +965,16 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               ...observableNames.map((name) => formatNumber(entry.observables[name] ?? 0)),
             ])}
           />
-          <div className="flex gap-2 justify-end">
+          <div className="flex gap-2 justify-end items-center">
+            {scanProvenance?.bng3_commit && (
+              <span
+                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
+                data-testid="bng3-scan-provenance-badge"
+              >
+                BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}
             <Button
               variant="subtle"
@@ -1420,7 +1005,16 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           <div className="text-xs text-slate-500 dark:text-slate-300">
             Range: {formatNumber(heatmapData.min)} – {formatNumber(heatmapData.max)} ({selectedObservable})
           </div>
-          <div className="flex gap-2 justify-end">
+          <div className="flex gap-2 justify-end items-center">
+            {scanProvenance?.bng3_commit && (
+              <span
+                className="text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                title={`BNG3 commit ${scanProvenance.bng3_commit} (ABI v${scanProvenance.abi_version ?? '?'})`}
+                data-testid="bng3-scan-provenance-badge"
+              >
+                BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
         </Card>

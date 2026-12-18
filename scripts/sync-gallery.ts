@@ -122,7 +122,7 @@ async function main() {
 // Source: RuleHub manifest-slim.json + gallery.json
 // Generated: ${new Date().toISOString()}
 
-import type { Example } from '@bngplayground/engine';
+import type { Example } from '../../types';
 
 export interface ModelCategory {
   id: string;

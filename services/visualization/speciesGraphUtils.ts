@@ -1,4 +1,5 @@
-import { BNGLParser, type SpeciesGraph } from '@bngplayground/engine';
+import { parseSpeciesGraph } from '../bngl/core/SpeciesGraphParser';
+import type { SpeciesGraph } from '../bngl/core/SpeciesGraph';
 import type {
   VisualizationComponent,
   VisualizationMolecule,
@@ -50,7 +51,7 @@ export const parseSpeciesGraphs = (patterns: string[]): SpeciesGraph[] => {
   for (const pattern of patterns) {
     const pieces = splitByTopLevelCommas(String(pattern));
     for (const piece of pieces) {
-      graphs.push(BNGLParser.parseSpeciesGraph(piece, true));
+      graphs.push(parseSpeciesGraph(piece, true));
     }
   }
   return graphs;

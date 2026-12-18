@@ -45,7 +45,7 @@ export default defineConfig(() => {
         }
       }
     },
-    base: '/bngplayground/',
+    base: process.env.VITE_BASE_PATH || '/bngplayground/',
     plugins: [react()],
     // Include WASM files as assets
     assetsInclude: ['**/*.wasm'],
@@ -57,33 +57,14 @@ export default defineConfig(() => {
         'react-is',
         'recharts',
         'cytoscape',
-        'antlr4ts',
-        'antlr4ts/tree/AbstractParseTreeVisitor',
-        'antlr4ts/atn/ATNDeserializer',
-        'antlr4ts/Lexer',
-        'antlr4ts/atn/LexerATNSimulator',
-        'antlr4ts/VocabularyImpl',
-        'antlr4ts/misc/Utils',
-        'antlr4ts/atn/ATN',
-        'antlr4ts/FailedPredicateException',
-        'antlr4ts/NoViableAltException',
-        'antlr4ts/Parser',
-        'antlr4ts/ParserRuleContext',
-        'antlr4ts/atn/ParserATNSimulator',
-        'antlr4ts/RecognitionException',
-        'antlr4ts/Token',
         'jsep'
       ],
-      exclude: ['@bngplayground/engine', '@xenova/transformers']
+      exclude: ['@xenova/transformers']
     },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
-        '@bngplayground/engine': path.resolve(__dirname, 'packages/engine/src'),
         '@bngplayground/rulehub': path.resolve(__dirname, 'packages/rulehub/src'),
-        // Polyfill Node.js modules for ANTLR4 browser compatibility
-        'util': 'util',
-        'assert': 'assert',
         // Stub out 'fs' for browser/TensorFlow.js compatibility
         'fs': path.resolve(__dirname, 'src/shims/fs-shim.js'),
       },

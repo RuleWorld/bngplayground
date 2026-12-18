@@ -16,20 +16,13 @@ export const TAB_IDS = [
 	'sobol-sensitivity',
 	'profile-likelihood',
 	'abc-smc',
-	'spatial',
 	'bifurcation',
 	'temporal-analysis',
 	'version-history',
-	'multiscale',
 	'pkpd',
 	'contact-map',
-	'debugger',
-	'expression-evaluator',
-	'parameters',
 	'regulatory',
-	'robustness',
 	'rules',
-	'structure-analysis',
 ] as const;
 
 export type TabId = (typeof TAB_IDS)[number];
@@ -38,13 +31,11 @@ const TAB_ALIASES: Record<string, TabId> = {
 	'temporal-info': 'temporal-analysis',
 	'temporal-info-theory': 'temporal-analysis',
 	'temporal': 'temporal-analysis',
-	'multi-scale': 'multiscale',
 	'pk-pd': 'pkpd',
 	'local-sensitivity': 'fim',
 	'comparison': 'what-if-compare',
 	'what-if': 'what-if-compare',
 	'contactmap': 'contact-map',
-	'expression-eval': 'expression-evaluator',
 };
 
 export function normalizeTabId(value: string): TabId | string {

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseBNGLWithANTLR } from '../../packages/engine/src/index';
-import type { BNGLModel } from '../../packages/engine/src/types';
+import { parseBNGL as parseBNGLWithANTLR } from '../../services/parseBNGL';
+import type { BNGLModel } from '../../types/engine';
 import { collectBnglFiles, resolveRuleHubRoot } from '../helpers/rulehub';
 
 // returns list of BNGL model file paths under migrated RuleHub examples
@@ -36,8 +36,7 @@ describe('Parameter scanning integration (override mapping)', () => {
         for (let idx = 0; idx < Math.min(10, files.length); idx++) {
             const file = files[idx];
             const text = fs.readFileSync(file, 'utf8');
-            const parseRes = parseBNGLWithANTLR(text);
-            const model = parseRes.model as BNGLModel;
+            const model = parseBNGLWithANTLR(text);
             const params = Object.keys(model.parameters);
             if (params.length === 0) continue;
             params.forEach((p) => {

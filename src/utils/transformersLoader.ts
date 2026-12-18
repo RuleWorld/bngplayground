@@ -51,39 +51,6 @@ async function importModule(src: string): Promise<any> {
   }
 }
 
-function getLocalVendorUrl(): string {
-  const rawBase = (import.meta as any).env?.BASE_URL || '/';
-  let baseUrl = rawBase;
-  try {
-    const isAbsolute = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(baseUrl) || baseUrl.startsWith('//');
-    if (!isAbsolute) {
-      baseUrl = window.location.origin + (baseUrl.startsWith('/') ? baseUrl : '/' + baseUrl);
-    }
-  } catch (e) {
-    baseUrl = window.location.origin + '/';
-  }
-  return new URL('vendor/transformers.min.js', baseUrl).toString();
-}
-
-async function checkIsJavaScriptMime(url: string): Promise<boolean> {
-  try {
-    const head = await fetch(url, { method: 'HEAD' });
-    if (head.ok) {
-      const ct = head.headers.get('content-type') || '';
-      if (/javascript|ecmascript|module|text\/javascript|application\/javascript/.test(ct)) return true;
-    }
-  } catch (_headErr) {
-    try {
-      const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0' } });
-      const ct = r.headers.get('content-type') || '';
-      if (r.ok && /javascript|ecmascript|module|text\/javascript|application\/javascript/.test(ct)) return true;
-    } catch (_getErr) {
-      return false;
-    }
-  }
-  return false;
-}
-
 function injectClassic(src: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
@@ -101,6 +68,15 @@ function injectClassic(src: string): Promise<void> {
   });
 }
 
+function configureBrowserEnv(mod: any): void {
+  const env = mod?.env || mod?.default?.env || (typeof window !== 'undefined' ? (window as any).transformers?.env : undefined);
+  if (env) {
+    // Avoid 404 probes against `/models/Xenova/...` on static hosts (e.g. GitHub Pages subpaths)
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+  }
+}
+
 export async function loadTransformersPipeline(): Promise<PipelineFactory> {
   if (loadPromise) return loadPromise;
 
@@ -110,40 +86,26 @@ export async function loadTransformersPipeline(): Promise<PipelineFactory> {
     }
 
     let pipeline = tryWindow();
-    if (pipeline) return pipeline;
-
-    const localSrc = getLocalVendorUrl();
-    try {
-      const ok = await checkIsJavaScriptMime(localSrc);
-      if (!ok) {
-        console.debug(`[transformersLoader] Skipping local vendor ${localSrc} (missing or invalid MIME)`);
-      } else {
-        const mod = await importModule(localSrc);
-        console.debug('[transformersLoader] Imported module from local vendor', Object.keys(mod || {}));
-        pipeline = tryWindow() || mod?.pipeline || mod?.default?.pipeline || (mod?.transformers && mod.transformers.pipeline);
-        if (pipeline) return pipeline;
-      }
-    } catch (e) {
-      console.debug('[transformersLoader] Local vendor import failed:', e);
+    if (pipeline) {
+      configureBrowserEnv(null);
+      return pipeline;
     }
 
+    // Load directly from CDN in browser deployments (no bundled public/vendor/transformers.min.js)
     try {
-      const ok = await checkIsJavaScriptMime(CDN_URL);
-      if (!ok) {
-        console.debug('[transformersLoader] Skipping CDN dynamic import due to missing JS MIME on CDN');
-      } else {
-        const mod = await importModule(CDN_URL);
-        console.debug('[transformersLoader] Imported module from CDN', Object.keys(mod || {}));
-        pipeline = tryWindow() || mod?.pipeline || mod?.default?.pipeline || (mod?.transformers && mod.transformers.pipeline);
-        if (pipeline) return pipeline;
-      }
+      const mod = await importModule(CDN_URL);
+      configureBrowserEnv(mod);
+      console.debug('[transformersLoader] Imported module from CDN', Object.keys(mod || {}));
+      pipeline = tryWindow() || mod?.pipeline || mod?.default?.pipeline || (mod?.transformers && mod.transformers.pipeline);
+      if (pipeline) return pipeline;
     } catch (e) {
       console.debug('[transformersLoader] CDN dynamic import failed:', e);
       try {
         await injectClassic(CDN_URL);
+        configureBrowserEnv(null);
         pipeline = tryWindow();
         if (pipeline) return pipeline;
-      } catch (ee) {
+      } catch (_ee) {
         // final failure
       }
     }

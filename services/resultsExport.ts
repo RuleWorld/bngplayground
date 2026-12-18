@@ -1,14 +1,25 @@
 import JSZip from 'jszip';
-import { gdatFromResults } from '@bngplayground/engine';
+import { gdatFromResults } from './historical';
 import type {
   SimulationOptions,
   SimulationResults,
 } from '../types';
-import type {
-  SpatialSimulationConfig,
-  SpatialSimulationResult,
-  SpatialSnapshot,
-} from '@bngplayground/engine';
+export interface SpatialSnapshot {
+  time: number;
+  positions?: Float32Array | Float64Array | number[];
+  observables: Record<string, number>;
+}
+
+export interface SpatialSimulationConfig {
+  [key: string]: unknown;
+}
+
+export interface SpatialSimulationResult {
+  time: number[];
+  observables: Record<string, number[]>;
+  snapshots?: SpatialSnapshot[];
+  statistics?: Record<string, unknown>;
+}
 import { toCsvTable } from '../src/utils/download';
 import { exportFigure } from '../src/services/figure/FigureExporter';
 

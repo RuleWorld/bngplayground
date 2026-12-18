@@ -22,7 +22,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-const ROOTS = ['packages/engine/src', 'packages/mcp-server/src'];
+const ROOTS = ['services'];
 const BASELINE_PATH = path.join(process.cwd(), '.suppression-budget.json');
 
 const PATTERNS = {

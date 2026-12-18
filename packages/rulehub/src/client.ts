@@ -36,6 +36,9 @@ export class RuleHubClient {
   private readonly ref: string;
   private readonly revision: string | null;
   private readonly fetchImpl: typeof fetch;
+  private readonly fallbackManifest?: () => Promise<unknown> | unknown;
+  private readonly offlineOnly: boolean;
+  private readonly requestTimeoutMs?: number;
   private manifestCache: RuleHubManifest | null = null;
   private manifestPromise: Promise<RuleHubManifest> | null = null;
   private readonly modelCodeCache = new Map<string, string>();
@@ -47,6 +50,9 @@ export class RuleHubClient {
     this.ref = options.ref ?? 'master';
     this.revision = options.revision ?? null;
     this.fetchImpl = options.fetchImpl ?? dynamicFetch;
+    this.fallbackManifest = options.fallbackManifest;
+    this.offlineOnly = options.offlineOnly ?? false;
+    this.requestTimeoutMs = options.requestTimeoutMs;
   }
 
   async getManifest(): Promise<RuleHubManifest> {
@@ -57,23 +63,38 @@ export class RuleHubClient {
         : [this.manifestUrl];
       this.manifestPromise = (async () => {
         const errors: string[] = [];
-        for (const candidate of candidates) {
-          try {
-            const response = await this.fetchImpl(candidate);
-            if (!response.ok) {
-              errors.push(`${candidate} (${response.status})`);
-              continue;
+        if (!this.offlineOnly) {
+          for (const candidate of candidates) {
+            try {
+              const init =
+                this.fetchImpl === dynamicFetch && this.requestTimeoutMs && this.requestTimeoutMs > 0
+                  ? { signal: AbortSignal.timeout(this.requestTimeoutMs) }
+                  : undefined;
+              const response = await this.fetchImpl(candidate, init);
+              if (!response.ok) {
+                errors.push(`${candidate} (${response.status})`);
+                continue;
+              }
+              const manifest = normalizeManifest(await response.json(), {
+                ref: this.ref,
+                revision: this.revision,
+                sourceUrl: candidate,
+              });
+              this.manifestCache = manifest;
+              return manifest;
+            } catch (error) {
+              errors.push(`${candidate} (${error instanceof Error ? error.message : String(error)})`);
             }
-            const manifest = normalizeManifest(await response.json(), {
-              ref: this.ref,
-              revision: this.revision,
-              sourceUrl: candidate,
-            });
-            this.manifestCache = manifest;
-            return manifest;
-          } catch (error) {
-            errors.push(`${candidate} (${error instanceof Error ? error.message : String(error)})`);
           }
+        }
+        if (this.fallbackManifest && this.manifestUrl === DEFAULT_RULEHUB_MANIFEST_URL) {
+          const manifest = normalizeManifest(await this.fallbackManifest(), {
+            ref: this.ref,
+            revision: this.revision ?? 'bundled-offline',
+            sourceUrl: 'bundled://rulehub-catalog.json',
+          });
+          this.manifestCache = manifest;
+          return manifest;
         }
         throw new Error(`RuleHub manifest fetch failed for all candidates: ${errors.join('; ')}`);
       })();

@@ -11,7 +11,8 @@ import type {
   ValidationSeverity,
   EditorMarker,
 } from '../types.ts';
-import { BNGLParser, extractMoleculeNames as extractMoleculeNamesRaw } from '@bngplayground/engine';
+import { getSeedParameters } from './bngl/expressionEval';
+import { extractMoleculeNames as extractMoleculeNamesRaw } from './bngl/patternTokens';
 
 // ============================================================================
 // Types
@@ -525,7 +526,7 @@ function checkUndefinedParameters(model: BNGLModel, sourceCode?: string): LintDi
   // Also check seed species usage when source BNGL text is available
   if (sourceCode) {
     try {
-      const seedParamNames = BNGLParser.getSeedParameters(sourceCode);
+      const seedParamNames = getSeedParameters(sourceCode);
       for (const name of seedParamNames) {
         // If a seed param identifier looks like a parameter name and is undefined, warn
         if (!definedParams.has(name) && !observableNames.has(name) && !functionNames.has(name)) {
@@ -617,7 +618,7 @@ function checkUnusedParameters(model: BNGLModel, sourceCode?: string): LintDiagn
     }
   } else if (sourceCode) {
     try {
-      const seedParams = BNGLParser.getSeedParameters(sourceCode);
+      const seedParams = getSeedParameters(sourceCode);
       for (const p of seedParams) usedParams.add(p);
     } catch (e) {
       // ignore

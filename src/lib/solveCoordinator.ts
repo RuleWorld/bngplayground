@@ -88,6 +88,8 @@ export class SolveCoordinator {
 
   /** User cancelled. Nothing may publish, and queued work is discarded. */
   cancel(): void {
+    this.fullRunning = false;
+    this.parameterRunning = false;
     this.pending = false;
     this.generation += 1;
   }

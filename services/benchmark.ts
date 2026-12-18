@@ -88,7 +88,8 @@ interface BenchmarkResult {
 }
 
 async function fetchModel(path: string): Promise<string> {
-  const url = `/bngplayground/published-models/${path}`;
+  const baseUrl = import.meta.env.BASE_URL || '/bngplayground/';
+  const url = `${baseUrl}published-models/${path}`;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Failed to fetch ${path}: ${response.status}`);

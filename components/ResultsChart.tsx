@@ -4,11 +4,11 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
-import { computeDynamicObservable } from '@bngplayground/engine';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
 import { createSimulationResultsExportDescriptor } from '../services/resultsExport';
+import { getRegisteredModelSource } from '../services/modelSourceRegistry';
 
 interface ResultsChartProps {
   results: SimulationResults | null;
@@ -267,6 +267,54 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     setSelectedSuffix(availableSuffixes[0] || '__default__');
   }, [results, availableSuffixes]);
 
+  const [bnglPatternProjections, setBnglPatternProjections] = useState<
+    Record<string, { indices: number[]; weights: number[] }>
+  >({});
+
+  useEffect(() => {
+    const bnglExpressions = expressions.filter((e) => e.type === 'bngl');
+    const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
+    if (bnglExpressions.length === 0 || !source) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const { bnglService } = await import('../services/bnglService');
+      if (typeof bnglService.evalObservable !== 'function') return;
+      const next: Record<string, { indices: number[]; weights: number[] }> = {};
+      for (const expr of bnglExpressions) {
+        try {
+          const resp = await bnglService.evalObservable(
+            expr.expression,
+            'Molecules',
+            undefined,
+            undefined,
+            source,
+          );
+          if (
+            Array.isArray(resp.matching_species_indices) &&
+            Array.isArray(resp.matching_species_weights)
+          ) {
+            next[expr.expression] = {
+              indices: resp.matching_species_indices,
+              weights: resp.matching_species_weights,
+            };
+          }
+        } catch {
+          // Fall back to computeDynamicObservable if BNG3 session_eval_observable is unavailable
+        }
+      }
+      if (!cancelled && Object.keys(next).length > 0) {
+        setBnglPatternProjections((prev) => ({ ...prev, ...next }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [expressions, model, modelSource]);
+
   const { sourceData, sourceSpeciesData, selectedResults } = useMemo(
     () => getSelectedSimulationSlice(results, selectedSuffix, model),
     [results, selectedSuffix, model]
@@ -286,28 +334,34 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (model) {
       // Find seed parameters if we have access to the BNGL code
       // We'll prioritize the ones the user expects to see
-      // Note: VisualizationPanel already computes this for autocomplete, 
+      // Note: VisualizationPanel already computes this for autocomplete,
       // but we re-derive here for the computation logic.
       const seedParams = model.parameters ? Object.keys(model.parameters) : [];
-      
+
       for (const pName of seedParams) {
         paramsMap.set(pName, model.parameters[pName]);
       }
     }
 
     if (bnglExpressions.length > 0 && sourceSpeciesData && results.speciesHeaders) {
+      const spHeaders = results.speciesHeaders;
       for (const expr of bnglExpressions) {
-        try {
-          const computed = computeDynamicObservable(
-            { name: expr.name, pattern: expr.expression, type: 'molecules' },
-            selectedResults,
-            results.speciesHeaders,
-            paramsMap
-          );
-          bnglExpressionValues.set(expr.name, computed.values);
-        } catch (e) {
-          console.warn(`Failed to compute BNGL expression "${expr.name}":`, e);
-          // Fill with zeros on error
+        const bng3Proj = bnglPatternProjections[expr.expression];
+        if (bng3Proj) {
+          const vals = sourceSpeciesData.map((row) => {
+            let sum = 0;
+            for (let k = 0; k < bng3Proj.indices.length; k++) {
+              const spName = spHeaders[bng3Proj.indices[k]];
+              const weight = bng3Proj.weights[k] ?? 1;
+              if (spName !== undefined) {
+                sum += weight * (Number(row[spName]) || 0);
+              }
+            }
+            return sum;
+          });
+          bnglExpressionValues.set(expr.name, vals);
+        } else {
+          // Await BNG3 session_eval_observable projection; do not evaluate patterns in TS.
           bnglExpressionValues.set(expr.name, new Array(sourceData.length).fill(0));
         }
       }
@@ -354,7 +408,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
 
       return newPoint;
     });
-  }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model]);
+  }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections]);
 
   const speciesToPlot = (results?.headers ?? []).filter(h => h !== 'time');
 
@@ -835,6 +889,15 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {((results as SimulationResults & { provenance?: { bng3_commit?: string; abi_version?: number } } | null)?.provenance?.bng3_commit) && (
+              <span
+                className="whitespace-nowrap shrink-0 text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                title={`BNG3 commit ${(results as any).provenance.bng3_commit} (ABI v${(results as any).provenance.abi_version ?? '?'})`}
+                data-testid="bng3-provenance-badge"
+              >
+                BNG3 {String((results as any).provenance.bng3_commit).slice(0, 8)}
+              </span>
+            )}
             {/* Reset View Button */}
             <button
               onClick={() => { setZoomHistory([]); setSelection(null); onVisibleSpeciesChange(new Set(speciesToPlot)); }}

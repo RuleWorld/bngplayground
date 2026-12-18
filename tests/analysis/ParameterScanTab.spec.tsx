@@ -13,6 +13,8 @@ vi.mock('../../services/bnglService', () => ({
         prepareModel: vi.fn(),
         simulateCached: vi.fn(),
         releaseModel: vi.fn(),
+        parameterScan: vi.fn(),
+        getModelSource: vi.fn(),
     }
 }));
 
@@ -203,5 +205,81 @@ describe('ParameterScanTab component', () => {
         // a constant seed is not initialized by any parameter, so no warning
         fireEvent.change(axisSelect(2), { target: { value: 'Z' } });
         expect(screen.queryByRole('note')).toBeNull();
+    });
+
+    it('omits retired legacy solvers and Neural ODE Surrogate, and routes parameter scans via BNG3 when bnglText is present', async () => {
+        const model = seedLinkedModel();
+        vi.mocked(bnglService.parameterScan).mockResolvedValue({
+            dimensions: 1,
+            scanParameters: [{ name: 'kon', values: [1, 2] }],
+            observableNames: ['Lfree'],
+            pointCount: 2,
+            statusCodes: new Uint32Array([0, 0]),
+            points: [
+                { parameters: { kon: 1 }, observables: { Lfree: 10 }, statusCode: 0 },
+                { parameters: { kon: 2 }, observables: { Lfree: 5 }, statusCode: 0 },
+            ],
+            oneD: {
+                parameterName: 'kon',
+                values: [
+                    { parameterValue: 1, observables: { Lfree: 10 } },
+                    { parameterValue: 2, observables: { Lfree: 5 } },
+                ],
+            },
+            provenance: {} as any,
+        });
+
+        render(<ParameterScanTab model={model} bnglText="begin model\nend model" />);
+
+        const solverSelect = screen.getByLabelText('Solver') as HTMLSelectElement;
+        const solverOpts = Array.from(solverSelect.querySelectorAll('option')).map((o) => o.value);
+        expect(solverOpts).not.toContain('rosenbrock23');
+        expect(solverOpts).not.toContain('rk45');
+        expect(solverOpts).not.toContain('webgpu_rk4');
+        expect(screen.queryByText(/Neural ODE Surrogate/i)).toBeNull();
+
+        fireEvent.change(axisSelect(1), { target: { value: 'kon' } });
+        const section = screen.getByText('Parameter 1').closest('div')!;
+        const inputs = within(section).getAllByRole('spinbutton') as HTMLInputElement[];
+        fireEvent.change(inputs[0], { target: { value: '1' } });
+        fireEvent.change(inputs[1], { target: { value: '2' } });
+        fireEvent.change(inputs[2], { target: { value: '2' } });
+
+        fireEvent.click(screen.getByRole('button', { name: /run scan/i }));
+        await waitFor(() => expect(bnglService.parameterScan).toHaveBeenCalledTimes(1));
+        expect(bnglService.prepareModel).not.toHaveBeenCalled();
+    });
+
+    it('enables Run Scan immediately on initial render using the default selected parameter and bounds', async () => {
+        const model = seedLinkedModel();
+        vi.mocked(bnglService.parameterScan).mockResolvedValue({
+            dimensions: 1,
+            scanParameters: [{ name: 'L0', values: [1, 10, 100] }],
+            observableNames: ['Lfree'],
+            pointCount: 3,
+            statusCodes: new Uint32Array([0, 0, 0]),
+            points: [
+                { parameters: { L0: 1 }, observables: { Lfree: 1 }, statusCode: 0 },
+                { parameters: { L0: 10 }, observables: { Lfree: 10 }, statusCode: 0 },
+                { parameters: { L0: 100 }, observables: { Lfree: 100 }, statusCode: 0 },
+            ],
+            oneD: {
+                parameterName: 'L0',
+                values: [
+                    { parameterValue: 1, observables: { Lfree: 1 } },
+                    { parameterValue: 10, observables: { Lfree: 10 } },
+                    { parameterValue: 100, observables: { Lfree: 100 } },
+                ],
+            },
+            provenance: {} as any,
+        });
+
+        render(<ParameterScanTab model={model} bnglText="begin model\nend model" />);
+
+        const runButton = screen.getByRole('button', { name: /run scan/i });
+        await waitFor(() => expect(runButton).not.toBeDisabled());
+        fireEvent.click(runButton);
+        await waitFor(() => expect(bnglService.parameterScan).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(bnglService.parameterScan).mock.calls[0][0].parameters[0].name).toBe('L0');
     });
 });

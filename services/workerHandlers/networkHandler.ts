@@ -12,11 +12,8 @@ import type {
   NetworkAnalysisPayload,
 } from '../../types';
 
-import {
-  generateExpandedNetwork as generateExpandedNetworkService,
-  loadEvaluator,
-} from '@bngplayground/engine';
-import { analyseGraph } from '../igraphLoader';
+import { analyzeWithBng3, exportTextWithBng3, generateNetworkWithBng3 } from '../bng3Loader';
+import { parseNetFile } from '../bngl/NetParser';
 import type { JobState } from './types';
 
 // ---- Shared context contract ------------------------------------------------
@@ -44,14 +41,11 @@ export async function handleGenerateNetwork(
   if (!jobEntry) return; // Should not happen
 
   try {
-    // Initialize evaluator for functional rates
-    await loadEvaluator();
-
     if (!payload || typeof payload !== 'object') {
       throw new Error('Generate network payload missing');
     }
 
-    const p = payload as { model: BNGLModel; options?: NetworkGeneratorOptions };
+    const p = payload as { model: BNGLModel; options?: NetworkGeneratorOptions; bnglSource?: string; source?: string };
     let { model, options } = p;
 
     if (!model) {
@@ -108,17 +102,47 @@ export async function handleGenerateNetwork(
           : options.maxStoich;
     }
 
-    const modelWithOptions = {
+    const bnglSource =
+      (typeof p.bnglSource === 'string' && p.bnglSource.trim())
+        ? p.bnglSource
+        : (typeof p.source === 'string' && p.source.trim())
+          ? p.source
+          : ((model as unknown as { bnglSource?: string; source?: string }).bnglSource ??
+             (model as unknown as { bnglSource?: string; source?: string }).source);
+
+    if (!bnglSource?.trim()) {
+      throw new Error('Network generation requires original BNGL source for BNG3 WASM execution.');
+    }
+
+    const netResp = await generateNetworkWithBng3({
+      bnglSource,
+      sourceName: model.name ?? 'inline.bngl',
+      ...(mergedNetworkOptions.maxSpecies !== undefined ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) } : {}),
+      ...(mergedNetworkOptions.maxReactions !== undefined ? { maxReactions: Number(mergedNetworkOptions.maxReactions) } : {}),
+      ...(mergedNetworkOptions.maxIter !== undefined ? { maxIterations: Number(mergedNetworkOptions.maxIter) } : {}),
+      ...(mergedNetworkOptions.maxAgg !== undefined ? { maxAgg: Number(mergedNetworkOptions.maxAgg) } : {}),
+    });
+    if (netResp.status === 'limit' || netResp.provenance?.truncated) {
+      throw new Error(
+        `Network generation budget exceeded (${netResp.provenance?.truncation_reason ?? 'limit'}): ${netResp.species_count} species, ${netResp.reaction_count} reactions.`,
+      );
+    }
+    const netText = await exportTextWithBng3({
+      bnglSource,
+      sourceName: model.name ?? 'inline.bngl',
+      format: 'net',
+      generateNetwork: true,
+      ...(mergedNetworkOptions.maxSpecies !== undefined ? { maxSpecies: Number(mergedNetworkOptions.maxSpecies) } : {}),
+      ...(mergedNetworkOptions.maxReactions !== undefined ? { maxReactions: Number(mergedNetworkOptions.maxReactions) } : {}),
+      ...(mergedNetworkOptions.maxIter !== undefined ? { maxIterations: Number(mergedNetworkOptions.maxIter) } : {}),
+    });
+    const parsedNet = parseNetFile(netText);
+    const generatedModel: BNGLModel = {
       ...model,
       networkOptions: mergedNetworkOptions,
+      species: parsedNet.model.species.length > 0 ? parsedNet.model.species : model.species,
+      reactions: parsedNet.model.reactions,
     };
-
-    // Call service
-    const generatedModel = await generateExpandedNetworkService(
-      modelWithOptions,
-      () => ctx.ensureNotCancelled(id),
-      (p) => ctx.safePostMessage({ id, type: 'generate_network_progress', payload: p }),
-    );
 
     const response: WorkerResponse = {
       id,
@@ -152,7 +176,62 @@ export async function handleAnalyseNetwork(
     if (!analysisPayload || !Array.isArray(analysisPayload.nodeLabels)) {
       throw new Error('analyse_network: invalid or missing NetworkAnalysisPayload');
     }
-    const result = await analyseGraph(analysisPayload);
+    const { result: bng3Metrics } = await analyzeWithBng3<{
+      numNodes?: number;
+      numEdges?: number;
+      globalClustering?: number;
+      diameter?: number;
+      averageShortestPathLength?: number;
+      numCommunities?: number;
+      modularity?: number;
+      numConnectedComponents?: number;
+      hubSpeciesIndices?: number[];
+    }>({
+      analysis: 'network_metrics',
+      options: {
+        node_labels: analysisPayload.nodeLabels,
+        edges: analysisPayload.edges.map((e) => [e.from, e.to]),
+        directed: analysisPayload.directed,
+        compute_centrality: true,
+      },
+    });
+    const nNodes = analysisPayload.nodeLabels.length;
+    const inDegree = new Array<number>(nNodes).fill(0);
+    const outDegree = new Array<number>(nNodes).fill(0);
+    const degree = new Array<number>(nNodes).fill(0);
+    for (const edge of analysisPayload.edges) {
+      if (edge.from >= 0 && edge.from < nNodes && edge.to >= 0 && edge.to < nNodes) {
+        outDegree[edge.from]++;
+        inDegree[edge.to]++;
+        degree[edge.from]++;
+        if (!analysisPayload.directed || edge.from !== edge.to) {
+          degree[edge.to]++;
+        }
+      }
+    }
+    const numConnected = Number(bng3Metrics.numConnectedComponents ?? 1);
+    const result = {
+      nodeCount: Number(bng3Metrics.numNodes ?? nNodes),
+      edgeCount: Number(bng3Metrics.numEdges ?? analysisPayload.edges.length),
+      nodeLabels: analysisPayload.nodeLabels,
+      graphType: analysisPayload.graphType,
+      degree,
+      inDegree,
+      outDegree,
+      hubNodeIndices: Array.isArray(bng3Metrics.hubSpeciesIndices) ? bng3Metrics.hubSpeciesIndices.map(Number) : [],
+      betweenness: [],
+      closeness: [],
+      pagerank: [],
+      localClustering: [],
+      communityIds: [],
+      globalClustering: Number(bng3Metrics.globalClustering ?? 0),
+      diameter: Number(bng3Metrics.diameter ?? 0),
+      avgPathLength: Number(bng3Metrics.averageShortestPathLength ?? 0),
+      communityCount: Number(bng3Metrics.numCommunities ?? 1),
+      modularity: Number(bng3Metrics.modularity ?? 0),
+      components: numConnected,
+      isConnected: numConnected <= 1,
+    };
     const response: WorkerResponse = {
       id,
       type: 'analyse_network_success',

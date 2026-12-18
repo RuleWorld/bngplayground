@@ -3,7 +3,9 @@ import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
 import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
 import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
-import { BNGLParser } from '@bngplayground/engine';
+import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
+import { bnglService } from '../services/bnglService';
+import { getSeedParameters } from '../services/bngl/expressionEval';
 import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
@@ -29,11 +31,9 @@ const TrajectoryExplorerTab = lazy(() => import('./tabs/TrajectoryExplorerTab').
 const ComparisonPanel = lazy(() => import('./ComparisonPanel').then((module) => ({ default: module.ComparisonPanel })));
 const JupyterExportTab = lazy(() => import('./tabs/JupyterExportTab').then((module) => ({ default: module.JupyterExportTab })));
 const NetworkAnalysisTab = lazy(() => import('./tabs/NetworkAnalysisTab').then((module) => ({ default: module.NetworkAnalysisTab })));
-const SpatialPanel = lazy(() => import('./SpatialPanel').then((module) => ({ default: module.SpatialPanel })));
 const BifurcationTab = lazy(() => import('./tabs/BifurcationTab').then((module) => ({ default: module.BifurcationTab })));
 const TemporalAnalysisTab = lazy(() => import('./tabs/TemporalAnalysisTab').then((module) => ({ default: module.TemporalAnalysisTab })));
 const VersionHistoryTab = lazy(() => import('./tabs/VersionHistoryTab').then((module) => ({ default: module.VersionHistoryTab })));
-const MultiscaleTab = lazy(() => import('./tabs/MultiscaleTab').then((module) => ({ default: module.MultiscaleTab })));
 const PKPDTab = lazy(() => import('./tabs/PKPDTab').then((module) => ({ default: module.PKPDTab })));
 
 
@@ -50,7 +50,10 @@ interface VisualizationPanelProps {
   bnglCode?: string;
   modelSource?: string | null;
   simulationOptions?: SimulationOptions | null;
+  modelId?: string | null;
+  modelName?: string | null;
   onLoadModel?: (code: string, name: string, id: string) => void;
+  onRestoreVersion?: (code: string) => void;
   onRequestPreparedNetwork?: () => Promise<void>;
   onRequestSpeciesData?: () => Promise<SimulationResults>;
 }
@@ -90,7 +93,10 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   bnglCode,
   modelSource,
   simulationOptions,
+  modelId,
+  modelName,
   onLoadModel,
+  onRestoreVersion,
   onRequestPreparedNetwork,
   onRequestSpeciesData,
 }) => {
@@ -189,16 +195,83 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   // Filter parameter names to only those used in seed species (as requested by user)
   const seedParameterNames = React.useMemo(() => {
     if (!bnglCode) return [];
-    return BNGLParser.getSeedParameters(bnglCode);
+    return getSeedParameters(bnglCode);
   }, [bnglCode]);
 
-  const influenceGraphData = React.useMemo(() => {
+  const localInfluenceGraphData = React.useMemo<InfluenceGraphData>(() => {
     if (activeTab !== 1 || networkViewMode !== 'influence' || !model || reactionRules.length === 0) {
       return { nodes: [], edges: [] };
     }
     const overlays = buildRuleOverlays(reactionRules);
     return computeInfluenceGraph(overlays, reactionRules);
   }, [activeTab, model, networkViewMode, reactionRules]);
+
+  const [bng3InfluenceGraphData, setBng3InfluenceGraphData] = useState<InfluenceGraphData | null>(null);
+
+  React.useEffect(() => {
+    if (
+      activeTab !== 1 ||
+      networkViewMode !== 'influence' ||
+      !model ||
+      !bnglCode ||
+      typeof Worker === 'undefined' ||
+      typeof bnglService?.exportText !== 'function'
+    ) {
+      setBng3InfluenceGraphData(null);
+      return;
+    }
+    let cancelled = false;
+    void bnglService
+      .exportText('rinf', { outputFormat: 'json', description: 'BNG3 Rule Influence Graph' }, bnglCode)
+      .then(({ text }) => {
+        if (cancelled || !text.trim()) return;
+        const raw = JSON.parse(text) as {
+          nodes?: Array<{ id: number; label?: string }>;
+          edges?: Array<{ sourceRule?: number; targetRule?: number; source?: number; target?: number; mediatingSpecies?: string }>;
+        };
+        if (!Array.isArray(raw?.nodes) || !Array.isArray(raw?.edges)) return;
+        const nodes = raw.nodes.map((n, idx) => {
+          const ruleIndex = Number(n.id ?? idx);
+          const rule = reactionRules[ruleIndex];
+          const expr = rule
+            ? `${(rule.reactants ?? []).join(' + ') || '0'} -> ${(rule.products ?? []).join(' + ') || '0'}`
+            : String(n.label ?? `Rule_${ruleIndex + 1}`);
+          return {
+            ruleIndex,
+            ruleName: String(n.label ?? rule?.name ?? `Rule_${ruleIndex + 1}`),
+            ruleExpression: expr,
+          };
+        });
+        const grouped = new Map<string, InfluenceEdge>();
+        for (const e of raw.edges) {
+          const sourceRuleIndex = Number(e.sourceRule ?? e.source ?? 0);
+          const targetRuleIndex = Number(e.targetRule ?? e.target ?? 0);
+          const key = `${sourceRuleIndex}->${targetRuleIndex}`;
+          const reason = e.mediatingSpecies ? `Mediating species: ${e.mediatingSpecies}` : 'Rule influence';
+          const existing = grouped.get(key);
+          if (existing) {
+            if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
+          } else {
+            grouped.set(key, {
+              sourceRuleIndex,
+              targetRuleIndex,
+              activation: 1,
+              inhibition: -1,
+              reasons: [reason],
+            });
+          }
+        }
+        setBng3InfluenceGraphData({ nodes, edges: Array.from(grouped.values()) });
+      })
+      .catch(() => {
+        if (!cancelled) setBng3InfluenceGraphData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, networkViewMode, model, bnglCode, reactionRules]);
+
+  const influenceGraphData = bng3InfluenceGraphData ?? localInfluenceGraphData;
 
   React.useEffect(() => {
     if (!results) return;
@@ -277,11 +350,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                   <DropdownItem onClick={() => setActiveTab(10)}>🌎 Model Explorer</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(12)}>📓 Jupyter Export</DropdownItem>
                   <div className="border-t border-slate-100 dark:border-slate-700 my-1" />
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Simulation</div>
-                  <DropdownItem onClick={() => setActiveTab(17)}>🔬 Spatial Simulation</DropdownItem>
-                  <div className="border-t border-slate-100 dark:border-slate-700 my-1" />
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Experimental</div>
-                  <DropdownItem onClick={() => setActiveTab(21)}>🧫 Multi-Scale Modeling</DropdownItem>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">History</div>
                   <DropdownItem onClick={() => setActiveTab(20)}>📜 Version History</DropdownItem>
                 </div>
               </div>
@@ -825,27 +894,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             </ErrorBoundary>
           </div>
         )}
-        {activeTab === 17 && (
-          <div role="tabpanel" id="viz-tabpanel-17" aria-labelledby="viz-tab-17" aria-label="Spatial simulation" className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <HelpSection
-              title="Spatial Simulation"
-              description="Simulate your model in a 3D volume using particle-based Monte Carlo. Molecules diffuse, interact with compartment boundaries, and react upon collision."
-              features={[
-                "3D particle visualization (Three.js)",
-                "Rule-based reaction resolution (ANTLR4)",
-                "Auto-generated compartment geometry",
-                "Brownian dynamics (MCell4-compatible)"
-              ]}
-              plotDescription="Dots represent individual molecule instances. The simulation handles spatial exclusion and diffusion-limited reactions."
-            />
-            <ErrorBoundary label="tab:spatial">
-              <div className="flex-1 min-h-0">
-                <SpatialPanel bnglText={bnglCode || ''} />
-              </div>
-            </ErrorBoundary>
-          </div>
-        )}
-
         {activeTab === 18 && (
           <div role="tabpanel" id="viz-tabpanel-18" aria-labelledby="viz-tab-18" aria-label="Bifurcation analysis" className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <BifurcationTab
@@ -875,16 +923,19 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             <VersionHistoryTab
               model={model}
               bnglCode={bnglCode || ''}
-              onCodeChange={(code: string) => onLoadModel?.(code, 'Loaded Version', '')}
+              modelId={modelId}
+              modelName={modelName}
+              onCodeChange={(restoredCode: string) => {
+                if (onRestoreVersion) {
+                  onRestoreVersion(restoredCode);
+                } else {
+                  onLoadModel?.(restoredCode, modelName || model?.name || 'Loaded Version', modelId || '');
+                }
+              }}
               results={results}
               onSimulate={onSimulate}
               isSimulating={isSimulating}
             />
-          </div>
-        )}
-        {activeTab === 21 && (
-          <div role="tabpanel" id="viz-tabpanel-21" aria-labelledby="viz-tab-21" aria-label="Multiscale modeling" className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <MultiscaleTab bnglCode={bnglCode || ''} />
           </div>
         )}
         {activeTab === 22 && (

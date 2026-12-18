@@ -1,11 +1,14 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { BNGLModel, SimulationResults } from '../../types';
 import { ContactMapViewer } from '../ContactMapViewer';
+import type { ContactMap } from '../../types/visualization';
 import { buildContactMap } from '../../services/visualization/contactMapBuilder';
 import { buildRuleOverlays } from '../../services/visualization/buildRuleOverlays';
 import type { RuleOverlay } from '../../services/visualization/ruleOverlay';
 import { buildContactMapSnapshots, ContactMapSnapshot } from '../../services/visualization/dynamicContactMap';
 import { getRuleId, getRuleLabel } from '../../services/ruleIdentity';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 interface ContactMapTabProps {
     model: BNGLModel | null;
@@ -21,7 +24,7 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
     const [dynamicEnabled, setDynamicEnabled] = useState(false);
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-    const contactMap = useMemo(() => {
+    const localContactMap = useMemo<ContactMap>(() => {
         if (!model) {
             return { nodes: [], edges: [] };
         }
@@ -30,6 +33,43 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
             getRuleLabel,
         });
     }, [model]);
+
+    const [bng3ContactMap, setBng3ContactMap] = useState<ContactMap | null>(null);
+    const [bng3Error, setBng3Error] = useState<string | null>(null);
+
+    useEffect(() => {
+        setBng3Error(null);
+        if (!model || typeof Worker === 'undefined' || typeof bnglService?.exportText !== 'function') {
+            setBng3ContactMap(null);
+            return;
+        }
+        const source = getRegisteredModelSource(model);
+        if (!source) {
+            setBng3ContactMap(null);
+            return;
+        }
+        let cancelled = false;
+        void bnglService
+            .exportText('contactmap', { outputFormat: 'json', description: 'BNG3 Contact Map' }, source)
+            .then(({ text }) => {
+                if (cancelled || !text.trim()) return;
+                const parsed = JSON.parse(text) as ContactMap;
+                if (Array.isArray(parsed?.nodes) && Array.isArray(parsed?.edges)) {
+                    setBng3ContactMap(parsed);
+                }
+            })
+            .catch((err) => {
+                if (!cancelled) {
+                    setBng3ContactMap(null);
+                    setBng3Error(err instanceof Error ? err.message : String(err));
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [model]);
+
+    const contactMap = bng3ContactMap ?? localContactMap;
 
     const ruleOverlays = useMemo(() => {
         const reactionRules = model?.reactionRules ?? [];
@@ -103,6 +143,11 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
 
     return (
         <div className="flex h-full flex-col gap-3">
+            {bng3Error && (
+                <div className="text-xs text-red-700 bg-red-50 dark:text-red-200 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded px-3 py-2" role="alert">
+                    BNG3 contact map failed: {bng3Error}
+                </div>
+            )}
             {/* Rule Overlay Selector */}
             {ruleOverlays.length > 0 && (
                 <div className="flex items-center gap-2 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">

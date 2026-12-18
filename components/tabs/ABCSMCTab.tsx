@@ -1,7 +1,8 @@
 import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useMemo, useState } from 'react';
 import { bnglService } from '../../services/bnglService';
-import { ABCSMCProgress, abcSMC } from '@bngplayground/engine';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
+import type { ABCSMCProgress } from '../../services/analysis/inference/ABCSMC';
 import { BNGLModel } from '../../types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -10,8 +11,8 @@ import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { parseExperimentalData } from '../../src/services/data/experimentalData';
 import {
-  LineChart,
-  Line,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -105,36 +106,47 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
 
     try {
       const abortController = new AbortController();
-      
-      // Prepare model for efficiency
-      const modelId = await bnglService.prepareModel(model);
-      
-      const simulate = async (overrides: Record<string, number>) => {
-        // Run a short simulation to get the predicted values at experimental timepoints
-        const simResults = await bnglService.simulateCached(modelId, overrides, {
-          method: 'ode',
-          t_end: Math.max(...parsedData.map(d => d.time)),
-          n_steps: 20, // The ABC algorithm will interpolate or we can just use enough steps
-          includeSpeciesData: false,
-          includeExpandedNetwork: false,
-        });
-        return { data: simResults.data };
-      };
+      const source = bnglText || getRegisteredModelSource(model);
+      if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+        throw new Error('ABC-SMC inference requires the loaded BNGL source and BNG3 WASM worker.');
+      }
 
-      const res = await abcSMC({
-        simulate,
-        experimentalData: parsedData,
-        priors: activePriors,
-        nParticles,
-        nPopulations,
-        onProgress: (p) => setProgress(p),
-        signal: abortController.signal
+      const { result: bng3Abc } = await bnglService.analyze<{
+        numParticles: number;
+        totalEvaluations: number;
+        posteriorMean: number[];
+      }>('abc_smc', {
+        bnglSource: source,
+        analysisOptions: {
+          parameter_names: activePriors.map((p) => p.name),
+          observable_names: sharedObsNames,
+          time_points: parsedData.map((d) => d.time),
+          lower_bounds: activePriors.map((p) => p.min),
+          upper_bounds: activePriors.map((p) => p.max),
+          observed_values: parsedData.map((d) => sharedObsNames.map((o) => Number(d.values[o] ?? 0))),
+          distance: 'rmse',
+          num_particles: Math.max(10, nParticles),
+          max_populations: Math.max(1, nPopulations),
+          max_evaluations_per_pop: Math.max(20, nParticles * 4),
+        },
+      }, { signal: abortController.signal });
+
+      const posteriorSummary: Record<string, { mean: number; priorMin: number; priorMax: number }> = {};
+      activePriors.forEach((p, idx) => {
+        const mean = Number(bng3Abc.posteriorMean?.[idx]);
+        posteriorSummary[p.name] = {
+          mean: Number.isFinite(mean) ? mean : 0.5 * (p.min + p.max),
+          priorMin: p.min,
+          priorMax: p.max,
+        };
       });
-
-      setResult(res);
-      setCompletedModelSource(bnglText || null);
+      setResult({
+        posteriorSummary,
+        numParticles: Number(bng3Abc.numParticles ?? nParticles),
+        totalSimulations: Number(bng3Abc.totalEvaluations ?? nParticles * nPopulations),
+      });
+      setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
-      await bnglService.releaseModel(modelId).catch(() => {});
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         setError(err.message || "Bayesian inference failed");
@@ -145,57 +157,30 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   };
 
   const chartData = useMemo(() => {
-    if (!result) return {};
-    
-    const marginals: Record<string, any[]> = {};
-    
-    Object.entries(result.marginals).forEach(([name, samples]) => {
-      const samplesTyped = samples as number[];
-      const nBins = 30;
-      const min = Math.min(...samplesTyped);
-      const max = Math.max(...samplesTyped);
-      const binWidth = (max - min) / nBins;
-      const bins = new Array(nBins).fill(0).map((_, i) => ({
-        x: min + (i + 0.5) * binWidth,
-        count: 0
-      }));
-      
-      samplesTyped.forEach(s => {
-        const b = Math.min(nBins - 1, Math.floor((s - min) / binWidth));
-        if (b >= 0) bins[b].count++;
-      });
-      marginals[name] = bins;
-    });
-    
-    return marginals;
+    if (!result?.posteriorSummary) return [];
+    return Object.entries(result.posteriorSummary as Record<string, { mean: number; priorMin: number; priorMax: number }>).map(
+      ([name, stats]) => ({
+        name,
+        mean: stats.mean,
+        priorMin: stats.priorMin,
+        priorMax: stats.priorMax,
+      }),
+    );
   }, [result]);
-
-  const [visibleParam, setVisibleParam] = useState<string | null>(null);
-
-  React.useEffect(() => {
-    if (result && !visibleParam) {
-      setVisibleParam(activePriors[0]?.name);
-    }
-  }, [result, activePriors, visibleParam]);
 
   const exportDescriptor = useMemo(() => {
     if (!result) return null;
     const posteriorRows = Object.entries(result.posteriorSummary as Record<string, {
       mean: number;
-      median: number;
-      std: number;
-      ci95: [number, number];
-      mode: number;
+      priorMin: number;
+      priorMax: number;
     }>).map(([parameter, stats]) => ({
       parameter,
-      mean: stats.mean,
-      median: stats.median,
-      std: stats.std,
-      ci95_lower: stats.ci95[0],
-      ci95_upper: stats.ci95[1],
-      mode: stats.mode,
+      posterior_mean: stats.mean,
+      prior_min: stats.priorMin,
+      prior_max: stats.priorMax,
     }));
-    const posteriorHeaders = ['parameter', 'mean', 'median', 'std', 'ci95_lower', 'ci95_upper', 'mode'];
+    const posteriorHeaders = ['parameter', 'posterior_mean', 'prior_min', 'prior_max'];
     const inputHeaders = ['time', ...Array.from(new Set(completedExperimentalData.flatMap((point) => Object.keys(point.values))))];
     const inputRows = completedExperimentalData.map((point) => ({ time: point.time, ...point.values }));
     const fullAdditionalArtifacts = completedExperimentalData.length > 0
@@ -490,68 +475,19 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
           <div className="space-y-6 pb-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                  <Card className="p-6 shadow-lg border-t-4 border-t-indigo-500">
-                    <div className="flex items-center justify-between mb-6">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h4 className="text-lg font-black text-slate-800 dark:text-white uppercase tracking-tight">Posterior Distribution</h4>
-                        {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
-                      </div>
-                      <div className="flex items-center gap-2">
-                         <label className="text-xs font-bold text-slate-400">View Parameter:</label>
-                         <select 
-                            value={visibleParam || ''} 
-                            onChange={e => setVisibleParam(e.target.value)}
-                            className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 border-none rounded px-3 py-1.5 text-xs font-bold cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors outline-none"
-                         >
-                           {activePriors.map(p => (
-                             <option key={p.name} value={p.name}>{p.name}</option>
-                           ))}
-                         </select>
-                      </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                      <h4 className="text-lg font-black text-slate-800 dark:text-white uppercase tracking-tight">BNG3 Posterior Means</h4>
+                      {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
                     </div>
-                    
                     <div className="h-[300px] w-full mt-4">
                       <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={chartData[visibleParam || ''] || []} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
-                          <defs>
-                            <linearGradient id="colorCount" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#6366f1" stopOpacity={0.1}/>
-                              <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                            </linearGradient>
-                          </defs>
+                        <BarChart data={chartData} margin={{ top: 10, right: 16, left: 10, bottom: 20 }}>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                          <XAxis 
-                            dataKey="x" 
-                            type="number" 
-                            scale="log" 
-                            domain={['auto', 'auto']} 
-                            fontSize={11}
-                            axisLine={false}
-                            tickLine={false}
-                            label={{ value: 'Parameter Value', position: 'bottom', offset: 0, fontSize: 11, fontWeight: 'bold', fill: '#94a3b8' }} 
-                            tickFormatter={v => formatValue(v)}
-                          />
-                          <YAxis 
-                            fontSize={11}
-                            axisLine={false}
-                            tickLine={false}
-                            label={{ value: 'Density', angle: -90, position: 'insideLeft', fontSize: 11, fontWeight: 'bold', fill: '#94a3b8' }} 
-                          />
-                          <Tooltip 
-                            contentStyle={{ backgroundColor: 'rgba(30, 41, 59, 0.95)', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '11px' }}
-                            itemStyle={{ color: '#818cf8', fontWeight: 'bold' }}
-                            formatter={(val) => [typeof val === 'number' ? val.toFixed(4) : String(val ?? ''), 'Density']}
-                            labelFormatter={(val) => `Value: ${formatValue(typeof val === 'number' ? val : Number(val ?? 0))}`}
-                          />
-                          <Line 
-                            type="stepAfter" 
-                            dataKey="count" 
-                            stroke="#6366f1" 
-                            strokeWidth={3} 
-                            dot={false} 
-                            animationDuration={1500}
-                            fill="url(#colorCount)"
-                          />
-                        </LineChart>
+                          <XAxis dataKey="name" fontSize={11} />
+                          <YAxis fontSize={11} tickFormatter={(v) => formatValue(v)} />
+                          <Tooltip formatter={(val) => [formatValue(typeof val === 'number' ? val : Number(val ?? 0)), 'Posterior Mean']} />
+                          <Bar dataKey="mean" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                        </BarChart>
                       </ResponsiveContainer>
                     </div>
                   </Card>
@@ -560,20 +496,20 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                     <div className="flex items-center justify-between mb-6">
                       <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">Inference Metrics</h3>
                       <div className="px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 rounded-full text-[10px] font-bold ring-1 ring-indigo-200 uppercase">
-                        {nParticles} Particles × {nPopulations} Pops
+                        {result.numParticles} Particles × {nPopulations} Pops
                       </div>
                     </div>
                     
                     <div className="space-y-6">
                       <div className="grid grid-cols-2 gap-4">
                         <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Final Tolerance</div>
+                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Particles</div>
                           <div className="text-xl font-mono font-black text-indigo-600 dark:text-indigo-400 truncate">
-                            {formatValue(result.finalTolerance)}
+                            {result.numParticles}
                           </div>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Simulations</div>
+                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Evaluations</div>
                           <div className="text-xl font-mono font-black text-slate-700 dark:text-slate-200">
                             {result.totalSimulations.toLocaleString()}
                           </div>
@@ -621,25 +557,19 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                   <thead>
                     <tr className="text-left text-slate-400 font-black uppercase tracking-widest text-[10px] border-b pb-4">
                       <th className="pb-4">Parameter</th>
-                      <th className="pb-4">Estimated Mean</th>
-                      <th className="pb-4">Median</th>
-                      <th className="pb-4">95% Credible Interval</th>
-                      <th className="pb-4">Approx. Uncertainty</th>
+                      <th className="pb-4">Posterior Mean</th>
+                      <th className="pb-4">Prior Range</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
-                    {Object.entries(result.posteriorSummary as Record<string, any>).map(([name, stats]) => (
+                    {Object.entries(result.posteriorSummary as Record<string, { mean: number; priorMin: number; priorMax: number }>).map(([name, stats]) => (
                       <tr key={name} className="hover:bg-slate-50 dark:bg-slate-900/50/50 dark:hover:bg-slate-800/30 transition-colors">
                         <td className="py-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">{name}</td>
                         <td className="py-4 font-mono">{formatValue(stats.mean)}</td>
-                        <td className="py-4 font-mono">{formatValue(stats.median)}</td>
                         <td className="py-4">
                           <span className="font-mono bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 px-2 py-0.5 rounded text-[10px]">
-                            {formatValue(stats.ci95[0])} — {formatValue(stats.ci95[1])}
+                            [{formatValue(stats.priorMin)}, {formatValue(stats.priorMax)}]
                           </span>
-                        </td>
-                        <td className="py-4 text-slate-400 italic">
-                          ± {formatValue((stats.ci95[1] - stats.ci95[0]) / 2)}
                         </td>
                       </tr>
                     ))}

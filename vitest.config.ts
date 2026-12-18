@@ -5,7 +5,6 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "./"),
-      "@bngplayground/engine": resolve(__dirname, "packages/engine/src"),
       "@bngplayground/rulehub": resolve(__dirname, "packages/rulehub/src"),
     },
   },
@@ -16,8 +15,6 @@ export default defineConfig({
     include: [
       "tests/**/*.{test,spec}.{ts,tsx}",
       "src/**/*.{test,spec}.{ts,tsx}",
-      "packages/engine/tests/**/*.{test,spec}.ts",
-      "packages/mcp-server/tests/**/*.{test,spec}.ts",
     ],
 
     // Exclude local debugging / reproduction specs from the default run.
@@ -36,7 +33,6 @@ export default defineConfig({
       "tests/**/*benchmark*.{test,spec}.ts",
       "tests/profile-everything.spec.ts",
       "tests/gdat-regression.spec.ts",
-      "tests/examples.spec.ts",
       "tests/model-repository-validation.spec.ts",
       "tests/massive-parity.spec.ts",
       "tests/bng2-comparison.spec.ts",

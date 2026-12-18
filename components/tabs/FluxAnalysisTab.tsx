@@ -5,6 +5,8 @@ import { Card } from '../ui/Card';
 import { Select } from '../ui/Select';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 const FLUX_COLORS = {
   production: '#22c55e',
@@ -28,76 +30,66 @@ interface FluxData {
   direction: 'production' | 'consumption' | 'neutral';
 }
 
-/**
- * Compute reaction fluxes based on the model's reactions and simulation results.
- * Flux is computed as rate constant * product of reactant concentrations at a given time point.
- */
-function computeFluxes(
-  results: SimulationResults,
-  timePointIndex: number,
-  selectedSpecies: string | null
-): FluxData[] {
-  // Use speciesData for actual species concentrations, not observable data
-  const speciesDataPoint = results.speciesData?.[timePointIndex] || results.data[timePointIndex];
-  if (!speciesDataPoint) return [];
-
-  // Use expandedReactions from simulation results (generated during network expansion)
-  const reactions = results.expandedReactions || [];
-  if (reactions.length === 0) return [];
-
-  const fluxes: FluxData[] = [];
-
-  reactions.forEach((reaction, index) => {
-    const reactionName = `R${index + 1}`;
-    const rateConstant = reaction.rateConstant ?? 1;
-
-    // Compute the flux as rate_constant * product of reactant concentrations
-    let flux = rateConstant;
-    const reactantConcentrations: number[] = [];
-
-    reaction.reactants.forEach((reactant) => {
-      // Find the species concentration from the data point
-      const concentration = speciesDataPoint[reactant] ?? 0;
-      const numericConc = typeof concentration === 'number' ? concentration : 0;
-      reactantConcentrations.push(numericConc);
-      flux *= numericConc;
-    });
-
-    // Determine direction relative to selected species
-    let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
-    if (selectedSpecies) {
-      const isReactant = reaction.reactants.some((r) => r.includes(selectedSpecies));
-      const isProduct = reaction.products.some((p) => p.includes(selectedSpecies));
-      if (isReactant && !isProduct) {
-        direction = 'consumption';
-      } else if (isProduct && !isReactant) {
-        direction = 'production';
-      } else if (isReactant && isProduct) {
-        direction = 'neutral'; // catalytic
-      }
-    }
-
-    fluxes.push({
-      reactionName,
-      rate: typeof reaction.rate === 'number' ? reaction.rate : parseFloat(String(reaction.rate)) || 0,
-      rateConstant,
-      reactants: reaction.reactants,
-      products: reaction.products,
-      flux,
-      direction,
-    });
-  });
-
-  // Sort by absolute flux value (descending)
-  fluxes.sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
-
-  return fluxes;
-}
-
 export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results, modelSource }) => {
   const [selectedTimeIndex, setSelectedTimeIndex] = useState(() => Math.max(0, (results?.data.length ?? 1) - 1));
   const [selectedSpecies, setSelectedSpecies] = useState<string | null>(null);
   const [topN, setTopN] = useState(10);
+  const [bng3Crnt, setBng3Crnt] = useState<{
+    deficiency: number;
+    stoichRank: number;
+    numComplexes: number;
+    numLinkageClasses: number;
+    isWeaklyReversible: boolean;
+    deficiencyZeroVerdict: string;
+    deficiencyOneVerdict: string;
+    numConservationLaws: number;
+  } | null>(null);
+  const [bng3IntegratedFlux, setBng3IntegratedFlux] = useState<number[] | null>(null);
+  const [fetchedReactions, setFetchedReactions] = useState<NonNullable<BNGLModel['reactions']> | null>(null);
+
+  useEffect(() => {
+    const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
+    if (!model || !source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+      setBng3Crnt(null);
+      setBng3IntegratedFlux(null);
+      setFetchedReactions(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      bnglService.analyze('crnt', { bnglSource: source }),
+      bnglService.analyze('flux', { bnglSource: source }),
+    ]).then(async ([crntRes, fluxRes]) => {
+      if (cancelled) return;
+      setBng3Crnt(crntRes.result as unknown as typeof bng3Crnt);
+      const fluxes = (fluxRes.result as { integratedReactionFlux?: number[] })?.integratedReactionFlux;
+      const fluxList = Array.isArray(fluxes) ? fluxes : null;
+      setBng3IntegratedFlux(fluxList);
+
+      // Ensure concrete expanded reactions match the BNG3 flux array length
+      const existingLen = results?.expandedReactions?.length ?? model.reactions?.length ?? 0;
+      if (fluxList && fluxList.length > existingLen && typeof bnglService?.getPreparedNetwork === 'function') {
+        try {
+          const prepared = await bnglService.getPreparedNetwork(undefined, {
+            description: 'Load expanded reactions for flux analysis',
+          });
+          if (!cancelled && Array.isArray(prepared.reactions) && prepared.reactions.length > 0) {
+            setFetchedReactions(prepared.reactions);
+          }
+        } catch {
+          // Keep existing reactions fallback
+        }
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setBng3Crnt(null);
+        setBng3IntegratedFlux(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [model, modelSource, results?.expandedReactions?.length]);
 
   useEffect(() => {
     setSelectedTimeIndex(Math.max(0, (results?.data.length ?? 1) - 1));
@@ -116,12 +108,37 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     return model.species.map((s) => s.name);
   }, [model]);
 
-  const fluxData = useMemo(() => {
-    if (!results || !results.data) return [];
-    const lastIndex = results.data.length - 1;
-    const timeIndex = selectedTimeIndex > lastIndex ? lastIndex : selectedTimeIndex;
-    return computeFluxes(results, timeIndex, selectedSpecies);
-  }, [results, selectedTimeIndex, selectedSpecies]);
+  const fluxData = useMemo<FluxData[]>(() => {
+    if (!bng3IntegratedFlux || bng3IntegratedFlux.length === 0) return [];
+    const reactions =
+      (fetchedReactions && fetchedReactions.length >= bng3IntegratedFlux.length ? fetchedReactions : null)
+      ?? (results?.expandedReactions && results.expandedReactions.length > 0 ? results.expandedReactions : null)
+      ?? model?.reactions
+      ?? [];
+    return bng3IntegratedFlux
+      .map((fluxVal, index): FluxData => {
+        const rxn = reactions[index];
+        const reactants = rxn?.reactants ?? [];
+        const products = rxn?.products ?? [];
+        let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
+        if (selectedSpecies) {
+          const isReactant = reactants.some((r) => r.includes(selectedSpecies));
+          const isProduct = products.some((p) => p.includes(selectedSpecies));
+          if (isReactant && !isProduct) direction = 'consumption';
+          else if (isProduct && !isReactant) direction = 'production';
+        }
+        return {
+          reactionName: rxn?.name ?? `R${index + 1}`,
+          rate: typeof rxn?.rate === 'number' ? rxn.rate : parseFloat(String(rxn?.rate ?? 0)) || 0,
+          rateConstant: rxn?.rateConstant ?? 0,
+          reactants,
+          products,
+          flux: Number(fluxVal) || 0,
+          direction,
+        };
+      })
+      .sort((a, b) => Math.abs(b.flux) - Math.abs(a.flux));
+  }, [bng3IntegratedFlux, fetchedReactions, model, results, selectedSpecies]);
 
   const topFluxes = useMemo(() => {
     return fluxData.slice(0, topN);
@@ -226,6 +243,26 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
 
   return (
     <div className="space-y-6">
+      {bng3Crnt && (
+        <Card className="p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              BNG3 CRNT Structural Analysis
+            </span>
+            <div className="flex flex-wrap gap-3 text-slate-600 dark:text-slate-300">
+              <span>Deficiency δ = <strong>{bng3Crnt.deficiency}</strong></span>
+              <span>Linkage classes: <strong>{bng3Crnt.numLinkageClasses}</strong></span>
+              <span>Stoich rank: <strong>{bng3Crnt.stoichRank}</strong></span>
+              <span>Conservation laws: <strong>{bng3Crnt.numConservationLaws}</strong></span>
+              <span>Weakly reversible: <strong>{bng3Crnt.isWeaklyReversible ? 'Yes' : 'No'}</strong></span>
+              <span>Zero-deficiency: <strong>{bng3Crnt.deficiencyZeroVerdict}</strong></span>
+              {bng3IntegratedFlux && (
+                <span>Integrated flux channels: <strong>{bng3IntegratedFlux.length}</strong></span>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">

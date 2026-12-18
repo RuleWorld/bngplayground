@@ -69,7 +69,7 @@ import { EditorTabBar } from './workspace/EditorTabBar';
 import { ConflictBanner } from './workspace/ConflictBanner';
 import type { OpenTab } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
-import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
+import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 
 interface EditorPanelProps {
   code: string;
@@ -203,6 +203,8 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
       void onParse(newCode);
     };
     reader.readAsText(file);
+    // Reset input value so re-selecting the same .bngl file from disk fires onChange
+    event.target.value = '';
   };
 
   const handleLoadExample = (exampleCode: string, modelName?: string, modelId?: string) => {

@@ -143,12 +143,16 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
                 ...(method === 'psa' ? { poplevel: poplevel ? parseInt(poplevel) : 100 } : {}),
             };
 
-            // Run parallel ensemble using worker pool
+            // Run parallel ensemble using worker pool with original BNGL source + AbortSignal
+            const sourceAwareModel = bnglText
+                ? { ...model, bnglSource: bnglText }
+                : model;
             const ensembleResults = await bnglWorkerPool.runEnsemble(
-                model,
+                sourceAwareModel,
                 options,
                 ensembleSize,
-                (completed) => setProgress(Math.round((completed / ensembleSize) * 100))
+                (completed) => setProgress(Math.round((completed / ensembleSize) * 100)),
+                controller.signal,
             );
 
             const runCount = isSharedEnsembleResultsHandle(ensembleResults)

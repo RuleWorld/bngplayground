@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
-import { escapeXml } from '@bngplayground/engine';
+import { escapeXml } from '../services/historical';
 import type { ContactMap } from '../types/visualization';
 import type { RuleOverlay } from '../services/visualization/ruleOverlay';
 import { applyCytoscapeRuleOverlay, ruleOverlayStyles } from '../services/visualization/applyCytoscapeRuleOverlay';

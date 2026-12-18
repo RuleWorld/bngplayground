@@ -137,4 +137,32 @@ describe('BnglService model cache', () => {
       'simulate',
     ]);
   });
+
+  it('re-hydrates the retained model + source automatically after restart()', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const model = createModel();
+    bnglService.registerModelSource(model, 'begin model\nend model');
+    const options = { method: 'ode' as const, t_end: 10, n_steps: 10 };
+
+    await bnglService.simulate(model, options);
+    bnglService.restart();
+    await bnglService.simulatePreparedWithOverrides({ k: 3 }, options);
+
+    const cacheMsgs = FakeWorker.messages.filter((m) => m.type === 'cache_model');
+    expect(cacheMsgs).toHaveLength(2);
+    expect((cacheMsgs[1].payload as any).source).toBe('begin model\nend model');
+    const simMsgs = FakeWorker.messages.filter((m) => m.type === 'simulate');
+    expect(simMsgs[1].payload).toMatchObject({ parameterOverrides: { k: 3 } });
+  });
+
+  it('rejects retired legacy ODE solvers explicitly without sending to worker', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const model = createModel();
+    for (const solver of ['rosenbrock23', 'rk45', 'webgpu_rk4'] as const) {
+      await expect(
+        bnglService.simulate(model, { method: 'ode', solver: solver as any, t_end: 1, n_steps: 1 }),
+      ).rejects.toThrow(/not silently mapped to CVODE/);
+    }
+    expect(FakeWorker.messages).toHaveLength(0);
+  });
 });

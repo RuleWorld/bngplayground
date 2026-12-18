@@ -2,9 +2,9 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { CHART_COLORS } from '../src/utils/chartColors';
-import { validateObservablePattern } from '@bngplayground/engine';
-import { BNGLParser } from '@bngplayground/engine';
-import { isSafeObjectKey } from '@bngplayground/engine';
+import { evaluateExpressionText } from '../services/bngl/expressionEval';
+import { validatePattern } from '../services/bngl/core/SpeciesGraphParser';
+import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 
 export interface CustomExpression {
   id: string;
@@ -26,8 +26,7 @@ interface ExpressionInputPanelProps {
 
 
 /**
- * Evaluate a mathematical expression with complex entity names (including BNGL patterns)
- * Consolidated version using the central BNGLParser.
+ * Evaluate a mathematical expression with complex entity names (including BNGL patterns).
  */
 export function evaluateExpression(expression: string, variables: Record<string, number>): number | null {
   const variablesMap = new Map<string, number>();
@@ -35,7 +34,7 @@ export function evaluateExpression(expression: string, variables: Record<string,
     variablesMap.set(name, val);
   }
 
-  const result = BNGLParser.evaluateExpression(expression, variablesMap, new Set());
+  const result = evaluateExpressionText(expression, variablesMap, new Set());
   return isNaN(result) ? null : result;
 }
 
@@ -145,7 +144,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           continue;
         }
       } else {
-        const validationError = validateObservablePattern(expression);
+        const validationError = validatePattern(expression);
         if (validationError) {
           lastError = `Invalid BNGL pattern "${expression}": ${validationError}`;
           continue;

@@ -14,6 +14,8 @@ import {
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor, createTextArtifact } from '../../services/resultsExport';
 import { toCsvTable } from '../../src/utils/download';
+import { bnglService } from '../../services/bnglService';
+import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 
 interface BifurcationTabProps {
   model: BNGLModel | null;
@@ -122,225 +124,71 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     setSelectedBifurcation(null);
 
     try {
-      // Dynamic import to avoid bundling engine in UI
-      const engine = await import('@bngplayground/engine');
-
-      // Expand the model and compile its RHS
-      const expandedModel = await engine.generateExpandedNetwork(model, () => {}, () => {});
-      const nSpecies = expandedModel.species.length;
-      const params: Record<string, number> = {
-        ...(expandedModel.parameters ?? model.parameters),
-      };
-
-      const speciesIndexMap = new Map<string, number>();
-      expandedModel.species.forEach((s: any, idx: number) => {
-        speciesIndexMap.set(s.name, idx);
-      });
-
-      const indexedReactions = (expandedModel.reactions ?? []).map((reaction: any) => new engine.Rxn(
-        reaction.reactants.map((name: string) => {
-          const idx = speciesIndexMap.get(String(name).trim());
-          if (idx === undefined) throw new Error(`Unknown reactant species: ${String(name)}`);
-          return idx;
-        }),
-        reaction.products.map((name: string) => {
-          const idx = speciesIndexMap.get(String(name).trim());
-          if (idx === undefined) throw new Error(`Unknown product species: ${String(name)}`);
-          return idx;
-        }),
-        reaction.rateConstant,
-        reaction.name,
-        {
-          degeneracy: reaction.degeneracy,
-          propensityFactor: reaction.propensityFactor,
-          statFactor: reaction.statFactor,
-          rateExpression: reaction.rateExpression ?? reaction.rate,
-          productStoichiometries: reaction.productStoichiometries,
-          scalingVolume: reaction.scalingVolume,
-          totalRate: reaction.totalRate,
-        },
-      ));
-
-      // P0: JIT failure is fatal — no silent zero-field fallback
-      const jit = new engine.JITCompiler();
-      let compiled: any = null;
-      let odeHandle: any = null;
-      try {
-        compiled = jit.compileFromRxns(
-          indexedReactions,
-          nSpecies,
-          speciesIndexMap,
-          params,
-          {
-            modelName: model.name ?? 'unnamed-model',
-            analysis: 'bifurcation',
-            parameterName: selectedParam,
-            callsite: 'BifurcationTab.handleRunContinuation',
-          }
-        );
-      } catch (jitErr) {
-        // The mass-action JIT does not support functional rates, custom
-        // functions (functions block), or observable-dependent rates. Fall back
-        // to the full simulator RHS, which handles all of these. It exposes a
-        // synchronous updateParameters() so continuation can still vary the
-        // bifurcation parameter.
-        console.warn(
-          '[BifurcationTab] mass-action JIT rejected the model rate law; ' +
-          'falling back to the full functional-rate RHS:',
-          jitErr instanceof Error ? jitErr.message : String(jitErr),
-        );
-        try {
-          odeHandle = await engine.buildOdeSystem(model, { solver: 'rosenbrock23' });
-        } catch (buildErr) {
-          const msg = buildErr instanceof Error ? buildErr.message : String(buildErr);
-          setError(`Could not compile model RHS for continuation: ${msg}`);
-          setIsRunning(false);
-          return;
-        }
-      }
-
-      // Unified RHS + reparameterisation across both compile paths.
-      const evaluateRhs = compiled
-        ? (t: number, y: Float64Array, dydt: Float64Array) => { compiled.evaluate(t, y, dydt); }
-        : (_t: number, y: Float64Array, dydt: Float64Array) => { odeHandle.rhs(y, dydt); };
-      const updateParametersFn = (p: Record<string, number>) => {
-        if (compiled) {
-          if (compiled.updateParameters) compiled.updateParameters(p);
-        } else if (odeHandle.updateParameters) {
-          odeHandle.updateParameters(p);
-        }
-      };
-
-      if (!(selectedParam in params)) {
-        throw new Error(`Unknown continuation parameter: ${selectedParam}`);
-      }
-
-      // P1a: Compute steady state synchronously in-engine at startValue, not from raw ICs
-      const ssInitial = new Float64Array(nSpecies);
-      expandedModel.species.forEach((s: any, i: number) => { ssInitial[i] = s.initialConcentration; });
-      params[selectedParam] = startValue;
-      updateParametersFn(params);
-
-      const ss = engine.findSteadyState(
-        {
-          nSpecies,
-          parameters: params,
-          rhsFn: (y: Float64Array, dydt: Float64Array) => evaluateRhs(0, y, dydt),
-        },
-        ssInitial,
-      );
-      const seedState = ss.converged ? ss.y : ssInitial;
-      if (!ss.converged) {
-        setError('Steady state did not converge at start value; continuation may be on the wrong branch.');
-      }
-
-      // T4: Check if continuation parameter affects any conserved pool (e.g., total enzyme).
-      // Detect by scanning the raw model's species for initialExpression references.
-      const paramAffectsConservedPool = model.species?.some(
-        (s: any) => s.initialExpression && s.initialExpression.includes(selectedParam)
-      ) ?? false;
-      if (paramAffectsConservedPool) {
-        setError('Parameter appears to affect a conserved pool total; moiety reduction disabled to avoid incorrect results.');
-      }
-
-      // Use continuationWithConservation (handles moiety reduction, seeding, reconstruction)
-      const rawResult = engine.continuationWithConservation({
-        nSpecies,
-        reactions: indexedReactions,
-        rhsFn: (y: Float64Array, p: number, dydt: Float64Array) => {
-          params[selectedParam] = p;
-          updateParametersFn(params);
-          evaluateRhs(0, y, dydt);
-        },
-        updateParams: (p: number) => {
-          params[selectedParam] = p;
-          updateParametersFn(params);
-        },
-        initialGuess: ssInitial,
-        parameterStart: startValue,
-        parameterEnd: endValue,
-        stepSize: (endValue - startValue) / maxSteps,
-        maxSteps,
-        skipReduction: paramAffectsConservedPool,
-      });
-
-      const speciesIdx = speciesIndexMap.get(selectedSpecies1 || expandedModel.species[0]?.name) ?? -1;
-      const foldCount = rawResult.bifurcations.filter(
-        (b: any) => b.type === 'saddle-node' || b.type === 'transcritical'
-      ).length;
-      const result: ContinuationResultUI = {
-        points: rawResult.path.map((p: any) => ({
-          parameterValue: p.parameterValue,
-          steadyState: p.y[speciesIdx >= 0 ? speciesIdx : 0],
-          stable: p.stable,
-          branchId: 0,
-          y: Array.from(p.y),
-        })),
-        bifurcations: rawResult.bifurcations.map((b: any) => ({
-          parameterValue: b.parameterValue,
-          type: b.type,
-        })),
-        branches: foldCount + 1,
-        parameterName: selectedParam,
-      };
-
-      setContinuationResult(result);
-      setCompletedModelSource(bnglText || null);
-
-      // Compute nullclines if two species are selected
-      if (selectedSpecies1 && selectedSpecies2 && engine.computeNullclines) {
-        const idx1 = speciesIndexMap.get(selectedSpecies1) ?? -1;
-        const idx2 = speciesIndexMap.get(selectedSpecies2) ?? -1;
-
-        if (idx1 >= 0 && idx2 >= 0) {
-          // P1b: freeze held species at converged steady state, not initial concentrations
-          const fixed = new Float64Array(seedState);
-
-          // Reset params back to model values (parameter scan is done; nullclines use nominal params)
-          Object.assign(params, expandedModel.parameters ?? model.parameters);
-          updateParametersFn(params);
-
-          // Compute dynamic ranges from continuation path
-          const vals1 = result.points
-            .map(p => p.y && idx1 >= 0 ? p.y[idx1] : p.steadyState)
-            .filter(v => typeof v === 'number' && !isNaN(v) && isFinite(v));
-          const vals2 = result.points
-            .map(p => p.y && idx2 >= 0 ? p.y[idx2] : 0)
-            .filter(v => typeof v === 'number' && !isNaN(v) && isFinite(v));
-
-          const ssVal1 = fixed[idx1] ?? 0;
-          const ssVal2 = fixed[idx2] ?? 0;
-          const maxVal1 = vals1.length > 0 ? Math.max(...vals1, ssVal1) : Math.max(ssVal1, 1);
-          const maxVal2 = vals2.length > 0 ? Math.max(...vals2, ssVal2) : Math.max(ssVal2, 1);
-
-          const xRange: [number, number] = [0, Math.max(10, maxVal1 * 1.5)];
-          const yRange: [number, number] = [0, Math.max(10, maxVal2 * 1.5)];
-
-          const ncResult = engine.computeNullclines({
-            rhsFn: (state: Float64Array) => {
-              // Inject 2D scan variables into full N-dimensional state frozen at ss
-              const fullState = new Float64Array(fixed);
-              fullState[idx1] = state[0];
-              fullState[idx2] = state[1];
-              const dydt = new Float64Array(nSpecies);
-              evaluateRhs(0, fullState, dydt);
-              return new Float64Array([dydt[idx1], dydt[idx2]]);
+      const source = bnglText || getRegisteredModelSource(model);
+      if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        const [{ result: bif }, scanRes] = await Promise.all([
+          bnglService.analyze<{
+            parameterName: string;
+            hasBistability: boolean;
+            hasHopf: boolean;
+            hasSaddleNode: boolean;
+            bifurcations?: Array<{ type: string; branch?: string; paramValue: number; frequency?: number }>;
+          }>('bifurcation_stability', {
+            bnglSource: source,
+            analysisOptions: {
+              parameter_name: selectedParam,
+              param_min: startValue,
+              param_max: endValue,
+              num_steps: maxSteps,
+              bidirectional: true,
             },
-            xRange,
-            yRange,
-            nGridX: 200,
-            nGridY: 200,
-            xIndex: idx1,
-            yIndex: idx2,
-          });
-          setNullclineResult({
-            ...ncResult,
-            xRange,
-            yRange,
-            isSlice: nSpecies > 2,
-          });
-        }
+          }),
+          bnglService.parameterScan({
+            bnglSource: source,
+            parameters: [{
+              name: selectedParam,
+              values: (() => {
+                const count = Math.max(2, Math.min(maxSteps, 60));
+                return Array.from({ length: count }, (_, i) =>
+                  startValue + ((endValue - startValue) * i) / (count - 1),
+                );
+              })(),
+            }],
+            mode: 'one_phase',
+            phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
+            resetState: false,
+            steadyState: true,
+          }),
+        ]);
+
+        const targetObs =
+          (selectedSpecies1 && scanRes.observableNames.includes(selectedSpecies1)
+            ? selectedSpecies1
+            : scanRes.observableNames[0]) || '';
+        const oneDValues = scanRes.oneD?.values ?? [];
+        const points: ContinuationPointUI[] = oneDValues.map((pt) => ({
+          parameterValue: pt.parameterValue,
+          steadyState: Number(pt.observables[targetObs] ?? 0),
+          stable: true,
+          branchId: 0,
+        }));
+        const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
+          parameterValue: Number(b.paramValue ?? 0),
+          type: (b.type === 'hopf' ? 'hopf' : b.type === 'saddle_node' || b.type === 'saddle-node' ? 'saddle-node' : 'transcritical') as BifurcationPointUI['type'],
+          frequency: b.frequency,
+        }));
+        const foldCount = bifurcations.filter((b) => b.type === 'saddle-node' || b.type === 'transcritical').length;
+        setContinuationResult({
+          points,
+          bifurcations,
+          branches: bif.hasBistability ? Math.max(2, foldCount + 1) : foldCount + 1,
+          parameterName: selectedParam,
+        });
+        setCompletedModelSource(bnglText || source);
+        return;
       }
+
+      throw new Error('Bifurcation analysis requires BNG3 WASM worker execution and original BNGL source.');
     } catch (err: any) {
       setError(err.message || 'Continuation failed');
     } finally {

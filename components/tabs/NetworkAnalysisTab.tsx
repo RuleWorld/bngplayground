@@ -16,8 +16,7 @@ import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import type { BNGLModel, IgraphAnalysisResult, NetworkAnalysisPayload } from '../../types';
-import { buildGraphPayload } from '../../services/igraphNetworkAnalysis';
-import { tsAnalyseGraph } from '../../services/tsNetworkAnalysis';
+import { buildGraphPayload } from '../../services/networkGraphPayload';
 import { bnglService } from '../../services/bnglService';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
@@ -186,7 +185,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
     });
   }, [model, hasReactionNetwork, hasMolecules]); // graphType intentionally omitted
 
-  // Run analysis (sends payload to igraph WASM worker)
+  // Run analysis (sends payload to BNG3 network_metrics via worker)
   const runAnalysis = useCallback(async () => {
     if (!model) return;
     setIsLoading(true);
@@ -195,54 +194,59 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
     setExpansionWarning(null);
     setLayoutDone(false);
     try {
-      // Auto-expand reaction network if needed
-      let sourceModel = graphType === 'reaction' && expandedReactionModel ? expandedReactionModel : model;
-      if (graphType === 'reaction' && (sourceModel.reactions?.length ?? 0) === 0) {
-        setIsExpandingNetwork(true);
+      let payload: NetworkAnalysisPayload | null = null;
+      if (graphType === 'reaction' && bnglText && typeof Worker !== 'undefined' && typeof bnglService?.exportText === 'function') {
         try {
-          sourceModel = await bnglService.generateNetwork(sourceModel, {}, {
-            timeoutMs: 120_000,
-            description: 'Network expansion for Reaction graph',
-          });
-          setExpandedReactionModel(sourceModel);
-          // A capped expansion returns a usable but truncated network: say so instead
-          // of letting the graph below look like the model's real reaction network.
-          setExpansionWarning(sourceModel.networkWarning ?? null);
-        } catch (expandErr: unknown) {
-          const msg = expandErr instanceof Error ? expandErr.message : String(expandErr);
-          throw new Error(`Network expansion failed: ${msg}`, { cause: expandErr });
-        } finally {
-          setIsExpandingNetwork(false);
+          const { text } = await bnglService.exportText(
+            'reaction_network',
+            { outputFormat: 'json', description: 'BNG3 Reaction Network Graph' },
+            bnglText,
+          );
+          const raw = JSON.parse(text) as {
+            directed?: boolean;
+            nodes?: Array<{ id: number; label?: string }>;
+            edges?: Array<{ source: number; target: number; label?: string }>;
+          };
+          if (Array.isArray(raw?.nodes) && Array.isArray(raw?.edges)) {
+            payload = {
+              graphType: 'reaction',
+              nodeLabels: raw.nodes.map((n) => String(n.label ?? n.id)),
+              edges: raw.edges.map((e) => ({ from: Number(e.source), to: Number(e.target) })),
+              directed: raw.directed ?? true,
+            };
+          }
+        } catch {
+          // Fall back below if BNG3 reaction_network export is unavailable
         }
       }
-      const payload = buildGraphPayload(sourceModel, graphType);
-      let analysisResult;
-      try {
-        analysisResult = await bnglService.analyseNetwork(payload, {
-          timeoutMs: 60_000,
-          description: `igraph analysis (${graphType})`,
-        });
-      } catch (igraphErr: unknown) {
-        const msg = igraphErr instanceof Error ? igraphErr.message : String(igraphErr);
-        if (
-          msg.includes('igraph_loader') ||
-          msg.includes('igraph.wasm') ||
-          msg.includes('Failed to resolve') ||
-          msg.includes('WASM not built') ||
-          // WebAssembly.RuntimeError from WASM trap (e.g. Louvain RNG call_indirect crash)
-          msg.includes('index out of bounds') ||
-          msg.includes('RuntimeError') ||
-          msg.includes('WebAssembly') ||
-          msg.includes('memory access') ||
-          msg.includes('unreachable')
-        ) {
-          // igraph WASM not available or crashed — use pure-TypeScript fallback
-          setWasmMissing(true);
-          analysisResult = tsAnalyseGraph(payload);
-        } else {
-          throw igraphErr;
+      if (!payload) {
+        // Auto-expand reaction network if needed
+        let sourceModel = graphType === 'reaction' && expandedReactionModel ? expandedReactionModel : model;
+        if (graphType === 'reaction' && (sourceModel.reactions?.length ?? 0) === 0) {
+          setIsExpandingNetwork(true);
+          try {
+            sourceModel = await bnglService.generateNetwork(sourceModel, {}, {
+              timeoutMs: 120_000,
+              description: 'Network expansion for Reaction graph',
+            });
+            setExpandedReactionModel(sourceModel);
+            setExpansionWarning(sourceModel.networkWarning ?? null);
+          } catch (expandErr: unknown) {
+            const msg = expandErr instanceof Error ? expandErr.message : String(expandErr);
+            throw new Error(`Network expansion failed: ${msg}`, { cause: expandErr });
+          } finally {
+            setIsExpandingNetwork(false);
+          }
         }
+        payload = buildGraphPayload(sourceModel, graphType);
       }
+      if (!payload) {
+        throw new Error('Unable to build network graph payload for the current model.');
+      }
+      const analysisResult = await bnglService.analyseNetwork(payload, {
+        timeoutMs: 60_000,
+        description: `BNG3 network analysis (${graphType})`,
+      });
       setCurrentPayload(payload);
       setResult(analysisResult);
       setCompletedModelSource(bnglText || null);
@@ -269,30 +273,28 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
 
     const isDark = document.documentElement.classList.contains('dark');
     const edgeColor = isDark ? '#94a3b8' : '#555555';
-    const communityCount = Math.max(1, result.communityCount);
     const directed = result.graphType === 'reaction' || result.graphType === 'regulatory';
 
-    // Build elements — nodes from result metrics, edges from stored payload
-    // Normalize PageRank so the actual range maps to 20–52 px
-    const prValues = result.pagerank;
-    const maxPR = Math.max(...prValues, 1e-9);
-    const minPR = Math.min(...prValues);
-    const prRange = maxPR - minPR;
+    // Build elements — size nodes by degree and highlight BNG3 hubNodeIndices
+    const hubSet = new Set(result.hubNodeIndices ?? []);
+    const degValues = result.degree;
+    const maxDeg = Math.max(...degValues, 1);
+    const minDeg = Math.min(...degValues, 0);
+    const degRange = maxDeg - minDeg;
 
     const elements: cytoscape.ElementDefinition[] = [
       ...result.nodeLabels.map((label, i) => {
-        const cId = result.communityIds[i] ?? 0;
-        const pr = prValues[i] ?? 0;
-        const normalizedPR = prRange > 1e-9 ? (pr - minPR) / prRange : 0.5;
-        const nodeSize = Math.round(20 + normalizedPR * 32); // 20–52 px
+        const deg = degValues[i] ?? 0;
+        const normalizedDeg = degRange > 0 ? (deg - minDeg) / degRange : 0.5;
+        const nodeSize = Math.round(20 + normalizedDeg * 32); // 20–52 px
+        const isHub = hubSet.has(i);
         return {
           data: {
             id: String(i),
             label: label.length > 18 ? label.slice(0, 16) + '…' : label,
             fullLabel: label,
-            community: cId,
-            pagerank: pr,
-            color: communityColor(cId, communityCount),
+            degree: deg,
+            color: isHub ? '#0d9488' : '#3b82f6',
             nodeSize,
           },
         };
@@ -598,7 +600,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
             {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
           {/* Summary stats */}
-          <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
             {[
               { label: 'Nodes', value: result.nodeCount },
               { label: 'Edges', value: result.edgeCount },
@@ -704,67 +706,98 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
             </div>
           </div>
 
-          {/* Centrality table */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 dark:border-slate-700 overflow-hidden">
-            <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Node Centrality Metrics
-              <span className="ml-2 font-normal text-slate-400 dark:text-slate-300">— click column headers to sort</span>
-            </div>
-            <div className="overflow-x-auto max-h-72 overflow-y-auto">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 z-10">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide whitespace-nowrap">Node</th>
-                    <SortHeader colKey="degree" label="Degree" />
-                    {directed && (
-                      <>
-                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">In</th>
-                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Out</th>
-                      </>
-                    )}
-                    <SortHeader colKey="betweenness" label="Betweenness" />
-                    <SortHeader colKey="closeness" label="Closeness" />
-                    <SortHeader colKey="pagerank" label="PageRank" />
-                    <SortHeader colKey="localClustering" label="Local Clust." />
-                    <SortHeader colKey="communityIds" label="Community" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {sortedRows.slice(0, 200).map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-700/50 transition-colors">
-                      <td className="px-3 py-1.5 font-mono text-slate-800 dark:text-slate-200 max-w-32 truncate" title={row.label}>
-                        {row.label.length > 28 ? row.label.slice(0, 26) + '…' : row.label}
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.degree}</td>
-                      {directed && (
-                        <>
-                          <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.inDegree}</td>
-                          <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.outDegree}</td>
-                        </>
-                      )}
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.betweenness)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.closeness)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.pagerank)}</td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.localClustering)}</td>
-                      <td className="px-3 py-1.5">
-                        <span
-                          className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium text-white"
-                          style={{ backgroundColor: communityColor(row.communityIds, result.communityCount) }}
-                        >
-                          C{row.communityIds}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {sortedRows.length > 200 && (
-                <div className="px-3 py-2 text-xs text-slate-400 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
-                  Showing top 200 of {sortedRows.length} nodes — sort to see top ranked nodes.
+          {/* Node metrics table */}
+          {(() => {
+            const hasPerNodeCentrality = result.betweenness.length > 0 || result.pagerank.length > 0;
+            const hubSet = new Set(result.hubNodeIndices ?? []);
+            const labelToIndex = new Map(result.nodeLabels.map((lbl, i) => [lbl, i]));
+            return (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {hasPerNodeCentrality ? 'Node Centrality Metrics' : 'Node Degree & Hub Metrics'}
+                  <span className="ml-2 font-normal text-slate-400 dark:text-slate-300">— click column headers to sort</span>
                 </div>
-              )}
-            </div>
-          </div>
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 z-10">
+                      <tr>
+                        <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide whitespace-nowrap">Node</th>
+                        <SortHeader colKey="degree" label="Degree" />
+                        {directed && (
+                          <>
+                            <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">In</th>
+                            <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Out</th>
+                          </>
+                        )}
+                        {hasPerNodeCentrality ? (
+                          <>
+                            <SortHeader colKey="betweenness" label="Betweenness" />
+                            <SortHeader colKey="closeness" label="Closeness" />
+                            <SortHeader colKey="pagerank" label="PageRank" />
+                            <SortHeader colKey="localClustering" label="Local Clust." />
+                            <SortHeader colKey="communityIds" label="Community" />
+                          </>
+                        ) : (
+                          <th scope="col" className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase tracking-wide">Role</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                      {sortedRows.slice(0, 200).map((row, idx) => {
+                        const nodeIdx = labelToIndex.get(row.label) ?? idx;
+                        const isHub = hubSet.has(nodeIdx);
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
+                            <td className="px-3 py-1.5 font-mono text-slate-800 dark:text-slate-200 max-w-44 truncate" title={row.label}>
+                              {row.label.length > 28 ? row.label.slice(0, 26) + '…' : row.label}
+                            </td>
+                            <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.degree}</td>
+                            {directed && (
+                              <>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.inDegree}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{row.outDegree}</td>
+                              </>
+                            )}
+                            {hasPerNodeCentrality ? (
+                              <>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.betweenness)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.closeness)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.pagerank)}</td>
+                                <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{fmt(row.localClustering)}</td>
+                                <td className="px-3 py-1.5">
+                                  <span
+                                    className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium text-white"
+                                    style={{ backgroundColor: communityColor(row.communityIds, result.communityCount) }}
+                                  >
+                                    C{row.communityIds}
+                                  </span>
+                                </td>
+                              </>
+                            ) : (
+                              <td className="px-3 py-1.5">
+                                {isHub ? (
+                                  <span className="inline-flex items-center rounded-full bg-teal-100 dark:bg-teal-900/50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:text-teal-200">
+                                    Hub
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">Node</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {sortedRows.length > 200 && (
+                    <div className="px-3 py-2 text-xs text-slate-400 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
+                      Showing top 200 of {sortedRows.length} nodes — sort to see top ranked nodes.
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
     </div>

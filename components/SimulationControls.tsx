@@ -6,7 +6,8 @@ import { SettingsIcon } from './icons/SettingsIcon';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SimulationOptions } from '../types';
-import { getSimulationOptionsFromParsedModel } from '@bngplayground/engine';
+import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
+import { assertSupportedSolver } from '../services/legacySolverGuard';
 
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
@@ -142,14 +143,22 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       updatePosition();
       window.addEventListener('scroll', updatePosition, true);
       window.addEventListener('resize', updatePosition);
+      const observer = typeof ResizeObserver !== 'undefined' && popoverRef.current
+        ? new ResizeObserver(() => updatePosition())
+        : null;
+      if (observer && popoverRef.current) {
+        observer.observe(popoverRef.current);
+      }
       return () => {
         window.removeEventListener('scroll', updatePosition, true);
         window.removeEventListener('resize', updatePosition);
+        observer?.disconnect();
       };
     }
-  }, [showOptions, updatePosition]);
+  }, [showOptions, method, updatePosition]);
 
   useEffect(() => {
+    if (!showOptions) return;
     const handleClickOutside = (event: MouseEvent) => {
       const isOutsideTrigger = optionsRef.current && !optionsRef.current.contains(event.target as Node);
       const isOutsidePopover = popoverRef.current && !popoverRef.current.contains(event.target as Node);
@@ -158,11 +167,18 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         setShowOptions(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowOptions(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [showOptions]);
 
   const handleRun = () => {
     const fallbackOptions = model ? getSimulationOptionsFromParsedModel(model, method) : { method, t_end: 100, n_steps: 100 } as SimulationOptions;
@@ -177,6 +193,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       n_steps: sanitized.n_steps,
       includeInfluence: method === 'ssa' ? includeInfluence : undefined,
     };
+
+    assertSupportedSolver(baseOptions.solver);
 
     // Add method-specific options
     if (method === 'ssa') {
@@ -475,9 +493,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   >
                     <option value="auto">Auto (recommended)</option>
                     <option value="cvode">CVODE (Stiff)</option>
-                    <option value="rosenbrock23">Rosenbrock23 (Stiff)</option>
-                    <option value="rk45">RK45 (Non-stiff)</option>
                     <option value="cvode_sparse">CVODE Sparse</option>
+                    <option value="rk4">RK4 (Fixed-step)</option>
                   </select>
                 </div>
 
