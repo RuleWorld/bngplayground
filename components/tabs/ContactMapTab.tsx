@@ -34,18 +34,18 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
         });
     }, [model]);
 
-    const [bng3ContactMap, setBng3ContactMap] = useState<ContactMap | null>(null);
-    const [bng3Error, setBng3Error] = useState<string | null>(null);
+    const [bng3State, setBng3State] = useState<{
+        model: BNGLModel;
+        contactMap: ContactMap | null;
+        error: string | null;
+    } | null>(null);
 
     useEffect(() => {
-        setBng3Error(null);
         if (!model || typeof Worker === 'undefined' || typeof bnglService?.exportText !== 'function') {
-            setBng3ContactMap(null);
             return;
         }
         const source = getRegisteredModelSource(model);
         if (!source) {
-            setBng3ContactMap(null);
             return;
         }
         let cancelled = false;
@@ -55,13 +55,16 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
                 if (cancelled || !text.trim()) return;
                 const parsed = JSON.parse(text) as ContactMap;
                 if (Array.isArray(parsed?.nodes) && Array.isArray(parsed?.edges)) {
-                    setBng3ContactMap(parsed);
+                    setBng3State({ model, contactMap: parsed, error: null });
                 }
             })
             .catch((err) => {
                 if (!cancelled) {
-                    setBng3ContactMap(null);
-                    setBng3Error(err instanceof Error ? err.message : String(err));
+                    setBng3State({
+                        model,
+                        contactMap: null,
+                        error: err instanceof Error ? err.message : String(err),
+                    });
                 }
             });
         return () => {
@@ -69,6 +72,8 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
         };
     }, [model]);
 
+    const bng3ContactMap = bng3State && bng3State.model === model ? bng3State.contactMap : null;
+    const bng3Error = bng3State && bng3State.model === model ? bng3State.error : null;
     const contactMap = bng3ContactMap ?? localContactMap;
 
     const ruleOverlays = useMemo(() => {
@@ -84,11 +89,11 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
 
     // Track previous model/results to reset state immediately during render if they change.
     // This avoids "stale" animation frames from firing for the old model during transitions.
-    const prevModelRef = useRef<BNGLModel | null>(model);
-    const prevResultsRef = useRef<SimulationResults | null>(results || null);
-    if (prevModelRef.current !== model || prevResultsRef.current !== (results || null)) {
-        prevModelRef.current = model;
-        prevResultsRef.current = results || null;
+    const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+    const [prevResults, setPrevResults] = useState<SimulationResults | null>(results || null);
+    if (prevModel !== model || prevResults !== (results || null)) {
+        setPrevModel(model);
+        setPrevResults(results || null);
         if (isPlaying) setIsPlaying(false);
         if (dynamicEnabled) setDynamicEnabled(false);
         if (selectedOverlayIndex !== null) setSelectedOverlayIndex(null);
@@ -150,12 +155,17 @@ export const ContactMapTab: React.FC<ContactMapTabProps> = ({ model, results, on
             )}
             {/* Rule Overlay Selector */}
             {ruleOverlays.length > 0 && (
-                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
+                    <label
+                        htmlFor="contact-map-rule-overlay"
+                        className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                    >
                         Rule Overlay:
                     </label>
                     <select
-                        className="flex-1 text-xs rounded border border-slate-300 dark:border-slate-600 dark:border-slate-600 bg-white dark:bg-slate-900 dark:bg-slate-800 text-slate-800 dark:text-slate-200 px-2 py-1 truncate"
+                        id="contact-map-rule-overlay"
+                        aria-label="Rule Overlay"
+                        className="flex-1 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 px-2 py-1 truncate"
                         value={selectedOverlayIndex ?? ''}
                         onChange={(e) => {
                             const val = e.target.value;
