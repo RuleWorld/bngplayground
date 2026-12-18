@@ -269,13 +269,17 @@ function parseGeneratedNetIntoModel(baseModel: BNGLModel, netText: string): BNGL
       if (parts.length >= 3) {
         const idx = Number(parts[0]);
         const name = parts[1];
-        const concRaw = Number(parts[2]);
+        const concExpr = parts.slice(2).join(' ');
+        const concRaw = Number(concExpr);
+        const evaluated = Number.isFinite(concRaw)
+          ? concRaw
+          : evaluateSimpleNetRate(concExpr, params);
         if (Number.isFinite(idx) && name) {
           speciesNamesByIdx.set(idx, name);
           species.push({
             name,
-            initialConcentration: Number.isFinite(concRaw) ? concRaw : 0,
-            initialExpression: parts.slice(2).join(' '),
+            initialConcentration: Number.isFinite(evaluated) ? evaluated : 0,
+            initialExpression: concExpr,
           });
         }
       }

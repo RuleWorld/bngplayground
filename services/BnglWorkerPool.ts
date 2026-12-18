@@ -381,12 +381,13 @@ export class BnglWorkerPool {
 
         const idx = workerIdx ?? (this.nextWorkerIdx++ % this.workers.length);
         const worker = this.workers[idx];
+        const source = getRegisteredModelSource(model);
         return this.requestOnWorker(
             worker,
             (messageId) => ({
                 id: messageId,
                 type: 'simulate',
-                payload: { model, options }
+                payload: (source !== undefined ? { model, options, source } : { model, options }) as { model: BNGLModel; options: SimulationOptions }
             }),
             'simulate_success',
             'simulate_error',
