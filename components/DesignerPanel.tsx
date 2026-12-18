@@ -414,8 +414,13 @@ export const DesignerPanel: React.FC<DesignerPanelProps> = ({
               </div>
 
               <div className="flex w-1/4 min-h-0 flex-col">
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">Logic Parser</h3>
-                <div className="flex-1 overflow-y-auto rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800">
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Logic Parser</h3>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Logic parser output"
+                  className="flex-1 overflow-y-auto rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
                   <div className="space-y-1">
                     {sentences.filter((sentence) => sentence.type !== 'COMMENT' && sentence.type !== 'COMPARTMENT').map((sentence) => (
                       <div
@@ -443,8 +448,8 @@ export const DesignerPanel: React.FC<DesignerPanelProps> = ({
 
             <div className="mt-1 flex h-40 flex-col border-t border-slate-200 pt-3 dark:border-slate-800">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">Generated BNGL Code</h3>
-                <span className="text-xs text-slate-400">{previewLineCount(lastGeneratedCode || null)}</span>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Generated BNGL Code</h3>
+                <span className="text-xs text-slate-600 dark:text-slate-300">{previewLineCount(lastGeneratedCode || null)}</span>
               </div>
               <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-slate-200 shadow-sm dark:border-slate-700" aria-label="Generated BNGL code">
                 <Editor
@@ -612,9 +617,14 @@ export const DesignerPanel: React.FC<DesignerPanelProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">
                     Extracted Statements
                   </h3>
-                  <span className="text-xs text-slate-400">{currentStatements.length} found</span>
+                  <span className="text-xs text-slate-600 dark:text-slate-300">{currentStatements.length} found</span>
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Extracted INDRA statements"
+                  className="min-h-0 flex-1 overflow-y-auto rounded-md border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
                   {currentStatements.length === 0 ? (
                     <div className="p-4 text-sm text-slate-500 dark:text-slate-300">
                       {checkingIndraAvailability ? 'Checking INDRA availability...' : 'Run an INDRA action to populate statements for review.'}
