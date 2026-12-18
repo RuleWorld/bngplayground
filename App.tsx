@@ -21,7 +21,6 @@ import { validateBNGLModel, validationWarningsToMarkers } from './services/model
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
-import { updatePreparedModel } from './services/bngl/preparedModel';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';

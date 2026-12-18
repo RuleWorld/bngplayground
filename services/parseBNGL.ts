@@ -307,19 +307,23 @@ function extractSBMLReactionConversionFactors(code: string): BNGLReactionConvers
   return factors;
 }
 
+function isSafeRecordKey(key: string): boolean {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
 function extractSBMLSpeciesValueTypes(code: string): Record<string, 'amount' | 'concentration'> {
-  const valueTypes: Record<string, 'amount' | 'concentration'> = {};
+  const valueTypes = new Map<string, 'amount' | 'concentration'>();
   for (const match of code.matchAll(SBML_SPECIES_VALUE_TYPE_METADATA_RE)) {
     try {
       const decoded = decodeURIComponent(match[1]);
       const value = JSON.parse(decoded) as { name?: string; type?: string };
-      if (!value || typeof value.name !== 'string') continue;
-      if (value.type === 'amount' || value.type === 'concentration') valueTypes[value.name] = value.type;
+      if (!value || typeof value.name !== 'string' || !isSafeRecordKey(value.name)) continue;
+      if (value.type === 'amount' || value.type === 'concentration') valueTypes.set(value.name, value.type);
     } catch {
       // Metadata is additive; ignore malformed comments.
     }
   }
-  return valueTypes;
+  return Object.fromEntries(valueTypes);
 }
 
 function extractSBMLVariableStoichiometries(code: string): BNGLVariableStoichiometry[] {
@@ -461,31 +465,31 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
   const paramsContent = getBlockContent('parameters', code);
   if (paramsContent) {
     // First pass: collect all parameter expressions (may reference other params)
-    const paramExpressions: Record<string, string> = {};
+    const paramExpressions = new Map<string, string>();
     for (const line of paramsContent.split(LINE_SPLIT_REGEX)) {
       maybeCancel();
       const cleaned = cleanLine(line);
       if (cleaned) {
         const parts = cleaned.split(/\s+/);
-        if (parts.length >= 2) {
+        if (parts.length >= 2 && isSafeRecordKey(parts[0])) {
           // Store the raw expression (could be a number or another parameter name or math expression)
-          paramExpressions[parts[0]] = parts.slice(1).join(' ');
+          paramExpressions.set(parts[0], parts.slice(1).join(' '));
         }
       }
     }
     
     // Second pass: resolve parameter expressions
     // We may need multiple passes for dependencies like a = b, b = c, c = 1
-    const resolvedParams: Record<string, number> = {};
+    const resolvedParams = new Map<string, number>();
     const maxPasses = 10;
     for (let pass = 0; pass < maxPasses; pass++) {
       let allResolved = true;
-      for (const [name, expr] of Object.entries(paramExpressions)) {
-        if (name in resolvedParams) continue;
+      for (const [name, expr] of paramExpressions.entries()) {
+        if (resolvedParams.has(name)) continue;
         
         // Try to evaluate the expression using already resolved params
         let evalExpr = expr;
-        const sortedResolved = Object.entries(resolvedParams).sort((a, b) => b[0].length - a[0].length);
+        const sortedResolved = Array.from(resolvedParams.entries()).sort((a, b) => b[0].length - a[0].length);
         for (const [resolvedName, resolvedValue] of sortedResolved) {
           const escaped = resolvedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           evalExpr = evalExpr.replace(new RegExp(`\\b${escaped}\\b`, 'g'), resolvedValue.toString());
@@ -499,7 +503,7 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
         try {
           const value = SafeExpressionEvaluator.evaluateConstant(evalExpr);
           if (typeof value === 'number' && !isNaN(value) && isFinite(value)) {
-            resolvedParams[name] = value;
+            resolvedParams.set(name, value);
             logDebug('[parseBNGL] parameter', name, value);
           } else {
             allResolved = false;
@@ -512,7 +516,7 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
     }
     
     // Copy resolved params to model
-    Object.assign(model.parameters, resolvedParams);
+    Object.assign(model.parameters, Object.fromEntries(resolvedParams));
   }
 
   // Support both "molecule types" and "molecules" blocks
@@ -981,15 +985,17 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
             const maxStoichMatch = argsStr.match(/max_stoich\s*=>\s*({[^}]+})/);
             if (maxStoichMatch) {
               const stoichContent = maxStoichMatch[1];
-              const stoichMap: Record<string, number> = {};
+              const stoichMap = new Map<string, number>();
               const pairs = stoichContent.match(/([a-zA-Z0-9_]+)\s*=>\s*(\d+)/g);
               if (pairs) {
                 pairs.forEach(p => {
                   const [mol, val] = p.split('=>').map(s => s.trim());
-                  stoichMap[mol] = parseInt(val, 10);
+                  if (isSafeRecordKey(mol)) {
+                    stoichMap.set(mol, parseInt(val, 10));
+                  }
                 });
               }
-              options.maxStoich = stoichMap;
+              options.maxStoich = Object.fromEntries(stoichMap);
             }
 
             // Extract max_agg
