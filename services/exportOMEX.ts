@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { BNGLModel } from '../types';
 import { bnglService } from './bnglService';
 import { getRegisteredModelSource } from './modelSourceRegistry';
@@ -35,6 +34,7 @@ export const exportToOMEXWithBng3 = async (
       },
     },
   });
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   for (const file of res.files) {
     zip.file(file.path, file.content);

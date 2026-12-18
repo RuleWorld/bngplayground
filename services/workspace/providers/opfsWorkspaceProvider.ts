@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import {
   type FileReadResult,
   type FileStat,
@@ -238,6 +237,7 @@ export class OPFSWorkspaceProvider implements FileSystemProvider {
   }
 
   async exportZip(): Promise<Blob> {
+    const { default: JSZip } = await import('jszip');
     const zip = new JSZip();
     const addDir = async (dir: FileSystemDirectoryHandle, prefix: string) => {
       for await (const [entryName, handle] of dir.entries()) {
@@ -277,6 +277,7 @@ export class OPFSWorkspaceProvider implements FileSystemProvider {
 export async function extractZipEntries(
   zipFile: File
 ): Promise<Array<{ path: string; content: ArrayBuffer }>> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
   const out: Array<{ path: string; content: ArrayBuffer }> = [];
   const entries = Object.values(zip.files);

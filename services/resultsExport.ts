@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { gdatFromResults } from './historical';
 import type {
   SimulationOptions,
@@ -272,6 +271,7 @@ export async function buildResultExport(
     settings: sanitizeMetadata(descriptor.settings ?? {}),
   };
 
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   zip.file(`${root}/README.md`, buildReadme(descriptor.analysisType, scope, files));
   zip.file(`${root}/manifest.json`, JSON.stringify(manifest, null, 2));
