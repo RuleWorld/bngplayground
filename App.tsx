@@ -947,7 +947,8 @@ function App() {
             setLoadedModelName(shared.name ?? null);
           }
 
-          clearModelFromUrl();
+          // Keep the shared hash in the URL so reloading or bookmarking preserves the shared model;
+          // clearModelFromUrl() is called only when the user later loads a different model.
           setStatus({ type: 'success', message: 'Model loaded from shared link!' });
           await handleParse(shared.code);
           return;
@@ -1096,6 +1097,7 @@ function App() {
       workspace.manager.updateTabContent(activeTab.id, newCode);
     }
 
+    clearModelFromUrl();
     setCode(newCode);
     setModel(null);
     setResults(null);
