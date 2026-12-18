@@ -549,7 +549,7 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
     for (const raw of speciesContent.split(LINE_SPLIT_REGEX)) {
       const cleaned = cleanLine(raw);
       if (!cleaned) continue;
-      let remaining = cleaned.replace(/^\d+\s+/, '').replace(/^\S+:\s+/, '');
+      const remaining = cleaned.replace(/^\d+\s+/, '').replace(/^\S+:\s+/, '');
       const firstSpace = remaining.search(/\s/);
       if (firstSpace === -1) continue;
       const speciesStr = remaining.slice(0, firstSpace);
