@@ -203,6 +203,8 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
       void onParse(newCode);
     };
     reader.readAsText(file);
+    // Reset input value so re-selecting the same .bngl file from disk fires onChange
+    event.target.value = '';
   };
 
   const handleLoadExample = (exampleCode: string, modelName?: string, modelId?: string) => {
