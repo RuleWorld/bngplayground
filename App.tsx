@@ -457,7 +457,7 @@ function App() {
             <span>
               Simulation ({effectiveMethod}) completed.&nbsp;
               Explore: <button className="underline" onClick={() => setActiveVizTab(0)}>Time Courses</button>,{' '}
-              <button className="underline" onClick={() => setActiveVizTab(2)}>Regulatory Graph</button>
+              <button className="underline" onClick={() => setActiveVizTab(1)}>Network</button>
             </span>
           )
         });
@@ -1541,13 +1541,35 @@ function App() {
                   bnglCode={code}
                   modelSource={completedModelSource}
                   simulationOptions={simOptions}
+                  modelId={loadedModelId}
+                  modelName={loadedModelName}
                   onRequestPreparedNetwork={loadPreparedNetwork}
                   onRequestSpeciesData={loadSpeciesTrajectory}
+                  onRestoreVersion={(restoredCode) => {
+                    setCode(restoredCode);
+                    codeRef.current = restoredCode;
+                    setEditorResetKey((prev) => prev + 1);
+                    setResults(null);
+                    setCompletedModelSource(null);
+                    setValidationWarnings([]);
+                    setEditorMarkers([]);
+                    const activeTab = workspace.manager.getActiveTab();
+                    if (activeTab) {
+                      workspace.manager.updateTabContent(activeTab.id, restoredCode);
+                    }
+                    setStatus({ type: 'success', message: 'Restored version from history.' });
+                    void handleParse(restoredCode);
+                  }}
                   onLoadModel={(modelCode, name, id) => {
-                    setLoadedModelId(id);
+                    const prevModelId = loadedModelId;
+                    setLoadedModelId(id || null);
                     setLoadedModelName(name);
                     handleCodeChange(modelCode);
-                    setStatus({ type: 'success', message: `Loaded ${name} from Model Explorer` });
+                    setStatus({ type: 'success', message: `Loaded ${name}` });
+                    // If id is empty or unchanged, the loadedModelId effect won't trigger parse automatically
+                    if (!id || id === prevModelId) {
+                      void handleParse(modelCode);
+                    }
                   }}
                 />
               </ErrorBoundary>
