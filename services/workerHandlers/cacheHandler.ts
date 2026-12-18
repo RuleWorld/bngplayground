@@ -89,6 +89,7 @@ export async function handleCacheModel(
         const oldest = it.next().value as number | undefined;
         if (typeof oldest === 'number') {
           cacheState.cachedModels.delete(oldest);
+          cacheState.cachedSources?.delete(oldest);
           ctx.workerVerboseLog('[Worker] Evicted cached model (LRU) id=', oldest);
         }
       }

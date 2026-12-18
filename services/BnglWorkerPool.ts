@@ -550,6 +550,9 @@ export class BnglWorkerPool {
         onProgress?: (completed: number) => void,
     ): Promise<SimulationResults[]> {
         assertSupportedSolver(options?.solver);
+        if (signal?.aborted) {
+            throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+        }
         if (overrides.length === 0) return [];
         const workerCount = Math.min(overrides.length, estimateSimulationWorkerCount(model, this.poolSize));
         if (this.workers.length < workerCount) await this.initialize(workerCount);
@@ -570,6 +573,9 @@ export class BnglWorkerPool {
         try {
             const settled = await Promise.allSettled(workers.map(async (worker, workerIndex) => {
                 while (nextIndex < overrides.length) {
+                    if (signal?.aborted) {
+                        throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+                    }
                     const jobIndex = nextIndex++;
                     results[jobIndex] = await this.simulateCachedOnWorker(
                         worker,
@@ -585,9 +591,13 @@ export class BnglWorkerPool {
             if (failure) throw failure.reason;
             return results;
         } finally {
-            await Promise.all(workers.map((worker, index) =>
-                this.releaseModelOnWorker(worker, modelIds[index]).catch(() => undefined),
-            ));
+            if (signal?.aborted) {
+                workers.forEach((worker, index) => this.replaceWorker(worker, index));
+            } else {
+                await Promise.all(workers.map((worker, index) =>
+                    this.releaseModelOnWorker(worker, modelIds[index]).catch(() => undefined),
+                ));
+            }
         }
     }
 
