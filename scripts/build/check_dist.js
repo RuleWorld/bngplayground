@@ -123,11 +123,10 @@ for (const [label, files] of [['dist', distFiles], ['public', publicFiles]]) {
   }
 }
 
-// 4. Verify required BNG3 WASMs & manifest exist and match pinned SHA-256 digests across dist, public, src/config, and MCP
+// 4. Verify required BNG3 WASMs & manifest exist and match pinned SHA-256 digests across dist, public, and src/config
 const manifestLocations = [
   ['dist/bng3', path.join(DIST, 'bng3')],
   ['public/bng3', path.join(PUBLIC, 'bng3')],
-  ['packages/mcp-server/wasm', path.resolve(ROOT, 'packages/mcp-server/wasm')],
 ];
 for (const [label, dir] of manifestLocations) {
   for (const file of requiredBng3Files) {

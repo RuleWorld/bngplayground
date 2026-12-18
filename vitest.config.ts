@@ -15,7 +15,6 @@ export default defineConfig({
     include: [
       "tests/**/*.{test,spec}.{ts,tsx}",
       "src/**/*.{test,spec}.{ts,tsx}",
-      "packages/mcp-server/tests/**/*.{test,spec}.ts",
     ],
 
     // Exclude local debugging / reproduction specs from the default run.

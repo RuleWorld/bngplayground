@@ -1,48 +1,72 @@
 # Simulation Solvers
 
-BioNetGen Playground provides a comprehensive set of simulation methods for rule-based models.
+BioNetGen Playground runs all parsing, network generation, simulation, and model interchange inside pinned upstream **RuleWorld/BNG3 WebAssembly** modules (`public/bng3/`, verified at runtime via `src/config/bng3-wasm-manifest.json` and `services/bng3Loader.ts`) inside a Web Worker (`services/bnglWorker.ts`) to keep the UI responsive.
 
-## Detailed Solver Overview
+## BNG3 WASM Modules (`public/bng3/`)
 
-The playground features deterministic, stochastic, hybrid, network-free, and spatial solvers accelerated via **Web Workers**, **WASM**, and optional **WebGPU** to keep the UI responsive.
-
-### 1. **Stiff & Non-Stiff ODE Solvers (CVODE, Rosenbrock23, RK4/RK45)**
-**Primary Choice for Deterministic Systems**
-
-BioNetGen Playground uses **SUNDIALS CVODE** compiled to WebAssembly (`public/cvode.wasm`) for simulating reaction networks. CVODE's adaptive time-stepping and BDF methods handle stiff biological systems reliably, with Rosenbrock23 and explicit RK4/RK45 available as fallbacks.
-
-- **Stiff Sensitivity**: Automatically detects and solves stiff systems (`cvode`, `cvode_sparse`, `cvode_auto`).
-- **Precision**: High numerical accuracy for large reaction networks.
-- **WASM Acceleration**: Native-speed ODE integration directly in the browser.
-
-Functional-rate bytecode is validated before the native WASM network is loaded.
-Invalid operands, indices, opcodes, or stack depth reject the native binding,
-log the reason, and leave the JavaScript RHS active. Sparse analytical Jacobians
-are used only for mass-action networks; functional-rate networks use dense
-CVODE's internal difference-quotient Jacobian.
-
-### 2. **Network-Free Simulator (NFsim)**
-**For Extremely Large or Infinite State Spaces**
-
-For models where network generation is impractical (e.g., due to combinatorial complexity), the playground integrates a WASM-compiled version of **NFsim** (`public/nfsim.wasm`).
-
-- **No Network Needed**: Simulates rules directly without expanding the full reaction network.
-- **Stochastic Accuracy**: Provides exact stochastic trajectories for models that cannot be modeled as ODEs.
-- **WASM Integration**: Full support for `nfsim.wasm` with client-side result streaming.
-
-### 3. **Stochastic & Hybrid Solvers (SSA, PLA, PSA)**
-**For Molecular Noise & Multi-Scale Copy Numbers**
-
-- **SSA (Gillespie Direct Method)**: Exact discrete stochastic trajectories tracking individual molecule copies.
-- **PLA (Partitioned Leaping Algorithm)**: Accelerated stochastic simulation classifying reactions by firing regime.
-- **PSA (Partitioned Stochastic Algorithm)**: Hybrid ODE/SSA solver using Haseltine-Rawlings adaptive scaling between high- and low-copy species.
-
-### 4. **Spatial & GPU Acceleration**
-- **Spatial WASM (`public/spatial.wasm`)**: Particle-based spatial reaction-diffusion simulation.
-- **WebGPU Solvers**: Optional GPU-accelerated ODE and SSA simulation with automatic CPU fallback.
+| Module | Uncompressed / Gzip Size | Role |
+| --- | --- | --- |
+| `bng3_finite.wasm` | `2,274,907 B` / `839,527 B` | Session management, network generation (with integrated Nauty symmetry reduction), deterministic ODE integration (SUNDIALS `v7.6.0` CVODE, RK4, Euler), SSA/PLA/PSA, and parameter scans |
+| `bng3_nf.wasm` | `2,038,272 B` / `761,070 B` | Network-free stochastic simulation (`nf_run` with `nfcore` / `nfnext`) |
+| `bng3_interchange.wasm` | `4,826,754 B` / `1,762,846 B` | Unified C++20 SBML atomizer (`sbml_to_bngl`), model exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`) |
 
 ---
 
-## Symmetry Reduction with Nauty
+## Detailed Solver Overview
 
-For large reaction networks, the playground uses **Nauty WASM** to perform fast canonical labeling and symmetry reduction. This significantly accelerates both network generation and simulation by mapping identical molecular states to the same canonical form.
+### 1. Deterministic ODE Solvers (`bng3_finite.wasm`)
+**Primary Choice for Network-Based Continuous Systems**
+
+BioNetGen Playground executes ODE simulations inside `bng3_finite.wasm` backed by **SUNDIALS `v7.6.0` CVODE** and native BNG3 integrators.
+
+In the Host ABI contract (`services/bng3/HostContract.ts`), `FinitePhaseOptions.solver` accepts five canonical values:
+
+- `auto` — Default adaptive selection (selects `cvode_sparse` automatically when `sparse: true`)
+- `cvode` — Dense SUNDIALS CVODE BDF stiff solver with adaptive time-stepping
+- `cvode_sparse` — Sparse SUNDIALS CVODE solver for large reaction networks
+- `rk4` — Explicit 4th-order Runge-Kutta fixed-step solver
+- `euler` — Explicit forward Euler fixed-step solver
+
+**Solver Alias Normalization:**
+
+In the web app (`services/legacySolverGuard.ts`), legacy-named CVODE options normalize onto the canonical BNG3 Host ABI solvers:
+
+- `cvode_auto`, `cvode_jac` → `cvode`
+- `cvode_spgmr` → `cvode_sparse` (in `resolveSupportedFiniteSolver`)
+
+### 2. Stochastic & Hybrid Network Solvers (`bng3_finite.wasm`)
+**For Molecular Noise & Multi-Scale Copy Numbers**
+
+Configured via `FinitePhaseOptions.method`:
+
+- `ssa` — Gillespie Stochastic Simulation Algorithm (exact discrete trajectories, with optional reaction firing-log capture)
+- `pla` — Partitioned Leaping Algorithm (accelerated tau-leaping stochastic simulation)
+- `psa` — Partitioned Stochastic Algorithm (hybrid ODE/SSA adaptive partitioning between high- and low-copy species)
+
+### 3. Network-Free Simulator (`bng3_nf.wasm`)
+**For Combinatorially Complex or Infinite State Spaces**
+
+When explicit reaction network generation is impractical, `bng3_nf.wasm` executes `nf_run` directly from BNGL rules without generating the reaction network:
+
+- **Engines**: `nfcore` (default) and `nfnext`
+- **Cross-Module Coordination**: Multi-phase BNGL action scripts mixing `ode`/`ssa` and `nf` phases coordinate via `ActionYield` (`YIELD_NF_PHASE` / `session_resume`).
+
+---
+
+## Symmetry Reduction
+
+Reaction network generation and canonical species labeling in `bng3_finite.wasm` use BNG3's integrated C++ Nauty symmetry reduction natively—there is no separate `nauty.wasm` module.
+
+---
+
+## Retired Legacy Solvers (`UNSUPPORTED_LEGACY_SOLVER`)
+
+Legacy JavaScript/WebGPU solvers and standalone legacy WASMs (`cvode.wasm`, `nfsim.wasm`, `spatial.wasm`, `nauty.wasm`, `igraph.wasm`, `libbng.wasm`, `libsbml.wasm`) have been removed.
+
+Retired ODE solvers are **never** silently mapped to `cvode`. Requesting any of the following in the web app (`services/legacySolverGuard.ts`) fails explicitly with `code: "UNSUPPORTED_LEGACY_SOLVER"`:
+
+- `rosenbrock23` (use `cvode` or `auto`)
+- `rk45` (use `cvode`, `rk4`, or `auto`)
+- `webgpu_rk4` (use `cvode`, `cvode_sparse`, `rk4`, `euler`, or `auto`)
+
+Experimental Spatial particle simulation (`spatial.wasm`) is likewise removed; compartmental models should use cBNGL with `ode`, `ssa`, or `nf`.

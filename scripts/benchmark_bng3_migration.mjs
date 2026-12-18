@@ -135,18 +135,18 @@ async function run() {
     };
   }
 
-  // 2. Node.js cold startup & workloads via @bngplayground/mcp-server bng3NodeClient
-  const nodeMod = await import('../packages/mcp-server/dist/packages/mcp-server/src/bng3NodeClient.js');
+  // 2. Node.js cold startup & workloads via services/bng3Loader.ts
+  const nodeMod = await import('../services/bng3Loader.ts');
   const tNode0 = performance.now();
-  await nodeMod.getBng3NodeClient('bng3_finite');
+  await nodeMod.getBng3Client('bng3_finite');
   const tFiniteInitMs = performance.now() - tNode0;
 
   const tNf0 = performance.now();
-  await nodeMod.getBng3NodeClient('bng3_nf');
+  await nodeMod.getBng3Client('bng3_nf');
   const tNfInitMs = performance.now() - tNf0;
 
   const tInt0 = performance.now();
-  await nodeMod.getBng3NodeClient('bng3_interchange');
+  await nodeMod.getBng3Client('bng3_interchange');
   const tInterchangeInitMs = performance.now() - tInt0;
 
   const nodeWorkloads = {};
@@ -157,7 +157,9 @@ async function run() {
     ['large_nf', { code: MODELS.large_nf, opts: { method: 'nf', t_end: 5, n_steps: 25, seed: 77 } }],
   ]) {
     const t0 = performance.now();
-    const res = await nodeMod.bng3NodeSimulate(spec.code, spec.opts);
+    const res = spec.opts.method === 'nf'
+      ? await nodeMod.runNfWithBng3({ bnglSource: spec.code, options: spec.opts })
+      : await nodeMod.runFiniteActionsWithBng3({ bnglSource: spec.code, mode: 'one_phase', phaseOptions: spec.opts });
     const ms = performance.now() - t0;
     const mem = process.memoryUsage();
     nodeWorkloads[key] = {
