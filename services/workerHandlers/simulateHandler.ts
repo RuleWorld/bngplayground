@@ -18,7 +18,7 @@ import type {
 } from '../../types';
 
 import { mergeSimulationOptionsWithModelActionDefaults } from '../bnglWorker';
-import { applyParameterOverrides } from './applyParameterOverrides';
+import { applyParameterOverrides, partitionModelOverrides } from './applyParameterOverrides';
 import { isRecord } from './guards';
 import type { JobState } from './types';
 import { assertSupportedSolver, resolveSupportedFiniteSolver } from '../legacySolverGuard';
@@ -249,13 +249,14 @@ export async function handleSimulate(
         const hasSpeciesObservables = (model.observables || [])
           .some((obs) => String(obs.type ?? '').toLowerCase() === 'species');
 
+        const partitioned = partitionModelOverrides(model, parameterOverrides);
         return await runNfWithBng3({
           bngl_source: bnglSource,
           source_name: model.name ?? 'inline.bngl',
           engine: 'nfcore',
-          ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
-            ? { parameter_overrides: parameterOverrides }
-            : {}),
+          ...(partitioned.parameterOverrides ? { parameter_overrides: partitioned.parameterOverrides } : {}),
+          ...(partitioned.speciesOverrides ? { species_overrides: partitioned.speciesOverrides } : {}),
+          ...(partitioned.compartmentOverrides ? { compartment_overrides: partitioned.compartmentOverrides } : {}),
           t_end: options.t_end ?? 10,
           n_steps: options.n_steps ?? 100,
           ...(options.seed !== undefined ? { seed: options.seed } : {}),
@@ -280,10 +281,13 @@ export async function handleSimulate(
             ...(options.seed !== undefined ? { seed: options.seed } : {}),
           }
         : undefined;
+      const partitioned = partitionModelOverrides(model, parameterOverrides);
       return await runFiniteActionsWithBng3({
         bnglSource,
         sourceName: model.name ?? 'inline.bngl',
-        ...(parameterOverrides && Object.keys(parameterOverrides).length > 0 ? { parameterOverrides } : {}),
+        ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+        ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+        ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
         mode,
         ...(phaseOptions ? { phaseOptions } : {}),
         includeSpeciesData: options.includeSpeciesData ?? false,

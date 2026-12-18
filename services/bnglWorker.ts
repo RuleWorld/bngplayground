@@ -19,7 +19,7 @@ import {
 } from './bngl/CompartmentResolver';
 import { parseBNGL as parseBnglModel } from './parseBNGL';
 import { isRecord } from './workerHandlers/guards';
-import { applyParameterOverrides } from './workerHandlers/applyParameterOverrides';
+import { applyParameterOverrides, partitionModelOverrides, type PartitionedOverrides } from './workerHandlers/applyParameterOverrides';
 import { toCompactSimulationResult } from './workerResultTransport';
 import type { JobState } from './workerHandlers/types';
 import { assertSupportedSolver, resolveSupportedFiniteSolver } from './legacySolverGuard';
@@ -311,20 +311,25 @@ const runWithPersistentSession = async (
   cachedModelId: number,
   bnglSource: string,
   sourceName: string,
-  parameterOverrides: Record<string, number> | undefined,
+  overrides: PartitionedOverrides,
   params: Parameters<typeof runFiniteActionsWithSession>[2],
 ): Promise<Bng3SimulationResults> => {
   let clientSessionId = cachedBng3Sessions.get(cachedModelId);
   if (clientSessionId === undefined || !bng3SessionManager.getEntry(clientSessionId)) {
     const opened = await bng3SessionManager.open({ bnglSource, sourceName });
     clientSessionId = opened.clientSessionId;
+    try {
+      await bng3SessionManager.update(clientSessionId, {
+        actions: [
+          { op: 'saveParameters', label: '__baseline__' },
+          { op: 'saveConcentrations', label: '__baseline__' },
+        ],
+      });
+    } catch (err) {
+      await bng3SessionManager.release(clientSessionId);
+      throw err;
+    }
     cachedBng3Sessions.set(cachedModelId, clientSessionId);
-    await bng3SessionManager.update(clientSessionId, {
-      actions: [
-        { op: 'saveParameters', label: '__baseline__' },
-        { op: 'saveConcentrations', label: '__baseline__' },
-      ],
-    });
   }
 
   const entry = bng3SessionManager.getEntry(clientSessionId)!;
@@ -335,9 +340,9 @@ const runWithPersistentSession = async (
       { op: 'resetParameters', label: '__baseline__' },
       { op: 'resetConcentrations', label: '__baseline__' },
     ],
-    ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
-      ? { parameter_overrides: parameterOverrides }
-      : {}),
+    ...(overrides.parameterOverrides ? { parameter_overrides: overrides.parameterOverrides } : {}),
+    ...(overrides.speciesOverrides ? { species_overrides: overrides.speciesOverrides } : {}),
+    ...(overrides.compartmentOverrides ? { compartment_overrides: overrides.compartmentOverrides } : {}),
   });
   if (!resetResp.ok) {
     throw new Error(formatBng3HostError(resetResp));
@@ -858,13 +863,14 @@ if (typeof ctx.addEventListener === 'function') {
               const hasSpeciesObservables = (model.observables || [])
                 .some((obs) => String(obs.type ?? '').toLowerCase() === 'species');
 
+              const partitioned = partitionModelOverrides(cachedSourceModel ?? model, parameterOverrides);
               const nfResults = await runNfWithBng3({
                 bngl_source: bnglSource,
                 source_name: model.name ?? 'inline.bngl',
                 engine: 'nfcore',
-                ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
-                  ? { parameter_overrides: parameterOverrides }
-                  : {}),
+                ...(partitioned.parameterOverrides ? { parameter_overrides: partitioned.parameterOverrides } : {}),
+                ...(partitioned.speciesOverrides ? { species_overrides: partitioned.speciesOverrides } : {}),
+                ...(partitioned.compartmentOverrides ? { compartment_overrides: partitioned.compartmentOverrides } : {}),
                 t_end: options.t_end ?? 10,
                 n_steps: options.n_steps ?? 100,
                 ...(options.seed !== undefined ? { seed: options.seed } : {}),
@@ -935,19 +941,20 @@ if (typeof ctx.addEventListener === 'function') {
                   : {}),
               };
 
+              const partitioned = partitionModelOverrides(cachedSourceModel ?? model, parameterOverrides);
               const finiteResults = cachedModelId !== undefined
                 ? await runWithPersistentSession(
                     cachedModelId,
                     bnglSource,
                     model.name ?? 'inline.bngl',
-                    parameterOverrides,
+                    partitioned,
                     actionParams,
                   )
                 : await runFiniteActionsWithBng3({
                     bnglSource,
-                    ...(parameterOverrides && Object.keys(parameterOverrides).length > 0
-                      ? { parameterOverrides }
-                      : {}),
+                    ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+                    ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+                    ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
                     ...actionParams,
                   });
 
@@ -1119,11 +1126,15 @@ if (typeof ctx.addEventListener === 'function') {
           if (!bnglSource) {
             throw new Error('get_prepared_network requires original BNGL source for BNG3 WASM expansion.');
           }
+          const partitioned = partitionModelOverrides(source, overrides);
           const netText = await exportTextWithBng3({
             bnglSource,
             sourceName: source.name ?? 'inline.bngl',
             format: 'net',
             generateNetwork: true,
+            ...(partitioned.parameterOverrides ? { parameterOverrides: partitioned.parameterOverrides } : {}),
+            ...(partitioned.speciesOverrides ? { speciesOverrides: partitioned.speciesOverrides } : {}),
+            ...(partitioned.compartmentOverrides ? { compartmentOverrides: partitioned.compartmentOverrides } : {}),
           });
           prepared = parseGeneratedNetIntoModel(prepared, netText);
           cacheExpandedModel(request.modelId, prepared);
