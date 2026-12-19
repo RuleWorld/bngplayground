@@ -208,8 +208,8 @@ export function getContactMapStyles(isDark: boolean): any[] {
     {
       selector: 'node[type = "molecule"]:childless',
       style: {
-        width: 'label',
-        height: 'label',
+        width: (ele: { data: (key: string) => unknown }) => Math.max(String(ele.data('label') ?? '').length * 9 + 28, 60),
+        height: 36,
         padding: '14px',
         'text-valign': 'center',
         'text-margin-y': 0,
@@ -259,8 +259,8 @@ export function getContactMapStyles(isDark: boolean): any[] {
     {
       selector: 'node[type = "component"]:childless',
       style: {
-        width: 'label',
-        height: 'label',
+        width: (ele: { data: (key: string) => unknown }) => Math.max(String(ele.data('label') ?? '').length * 8.5 + 20, 28),
+        height: 28,
         padding: '10px',
         'text-valign': 'center',
         'text-margin-y': 0,
@@ -275,8 +275,8 @@ export function getContactMapStyles(isDark: boolean): any[] {
         'border-color': isDark ? '#94a3b8' : '#000000',
         'border-width': 1,
         padding: '8px',
-        width: 'label',
-        height: 'label',
+        width: (ele: { data: (key: string) => unknown }) => Math.max(String(ele.data('label') ?? '').length * 8.5 + 16, 24),
+        height: 24,
         'min-width': 20,
         color: '#000000',
         shape: 'round-rectangle',
@@ -778,8 +778,8 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
       </div>
 
       {/* Legend rendered below the graph container */}
-      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-        <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Legend</h4>
+      <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700">
+        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</span>
         <div className="flex items-center gap-4 text-xs flex-wrap">
           <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-[#D2D2D2] border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">Molecule</span></div>
           <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-white dark:bg-slate-800 border border-black dark:border-slate-400" /><span className="text-slate-700 dark:text-slate-300">Component</span></div>

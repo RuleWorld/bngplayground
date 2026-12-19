@@ -14,7 +14,6 @@
  * The manifest conforms to conformsTo https://w3id.org/ro/crate/1.1.
  */
 
-import JSZip from 'jszip';
 import type { ProvDocument } from './types';
 import type { HistoricalSimulationResults as SimulationResults } from '../types';
 import { gdatFromResults } from '../gdatWriter';
@@ -33,6 +32,7 @@ const RO_CRATE_CONTEXT = 'https://w3id.org/ro/crate/1.1/context';
 const RO_CRATE_CONFORMS_TO = 'https://w3id.org/ro/crate/1.1';
 
 export async function buildROCrate(config: ROCrateConfig): Promise<Blob> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const modelName = config.modelName ?? 'model';
 

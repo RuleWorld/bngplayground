@@ -19,4 +19,14 @@ describe('contact map cytoscape styles', () => {
     expect(molRule).toBeDefined();
     expect(molRule.style['text-valign']).toBe('top');
   });
+
+  it('avoids deprecated Cytoscape "label" width and height values', () => {
+    for (const isDark of [false, true]) {
+      const styles = getContactMapStyles(isDark);
+      for (const rule of styles) {
+        expect(rule.style?.width).not.toBe('label');
+        expect(rule.style?.height).not.toBe('label');
+      }
+    }
+  });
 });

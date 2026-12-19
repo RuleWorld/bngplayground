@@ -1,14 +1,16 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceArea } from 'recharts';
+import React, { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
+import type { ChartZoomDomain } from './charts/ResultsLineChart';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
 import { createSimulationResultsExportDescriptor } from '../services/resultsExport';
 import { getRegisteredModelSource } from '../services/modelSourceRegistry';
+
+const ResultsLineChart = React.lazy(() => import('./charts/ResultsLineChart'));
 
 interface ResultsChartProps {
   results: SimulationResults | null;
@@ -156,38 +158,7 @@ export function reconcileVisibleSeries(visibleSpecies: Set<string>, availableSer
   return null;
 }
 
-type ZoomDomain = {
-  x1: number | 'dataMin';
-  x2: number | 'dataMax';
-  y1: number | 'dataMin';
-  y2: number | 'dataMax';
-}
-
-const CustomLegend = (props: any) => {
-  const { payload, onClick, onHighlight } = props;
-
-  return (
-    <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-2 mt-4 px-4">
-      {payload.map((entry: any, index: number) => (
-        <div
-          key={`item-${index}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => onClick(entry)}
-          onDoubleClick={(e) => {
-            e.preventDefault();
-            if (onHighlight) onHighlight(entry.value);
-          }}
-          title="Double-click to isolate"
-          className={`flex items-center cursor-pointer transition-opacity ${entry.inactive ? 'opacity-50' : 'opacity-100'} hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800 rounded px-1 -ml-1`}
-        >
-          <div style={{ width: 12, height: 12, backgroundColor: entry.color, marginRight: 6, borderRadius: '2px' }} />
-          <span className="text-xs text-slate-700 dark:text-slate-300">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
+type ZoomDomain = ChartZoomDomain;
 
 import { toggleSetMember } from '../services/collections';
 export const ResultsChart: React.FC<ResultsChartProps & {
@@ -236,10 +207,12 @@ export const ResultsChart: React.FC<ResultsChartProps & {
 
   useEffect(() => {
     if (!wrapperRef) return;
-    
-    setDimensions({ 
-      width: wrapperRef.offsetWidth, 
-      height: wrapperRef.offsetHeight 
+
+    const rafId = window.requestAnimationFrame(() => {
+      setDimensions({
+        width: wrapperRef.offsetWidth,
+        height: wrapperRef.offsetHeight,
+      });
     });
 
     const observer = new ResizeObserver(entries => {
@@ -255,17 +228,25 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     });
 
     observer.observe(wrapperRef);
-    return () => observer.disconnect();
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [wrapperRef]);
 
   const hasValidDimensions = dimensions.width > 0 && dimensions.height > 0;
 
   // Reset zoom state when the results object changes to avoid carrying zoom across runs
-  useEffect(() => {
+  const [prevResults, setPrevResults] = useState(results);
+  const [prevDefaultSuffix, setPrevDefaultSuffix] = useState(availableSuffixes[0] || '__default__');
+  const nextDefaultSuffix = availableSuffixes[0] || '__default__';
+  if (results !== prevResults || nextDefaultSuffix !== prevDefaultSuffix) {
+    setPrevResults(results);
+    setPrevDefaultSuffix(nextDefaultSuffix);
     setZoomHistory([]);
     setSelection(null);
-    setSelectedSuffix(availableSuffixes[0] || '__default__');
-  }, [results, availableSuffixes]);
+    setSelectedSuffix(nextDefaultSuffix);
+  }
 
   const [bnglPatternProjections, setBnglPatternProjections] = useState<
     Record<string, { indices: number[]; weights: number[] }>
@@ -410,7 +391,10 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     });
   }, [results, selectedResults, sourceData, sourceSpeciesData, expressions, selectedSuffix, model, bnglPatternProjections]);
 
-  const speciesToPlot = (results?.headers ?? []).filter(h => h !== 'time');
+  const speciesToPlot = useMemo(
+    () => (results?.headers ?? []).filter(h => h !== 'time'),
+    [results?.headers],
+  );
 
   const plotSeriesKeys = useMemo(() => {
     const exprKeys = expressions.map(expr => expr.name);
@@ -428,6 +412,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     if (!chartData || chartData.length === 0) return [];
     const useLogX = xAxisScale === 'log';
     const useLogY = yAxisScale === 'log';
+    if (!useLogX && !useLogY) return chartData;
 
     return chartData
       .filter(point => !useLogX || (typeof point.time === 'number' && point.time > 0))
@@ -452,12 +437,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         return next;
       });
   }, [chartData, plotSeriesKeys, xAxisScale, yAxisScale]);
-
-  const handleLegendClick = (data: any) => {
-    // dataKey is for default legend, value is for custom legend payload
-    const dataKey = data.dataKey || data.value;
-    onVisibleSpeciesChange(toggleSetMember(visibleSpecies, dataKey));
-  };
 
   const handleMouseDown = (e: any) => {
     if (e && e.activeLabel) {
@@ -633,33 +612,15 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   };
 
   const timeKey = xAxisScale === 'log' ? '__time' : 'time';
-
-  // Custom Glassy Tooltip
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-white/95 dark:bg-slate-900/95 p-3 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl backdrop-blur-sm min-w-[160px] text-xs">
-          <div className="text-[10px] font-bold text-slate-400 dark:text-slate-300 uppercase tracking-wider mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">
-            {xAxisLabel}: {typeof label === 'number' ? formatAxisValue(label, 'x') : label}
-          </div>
-          <div className="flex flex-col gap-1.5 max-h-64 overflow-y-auto pr-2 custom-scrollbar">
-            {payload.map((entry: any, idx: number) => (
-              <div key={idx} className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: entry.color }} />
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">{entry.name}</span>
-                </div>
-                <span className="font-mono text-slate-900 dark:text-slate-100">
-                  {typeof entry.value === 'number' ? formatAxisValue(entry.value, 'y') : entry.value}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      );
-    }
-    return null;
-  };
+  const xDomain: readonly [number | 'dataMin', number | 'dataMax'] = currentDomain
+    ? [currentDomain.x1, currentDomain.x2]
+    : (xAxisScale === 'log' ? getTransformedDomain('time') : ['dataMin', 'dataMax']);
+  const yDomain: readonly [number | 'dataMin', number | 'dataMax'] = currentDomain
+    ? [currentDomain.y1, currentDomain.y2]
+    : (yAxisScale === 'log' ? getTransformedDomain('y') : [0, 'dataMax']);
+  const filteredSpecies = speciesToPlot
+    .filter(filterVisibleSpecies)
+    .map((name, colorIndex) => ({ name, colorIndex }));
 
   return (
     <Card className="max-w-full flex flex-col h-auto">
@@ -688,107 +649,38 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         style={{ width: '100%' }}
       >
         {hasValidDimensions ? (
-          <LineChart
-            width={dimensions.width}
-            height={dimensions.height}
-            data={plotData}
-            margin={{ top: 10, right: 20, left: 12, bottom: chartMarginBottom }}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onDoubleClick={handleDoubleClick}
+          <Suspense
+            fallback={
+              <div className="w-full h-full flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+                Loading chart...
+              </div>
+            }
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.15} vertical={false} />
-            <XAxis
-              dataKey={timeKey}
-              label={{ value: xAxisLabel, position: 'bottom', offset: 12, fill: 'currentColor', fontSize: 13, fontWeight: 'bold' }}
-              type="number"
-              scale="linear"
-              domain={currentDomain ? [currentDomain.x1, currentDomain.x2] : (xAxisScale === 'log' ? getTransformedDomain('time') : ['dataMin', 'dataMax'])}
-              allowDataOverflow={true}
-              allowDecimals={true}
-              tickCount={7}
-              tickMargin={6}
-              tick={{ fontSize: 11, fill: 'currentColor' }}
-              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-              tickFormatter={(value) => {
-                if (typeof value !== 'number') return value;
-                return formatAxisValue(value, 'x');
-              }}
+            <ResultsLineChart
+              width={dimensions.width}
+              height={dimensions.height}
+              plotData={plotData}
+              chartMarginBottom={chartMarginBottom}
+              timeKey={timeKey}
+              xAxisLabel={xAxisLabel}
+              yAxisLabel={yAxisLabel}
+              yAxisScale={yAxisScale}
+              xDomain={xDomain}
+              yDomain={yDomain}
+              formatAxisValue={formatAxisValue}
+              filteredSpecies={filteredSpecies}
+              expressions={expressions}
+              visibleSpecies={visibleSpecies}
+              highlightSet={highlightSet}
+              selection={selection}
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onDoubleClick={handleDoubleClick}
             />
-            <YAxis
-              label={{ value: yAxisLabel, angle: -90, position: 'insideLeft', fill: 'currentColor', fontSize: 13, fontWeight: 'bold', offset: 6, style: { textAnchor: 'middle' } }}
-              width={74}
-              scale="linear"
-              domain={currentDomain ? [currentDomain.y1, currentDomain.y2] : (yAxisScale === 'log' ? getTransformedDomain('y') : [0, 'dataMax'])}
-              allowDataOverflow={true}
-              allowDecimals={true}
-              tickCount={6}
-              tick={{ fontSize: 11, fill: 'currentColor' }}
-              tickLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-              axisLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-              tickFormatter={(value) => {
-                if (typeof value !== 'number') return value;
-                return formatAxisValue(value, 'y');
-              }}
-            />
-            <Tooltip content={<CustomTooltip />} />
-
-            {!useExternalLegend && (
-              <Legend
-                onClick={handleLegendClick as any}
-                content={<CustomLegend onHighlight={handleLegendHighlight} />}
-                verticalAlign="bottom"
-              />
-            )}
-
-            {speciesToPlot.filter(filterVisibleSpecies).map((speciesName, i) => (
-              <Line
-                key={speciesName}
-                type='monotone'
-                dataKey={yAxisScale === 'log' ? `__${speciesName}` : speciesName}
-                name={speciesName}
-                stroke={CHART_COLORS[i % CHART_COLORS.length]}
-                strokeWidth={highlightSet.has(speciesName) ? 3 : 1.5}
-                dot={false}
-                hide={!visibleSpecies.has(speciesName)}
-                strokeOpacity={highlightSet.size === 0 || highlightSet.has(speciesName) ? 1 : 0.15}
-                animationDuration={1500}
-                animationEasing="ease-out"
-                isAnimationActive={true}
-              />
-            ))}
-            {/* Expression lines */}
-            {expressions.map((expr) => (
-              <Line
-                key={expr.id}
-                type='monotone'
-                dataKey={yAxisScale === 'log' ? `__${expr.name}` : expr.name}
-                name={expr.name}
-                stroke={expr.color}
-                strokeWidth={highlightSet.has(expr.name) ? 3 : 2}
-                strokeDasharray="5 3"
-                dot={false}
-                hide={!visibleSpecies.has(expr.name)}
-                strokeOpacity={highlightSet.size === 0 || highlightSet.has(expr.name) ? 1 : 0.15}
-                isAnimationActive={true}
-                animationDuration={1500}
-                animationEasing="ease-out"
-              />
-            ))}
-            {selection && (
-              <ReferenceArea
-                x1={selection.x1}
-                x2={selection.x2}
-                strokeOpacity={0.3}
-                fill="#3b82f6"
-                fillOpacity={0.1}
-              />
-            )}
-          </LineChart>
+          </Suspense>
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-slate-400">
+          <div className="w-full h-full flex items-center justify-center text-slate-500 dark:text-slate-400">
             Initializing chart dimensions...
           </div>
         )}
@@ -891,7 +783,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             {((results as SimulationResults & { provenance?: { bng3_commit?: string; abi_version?: number } } | null)?.provenance?.bng3_commit) && (
               <span
-                className="whitespace-nowrap shrink-0 text-[10px] font-mono text-slate-400 dark:text-slate-500 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
+                className="whitespace-nowrap shrink-0 text-[10px] font-mono text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/60"
                 title={`BNG3 commit ${(results as any).provenance.bng3_commit} (ABI v${(results as any).provenance.abi_version ?? '?'})`}
                 data-testid="bng3-provenance-badge"
               >
