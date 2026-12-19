@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import JSZip from 'jszip';
@@ -272,17 +272,199 @@ test.describe('BNG3 Pre-Cutover Browser E2E (dist/ over vite preview HTTP)', () 
     await page.getByRole('button', { name: 'Generate Model' }).click();
     await page.waitForTimeout(500);
 
-    // 9. SBML Import: passing Core BioModel + explicit visible rejection for unsupported BioModels
-    console.log('[E2E] 9. SBML Import');
+    // 9. SBML Import & Atomization: Core BioModels (0005, 0081), comp, multi, events + explicit visible rejection for lossy/fbc
+    console.log('[E2E] 9. SBML Import & Atomization');
     await page.locator('input[data-testid="editor-load-input"]').setInputFiles(`${SBML_FIXTURES}/BIOMD0000000005.xml`);
     await page.getByText('SBML imported successfully!').waitFor({ timeout: 30_000 });
 
-    for (const badBiomd of ['BIOMD0000000081.xml', 'BIOMD0000000956.xml', 'BIOMD0000001046.xml']) {
+    await page.locator('input[data-testid="editor-load-input"]').setInputFiles(`${SBML_FIXTURES}/BIOMD0000000081.xml`);
+    await page.getByText('SBML imported successfully!').waitFor({ timeout: 30_000 });
+    await page.locator('button[aria-label="Parse BNGL code"]').click();
+    await page.waitForTimeout(400);
+    await page.locator('#viz-tab-0').click();
+    await page.locator('button[aria-label="Run simulation"]:not([disabled])').waitFor({ timeout: 30_000 });
+    const acceptLargeModelDialog = (dialog: import('@playwright/test').Dialog) => dialog.accept();
+    page.on('dialog', acceptLargeModelDialog);
+    await page.locator('button[aria-label="Run simulation"]').click();
+    await page.locator('[data-testid="bng3-provenance-badge"]').waitFor({ timeout: 30_000 });
+    page.off('dialog', acceptLargeModelDialog);
+
+    const compSbmlPath = join(tmpDir, 'comp_atomize.xml');
+    writeFileSync(compSbmlPath, `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="comp_main">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <comp:listOfSubmodels><comp:submodel comp:id="sub1" comp:modelRef="submod"/></comp:listOfSubmodels>
+  </model>
+  <comp:listOfModelDefinitions>
+    <comp:modelDefinition id="submod">
+      <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+      <listOfSpecies><species id="Y" compartment="c" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    </comp:modelDefinition>
+  </comp:listOfModelDefinitions>
+</sbml>`);
+    await page.locator('input[data-testid="editor-load-input"]').setInputFiles(compSbmlPath);
+    await page.getByText('SBML imported successfully!').waitFor({ timeout: 30_000 });
+
+    const eventsSbmlPath = join(tmpDir, 'events_atomize.xml');
+    writeFileSync(eventsSbmlPath, `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="events_m">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" constant="false"/></listOfSpecies>
+    <listOfEvents>
+      <event id="ev1">
+        <trigger><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>2</cn></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="X"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>10</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>`);
+    await page.locator('input[data-testid="editor-load-input"]').setInputFiles(eventsSbmlPath);
+    await page.getByText('SBML imported successfully!').waitFor({ timeout: 30_000 });
+
+    // Export multi SBML from TEST_BNGL and re-import via UI upload (atomize=true)
+    await page.locator('input[data-testid="editor-load-input"]').setInputFiles(bnglPath);
+    await page.locator('button[aria-label="Parse BNGL code"]').click();
+    await page.waitForTimeout(300);
+    const multiXml = await page.evaluate(async (src) => {
+      const mod = await import('/bngplayground/bng3/bng3_interchange.mjs');
+      const factory = mod.default || mod;
+      const inst = await factory({ locateFile: (p: string) => p.endsWith('.wasm') ? '/bngplayground/bng3/' + p : p });
+      const ctx = inst._bng_host_open();
+      const enc = new TextEncoder();
+      const dec = new TextDecoder();
+      const req = enc.encode(JSON.stringify({ op: 'bngl_to_export', bngl_source: src, format: 'sbml_multi' }));
+      const rp = inst._bng_host_alloc(req.length);
+      const hp = inst._bng_host_alloc(4);
+      inst.HEAPU8.set(req, rp);
+      inst._bng_host_call(ctx, rp, req.length, hp);
+      const h = inst.HEAPU32[hp >>> 2];
+      inst._bng_host_free(rp);
+      inst._bng_host_free(hp);
+      const sp = inst._bng_host_alloc(4);
+      inst._bng_host_buffer_size(ctx, h, 0, sp);
+      const sz = inst.HEAPU32[sp >>> 2];
+      const dp = inst._bng_host_alloc(sz);
+      inst._bng_host_copy(ctx, h, 0, 0, dp, sz);
+      const json = JSON.parse(dec.decode(inst.HEAPU8.slice(dp, dp + sz)));
+      inst._bng_host_free(dp);
+      inst._bng_host_free(sp);
+      inst._bng_host_release(ctx, h);
+      inst._bng_host_close(ctx);
+      return json.text as string;
+    }, TEST_BNGL);
+    const multiSbmlPath = join(tmpDir, 'multi_atomize.xml');
+    writeFileSync(multiSbmlPath, multiXml);
+    await page.locator('input[data-testid="editor-load-input"]').setInputFiles(multiSbmlPath);
+    await page.getByText('SBML imported successfully!').waitFor({ timeout: 30_000 });
+
+    // Lossy event model (BIOMD0000000956 under allowLossy=false) and fbc model (BIOMD0000001046) reject visibly
+    for (const badBiomd of ['BIOMD0000000956.xml', 'BIOMD0000001046.xml']) {
       await page.locator('input[data-testid="editor-load-input"]').setInputFiles(`${SBML_FIXTURES}/${badBiomd}`);
       await page.getByText(/Import failed:.*bionetgen\.from_sbml\(\)/i).first().waitFor({ timeout: 20_000 });
     }
 
     expect(pageErrors).toEqual([]);
+  });
+
+  test('imports >= 24/25 vendored BioModels in browser WASM (atomize=true) and separates ODE simulation from native-event/DAE models', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+    await page.locator('button[aria-label="Run simulation"]:not([disabled])').waitFor({ timeout: 30_000 });
+
+    const files = readdirSync(SBML_FIXTURES).filter((f) => f.endsWith('.xml')).sort();
+    expect(files.length).toBe(25);
+    const fixtures = files.map((name) => ({
+      name,
+      xml: readFileSync(join(SBML_FIXTURES, name), 'utf8'),
+    }));
+
+    const summary = await page.evaluate(async (items) => {
+      const interMod = await import('/bngplayground/bng3/bng3_interchange.mjs');
+      const interFactory = interMod.default || interMod;
+      const inter = await interFactory({ locateFile: (p: string) => p.endsWith('.wasm') ? '/bngplayground/bng3/' + p : p });
+      const ictx = inter._bng_host_open();
+
+      const finiteMod = await import('/bngplayground/bng3/bng3_finite.mjs');
+      const finiteFactory = finiteMod.default || finiteMod;
+      const finite = await finiteFactory({ locateFile: (p: string) => p.endsWith('.wasm') ? '/bngplayground/bng3/' + p : p });
+      const fctx = finite._bng_host_open();
+
+      const enc = new TextEncoder();
+      const dec = new TextDecoder();
+      const call = (inst: any, ctx: number, reqObj: unknown) => {
+        const req = enc.encode(JSON.stringify(reqObj));
+        const rp = inst._bng_host_alloc(req.length);
+        const hp = inst._bng_host_alloc(4);
+        inst.HEAPU8.set(req, rp);
+        inst._bng_host_call(ctx, rp, req.length, hp);
+        const h = inst.HEAPU32[hp >>> 2];
+        inst._bng_host_free(rp);
+        inst._bng_host_free(hp);
+        const sp = inst._bng_host_alloc(4);
+        inst._bng_host_buffer_size(ctx, h, 0, sp);
+        const sz = inst.HEAPU32[sp >>> 2];
+        const dp = inst._bng_host_alloc(sz);
+        inst._bng_host_copy(ctx, h, 0, 0, dp, sz);
+        const json = JSON.parse(dec.decode(inst.HEAPU8.slice(dp, dp + sz)));
+        inst._bng_host_free(dp);
+        inst._bng_host_free(sp);
+        inst._bng_host_release(ctx, h);
+        return json;
+      };
+
+      const imported: string[] = [];
+      const rejected: Array<{ name: string; code: string }> = [];
+      const odeSimulated: string[] = [];
+      const odeSkippedNativeEventsOrDae: string[] = [];
+
+      for (const item of items) {
+        const res = call(inter, ictx, {
+          op: 'sbml_to_bngl',
+          sbml_xml: item.xml,
+          options: { atomize: true, allow_lossy: true, source_name: item.name },
+        });
+        if (!res.ok) {
+          rejected.push({ name: item.name, code: res.error?.code || res.status });
+          continue;
+        }
+        imported.push(item.name);
+
+        if (res.bngl_source.includes('begin bng3_events')) {
+          odeSkippedNativeEventsOrDae.push(item.name);
+          continue;
+        }
+        const opened = call(finite, fctx, {
+          op: 'session_open',
+          bngl_source: res.bngl_source,
+          source_name: item.name,
+        });
+        if (!opened.ok) {
+          odeSkippedNativeEventsOrDae.push(item.name);
+          continue;
+        }
+        const sim = call(finite, fctx, {
+          op: 'session_run_actions',
+          session_handle: opened.session_handle,
+          mode: 'one_phase',
+          phase_options: { method: 'ode', t_end: 1, n_steps: 5 },
+        });
+        finite._bng_host_release(fctx, opened.session_handle);
+        if (sim.ok) {
+          odeSimulated.push(item.name);
+        }
+      }
+
+      inter._bng_host_close(ictx);
+      finite._bng_host_close(fctx);
+      return { imported, rejected, odeSimulated, odeSkippedNativeEventsOrDae };
+    }, fixtures);
+
+    expect(summary.imported.length).toBeGreaterThanOrEqual(24);
+    expect(summary.rejected).toEqual([{ name: 'BIOMD0000001046.xml', code: 'UNSUPPORTED_SBML_PACKAGE' }]);
+    expect(summary.odeSimulated.length).toBeGreaterThanOrEqual(19);
   });
 
   test('fails loudly with WASM_MANIFEST_MISMATCH on tampered cached bng3_finite.wasm over HTTP and recovers from worker cancellation', async ({ browser }) => {

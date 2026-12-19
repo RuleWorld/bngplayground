@@ -1471,6 +1471,13 @@ export async function sbmlToBnglWithBng3(
     atomize?: boolean;
     sourceName?: string;
     bng2Dialect?: boolean;
+    allowLossy?: boolean;
+    useId?: boolean;
+    annotation?: boolean;
+    tEnd?: number;
+    nSteps?: number;
+    actions?: string;
+    replaceLocParams?: boolean;
   },
   loadOptions?: Bng3LoadOptions,
 ): Promise<Bng3SbmlImportResult> {
@@ -1479,6 +1486,13 @@ export async function sbmlToBnglWithBng3(
     ...(params.atomize !== undefined ? { atomize: params.atomize } : {}),
     ...(params.sourceName ? { source_name: params.sourceName } : {}),
     ...(params.bng2Dialect !== undefined ? { bng2_dialect: params.bng2Dialect } : {}),
+    ...(params.allowLossy !== undefined ? { allow_lossy: params.allowLossy } : {}),
+    ...(params.useId !== undefined ? { use_id: params.useId } : {}),
+    ...(params.annotation !== undefined ? { annotation: params.annotation } : {}),
+    ...(params.tEnd !== undefined ? { t_end: params.tEnd } : {}),
+    ...(params.nSteps !== undefined ? { n_steps: params.nSteps } : {}),
+    ...(params.actions !== undefined ? { actions: params.actions } : {}),
+    ...(params.replaceLocParams !== undefined ? { replace_loc_params: params.replaceLocParams } : {}),
   };
   const { response, buffers } = client.sbmlToBngl({
     sbml_xml: params.sbmlXml,

@@ -48,6 +48,9 @@ const UNSUPPORTED_FBC_SBML = `<?xml version="1.0" encoding="UTF-8"?>
     <listOfSpecies>
       <species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
     </listOfSpecies>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+    </fbc:listOfObjectives>
   </model>
 </sbml>`;
 

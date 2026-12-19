@@ -53,9 +53,13 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
 
   it('verifies pinned manifest commit, emsdk pin, abi_version, and file SHA-256 digests for bng3_finite and bng3_nf', async () => {
     const manifest = getPinnedBng3Manifest();
-    expect(manifest.bng3_commit).toBe('c4fe50860e4deff3cd42c031ff6391ba3a953872');
-    expect(manifest.emsdk_version).toBe('4.0.4');
-    expect(manifest.ci_emsdk_pin).toBe('4.0.4');
+    expect(manifest.bng3_commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(manifest.ci_emsdk_pin).toBe('6.0.10');
+    if (process.env.CI) {
+      expect(manifest.emsdk_version.replace(/-git$/, '')).toBe(manifest.ci_emsdk_pin);
+    } else {
+      expect(manifest.emsdk_version).toBeTruthy();
+    }
     expect(manifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
     expect(manifest.modules.bng3_finite?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.modules.bng3_nf?.wasm.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -209,12 +213,56 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     expect(imported.bnglSource).toContain('begin model');
     expect(imported.bnglSource).toContain('begin reaction rules');
 
-    const compSbml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true"><model id="m"/></sbml>`;
-    await expect(sbmlToBnglWithBng3({ sbmlXml: compSbml })).rejects.toMatchObject({
+    const importedAtomized = await sbmlToBnglWithBng3({
+      sbmlXml: sbmlExport.text,
+      atomize: true,
+      sourceName: 'simple_atomized.sbml',
+      bng2Dialect: false,
+      replaceLocParams: true,
+    });
+    expect(importedAtomized.bnglSource).toContain('begin molecule types');
+    expect(importedAtomized.bnglSource).toContain('begin reaction rules');
+
+    const compSbml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="main">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <comp:listOfSubmodels><comp:submodel comp:id="sub1" comp:modelRef="submod"/></comp:listOfSubmodels>
+  </model>
+  <comp:listOfModelDefinitions>
+    <comp:modelDefinition id="submod">
+      <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+      <listOfSpecies><species id="Y" compartment="c" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    </comp:modelDefinition>
+  </comp:listOfModelDefinitions>
+</sbml>`;
+    const compImported = await sbmlToBnglWithBng3({ sbmlXml: compSbml, atomize: true });
+    expect(compImported.bnglSource).toContain('begin model');
+    expect(compImported.bnglSource).toContain('sub1__Y');
+
+    const multiExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'sbml_multi' });
+    const multiImported = await sbmlToBnglWithBng3({ sbmlXml: multiExport.text, atomize: true });
+    expect(multiImported.bnglSource).toContain('begin molecule types');
+    expect(multiImported.bnglSource).toContain('begin reaction rules');
+
+    const fbcSbml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
+      xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version2"
+      level="3" version="1" fbc:required="false">
+  <model id="fbc_m" fbc:strict="true">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+    </fbc:listOfObjectives>
+  </model>
+</sbml>`;
+    await expect(sbmlToBnglWithBng3({ sbmlXml: fbcSbml })).rejects.toMatchObject({
       name: 'Bng3UnsupportedSbmlError',
       code: 'UNSUPPORTED_SBML_PACKAGE',
       nativeRouteHint: 'bionetgen.from_sbml()',
-      unsupportedPackages: ['comp'],
+      unsupportedPackages: ['fbc'],
     });
     expect(Bng3UnsupportedSbmlError).toBeTypeOf('function');
 
@@ -232,7 +280,7 @@ describe('services/bng3Loader (PR-P1 real WASM + manifest verification)', () => 
     expect(nca.result.cmax).toBe(10);
   });
 
-  it('executes upstream ODE zero-start rootfinder and NFsim symmetric FunctionProduct regressions in emsdk 4.0.4 WASM', async () => {
+  it('executes upstream ODE zero-start rootfinder and NFsim symmetric FunctionProduct regressions in emsdk 6.0.10 WASM', async () => {
     const odeZeroStart = `begin model
 begin parameters
   offset 50

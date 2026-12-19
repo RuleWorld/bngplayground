@@ -31,8 +31,6 @@
     "test:share-link": "node scripts/playwright_share_link_test.mjs",
     "test:tool-init": "node scripts/tool_init_safety_check.mjs",
     "type-check": "tsc --noEmit",
-    "test:mcp-conformance": "node scripts/run-mcp-conformance.mjs",
-    "test:mcp-inspector": "node scripts/mcp-inspector-smoke.mjs",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -61,8 +59,6 @@
     "@eslint/compat": "^2.1.0",
     "@eslint/js": "^10.0.1",
     "@google/jules-sdk": "0.2.0",
-    "@modelcontextprotocol/client": "2.3.1",
-    "@modelcontextprotocol/conformance": "0.2.0-alpha.12",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4.2.2",
     "@testing-library/dom": "^10.4.2",
@@ -74,7 +70,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
-    "@vitejs/plugin-react": "^6.1.2",
+    "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
     "@xmldom/xmldom": "^0.9.12",
     "assert": "^2.1.0",

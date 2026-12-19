@@ -79,9 +79,8 @@ Tests that require native binaries are automatically skipped when binaries are n
 
 ### WASM (BNG3 Direct Engine)
 
-BNG Playground v2 uses upstream **BNG3 WASM** modules (`bng3_finite`, `bng3_nf`, `bng3_interchange`) as its sole scientific engine for both the web app and `@bngplayground/mcp-server`:
+BNG Playground v2 uses upstream **BNG3 WASM** modules (`bng3_finite`, `bng3_nf`, `bng3_interchange`) as its sole scientific engine:
 - Browser WASM bundle: `public/bng3/`
-- Standalone MCP WASM bundle: `packages/mcp-server/wasm/`
 - Provenance manifest: `src/config/bng3-wasm-manifest.json` (verified at runtime against `hello().bng3_commit`)
 - Loader & Host ABI v1 bridge: `services/bng3Loader.ts`
 - Dist verification guard (ensures zero legacy engine/WASM artifacts): `npm run build:verify`
@@ -191,7 +190,7 @@ BNG Playground v2 uses upstream **BNG3 WASM** modules (`bng3_finite`, `bng3_nf`,
 
 ## Repository Structure
 
-The codebase uses a **monorepo structure** powered by upstream **BNG3 WASM** (`public/bng3/` and `packages/mcp-server/wasm/`):
+The codebase uses a **monorepo structure** powered by upstream **BNG3 WASM** (`public/bng3/`):
 
 **Root Directory (app-level code):**
 - `App.tsx`, `index.tsx` - Application entry point
@@ -199,9 +198,6 @@ The codebase uses a **monorepo structure** powered by upstream **BNG3 WASM** (`p
 - `components/` - React components (UI layer, including IDE workspace navigator in `components/workspace/`)
 - `services/` - BNG3 WASM bridge (`services/bng3Loader.ts`), Web Worker orchestration (`services/bnglWorker.ts`, `services/bnglService.ts`), analysis orchestrators, and workspace providers
 - `public/` - Static assets, model embeddings, and BNG3 WASM modules (`public/bng3/`)
-
-**packages/mcp-server/ (MCP tool handlers):**
-- Standalone `@bngplayground/mcp-server` (`v2.0.0`) calling BNG3 WASM directly via `services/bng3Loader.ts` with bundled RuleHub catalog and 5 MCP Apps.
 
 **packages/rulehub/ (RuleHub catalog):**
 - Manifest, model loading, and search utilities for RuleHub models.
@@ -218,9 +214,6 @@ ruleworld-bngplayground/
 ├── components/                      # React UI components
 ├── services/                        # BNG3 WASM loader, Worker wrappers, analysis orchestrators, workspace
 ├── packages/
-│   ├── mcp-server/
-│   │   ├── src/                     # MCP server tool handlers (v2.0.0)
-│   │   └── wasm/                    # Bundled BNG3 WASM modules for standalone npm install
 │   └── rulehub/
 │       └── src/                     # RuleHub manifest, model loading, and search
 ├── src/                             # App hooks, config, constants, and browser helpers
@@ -258,12 +251,10 @@ The following are gitignored and should be considered temporary/debug:
 ## Autonomous Agent Conventions
 
 - **Test scope by blast radius:** structural changes validate with `npm run test:fast`; BNG3/simulation/interchange changes validate with `npm run test:full:safe` and Playwright browser smoke (`npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`).
-- **Engine/MCP parity:** `packages/mcp-server` handlers must call BNG3 WASM / `services/` orchestrators, never reimplement engine logic inline.
-- **Upstream engine parity:** BNG2/NFsim mathematical parity and C++ engine performance are owned by `RuleWorld/BNG3` CI.
+- **Upstream engine & MCP server:** BNG2/NFsim mathematical parity, C++ engine performance, and the native Python MCP server (`bionetgen mcp`) are owned by `RuleWorld/BNG3`.
 
 ## Important Paths
 - Entry point: `App.tsx` (root)
 - BNG3 WASM bridge & manifest: `services/bng3Loader.ts`, `src/config/bng3-wasm-manifest.json`
 - Worker services: `services/bnglService.ts`, `services/bnglWorker.ts`, `services/parseBNGL.ts`
 - Build config: `vite.config.ts` (root)
-- MCP server package: `packages/mcp-server/`

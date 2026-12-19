@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseBNGL } from '../services/parseBNGL';
 import { writeBNGL } from '../services/bngl/BNGLWriter';
-import { runFiniteActionsWithBng3 } from '../services/bng3Loader';
-import { handleExportSbml } from '../packages/mcp-server/src/handlers/exportSbml';
+import { bnglToExportWithBng3, runFiniteActionsWithBng3 } from '../services/bng3Loader';
 
 const build = ({
   params = 'k 1',
@@ -63,7 +62,7 @@ describe('SBML and BNGL serialization correctness (audit findings 16-19)', () =>
       rule: '@c:A() -> @d:B() k',
       obs: 'Molecules nA @c:A()\n Molecules nB @d:B()',
     });
-    const compXml = (await handleExportSbml({ code: compartments, annotate: false })).structuredContent?.xml as string;
+    const compXml = (await bnglToExportWithBng3({ bnglSource: compartments, format: 'sbml', options: { networks_export: true } })).text;
     expect(compXml).toMatch(/<species\b[^>]*name="A\(\)"[^>]*compartment="c"[^>]*initialAmount="10"[^>]*hasOnlySubstanceUnits="true"/);
     expect(compXml).toMatch(/<species\b[^>]*name="B\(\)"[^>]*compartment="d"[^>]*initialAmount="20"[^>]*hasOnlySubstanceUnits="true"/);
 
@@ -71,7 +70,7 @@ describe('SBML and BNGL serialization correctness (audit findings 16-19)', () =>
       seeds: '$A() 10',
       rule: 'A() -> B() k\n B() -> 0 k',
     });
-    const resXml = (await handleExportSbml({ code: reservoir, annotate: false })).structuredContent?.xml as string;
+    const resXml = (await bnglToExportWithBng3({ bnglSource: reservoir, format: 'sbml', options: { networks_export: true } })).text;
     expect(resXml).toMatch(/<species\b[^>]*name="A\(\)"[^>]*constant="true"/);
     expect(resXml).toMatch(/<species\b[^>]*name="A\(\)"[^>]*boundaryCondition="true"/);
     expect(resXml).toMatch(/<species\b[^>]*name="B\(\)"[^>]*constant="false"/);
@@ -85,7 +84,7 @@ describe('SBML and BNGL serialization correctness (audit findings 16-19)', () =>
       rule: 'A(x~u) -> A_x(u) k',
       obs: 'Molecules nA A(x~u)\n Molecules nB A_x(u)',
     });
-    const xml = (await handleExportSbml({ code: aliases, annotate: false })).structuredContent?.xml as string;
+    const xml = (await bnglToExportWithBng3({ bnglSource: aliases, format: 'sbml', options: { networks_export: true } })).text;
     const speciesIdMatches = Array.from(xml.matchAll(/<species\b[^>]*\bid="([^"]+)"/g)).map((m) => m[1]);
     expect(speciesIdMatches).toHaveLength(2);
     expect(new Set(speciesIdMatches).size).toBe(2);
@@ -104,7 +103,7 @@ describe('SBML and BNGL serialization correctness (audit findings 16-19)', () =>
       obs: 'Molecules nA A()',
       rule: '0 -> A() 110/(1+nA)\n A() -> 0 k',
     });
-    const xml = (await handleExportSbml({ code: feedback, annotate: false })).structuredContent?.xml as string;
+    const xml = (await bnglToExportWithBng3({ bnglSource: feedback, format: 'sbml', options: { networks_export: true } })).text;
     expect(xml).toMatch(/<parameter\b[^>]*id="nA"[^>]*constant="false"/);
     expect(xml).toMatch(/<assignmentRule\b[^>]*variable="nA"/);
 

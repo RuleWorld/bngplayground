@@ -708,25 +708,41 @@ class BnglService {
 
   public atomize(
     sbmlCode: string,
-    requestOptions?: RequestOptions & { atomize?: boolean; sourceName?: string },
+    requestOptions?: RequestOptions & {
+      atomize?: boolean;
+      sourceName?: string;
+      bng2Dialect?: boolean;
+      allowLossy?: boolean;
+      useId?: boolean;
+      annotation?: boolean;
+      tEnd?: number;
+      nSteps?: number;
+      actions?: string;
+      replaceLocParams?: boolean;
+    },
   ): Promise<import('../types').AtomizerResult & {
     code?: string;
     unsupportedPackages?: string[];
     nativeRouteHint?: string;
   }> {
-    const payload =
-      requestOptions?.atomize !== undefined || requestOptions?.sourceName
-        ? {
-            sbmlXml: sbmlCode,
-            ...(requestOptions.atomize !== undefined ? { atomize: requestOptions.atomize } : {}),
-            ...(requestOptions.sourceName ? { sourceName: requestOptions.sourceName } : {}),
-          }
-        : sbmlCode;
+    const payload: import('../types').AtomizeWorkerPayload = {
+      sbmlXml: sbmlCode,
+      atomize: requestOptions?.atomize ?? true,
+      ...(requestOptions?.sourceName ? { sourceName: requestOptions.sourceName } : {}),
+      ...(requestOptions?.bng2Dialect !== undefined ? { bng2Dialect: requestOptions.bng2Dialect } : {}),
+      ...(requestOptions?.allowLossy !== undefined ? { allowLossy: requestOptions.allowLossy } : {}),
+      ...(requestOptions?.useId !== undefined ? { useId: requestOptions.useId } : {}),
+      ...(requestOptions?.annotation !== undefined ? { annotation: requestOptions.annotation } : {}),
+      ...(requestOptions?.tEnd !== undefined ? { tEnd: requestOptions.tEnd } : {}),
+      ...(requestOptions?.nSteps !== undefined ? { nSteps: requestOptions.nSteps } : {}),
+      ...(requestOptions?.actions !== undefined ? { actions: requestOptions.actions } : {}),
+      ...(requestOptions?.replaceLocParams !== undefined ? { replaceLocParams: requestOptions.replaceLocParams } : {}),
+    };
     return this.postMessage<import('../types').AtomizerResult & {
       code?: string;
       unsupportedPackages?: string[];
       nativeRouteHint?: string;
-    }>('atomize', payload as string, {
+    }>('atomize', payload, {
       ...requestOptions,
       description: requestOptions?.description ?? 'Atomize SBML',
     });
