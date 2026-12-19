@@ -89,7 +89,8 @@ export const CompactRuleVisualization = React.memo<CompactRuleVisualizationProps
     <button
       type="button"
       onClick={handleClick}
-      aria-label={`Select rule ${displayName}`}
+      aria-pressed={isSelected}
+      title={`Select rule ${displayName}`}
       className={`${baseClasses} ${selectedClasses}`}
     >
       <div className="mb-3 flex items-center justify-between gap-4">
