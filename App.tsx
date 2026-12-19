@@ -20,6 +20,7 @@ import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
+import { importSbmlFile } from './src/utils/sbmlImport';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -1098,6 +1099,7 @@ function App() {
 
     clearModelFromUrl();
     setCode(newCode);
+    codeRef.current = newCode;
     setModel(null);
     setResults(null);
     setCompletedModelSource(null);
@@ -1119,49 +1121,19 @@ function App() {
   };
 
   const handleImportSBML = async (file: File) => {
-    setStatus({ type: 'info', message: 'Importing SBML...' });
-    try {
-      const startedAt = performance.now();
-      const text = await file.text();
-      console.log(
-        `[App][SBML Import] file=${file.name} bytes=${file.size} chars=${text.length} timeoutMs=${SBML_IMPORT_TIMEOUT_MS}`
-      );
-      const result = await bnglService.atomize(text, {
-        timeoutMs: SBML_IMPORT_TIMEOUT_MS,
-        description: `SBML import (${file.name})`,
-        sourceName: file.name,
-        atomize: true,
-      });
-      if (result.success && result.bngl) {
-        handleCodeChange(result.bngl);
-        // Use the incoming file name (e.g., BIOMD0000000123.xml) as the loaded model title
-        try {
-          setLoadedModelName(file.name.replace(/\.[^.]+$/, ''));
-        } catch (e) {
-          // ignore failures in name parsing
-        }
-        console.log(`[App][SBML Import] success in ${Math.round(performance.now() - startedAt)} ms`);
-        setStatus({ type: 'success', message: 'SBML imported successfully!' });
-      } else {
-        const pkgs = result.unsupportedPackages?.length
-          ? ` Unsupported SBML packages: ${result.unsupportedPackages.join(', ')}.`
-          : '';
-        const hint = result.nativeRouteHint
-          ? ` Use native Python: ${result.nativeRouteHint}`
-          : '';
-        const detail = `${result.error || 'Unknown error'}${pkgs}${hint}`;
-        setStatus({ type: 'error', message: `Import failed: ${detail}` });
-        throw new Error(detail);
-      }
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      const timedOut = (e as { name?: string } | null)?.name === 'TimeoutError' || /timed out/i.test(message);
-      if (timedOut) {
-        bnglService.restart();
-      }
-      setStatus({ type: 'error', message: `Import failed: ${message}` });
-      console.error('SBML Import error:', e);
-    }
+    await importSbmlFile(file, {
+      atomize: (sbmlXml, opts) => bnglService.atomize(sbmlXml, opts),
+      onCodeLoaded: (bngl) => handleCodeChange(bngl),
+      onModelMetadata: (name) => {
+        setLoadedModelName(name);
+        setLoadedModelId(null);
+        loadedModelKeyRef.current = getVersionHistoryKey(name, null);
+      },
+      onParse: (bngl) => handleParse(bngl),
+      onStatus: (nextStatus) => setStatus(nextStatus),
+      onTimeoutRestart: () => bnglService.restart(),
+      timeoutMs: SBML_IMPORT_TIMEOUT_MS,
+    });
   };
 
   // Note: When importing from BioModels, the file name is set to the BioModels
