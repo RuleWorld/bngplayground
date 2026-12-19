@@ -354,14 +354,6 @@ const touchCachedModel = (modelId: number) => {
   cachedModels.set(modelId, m);
 };
 
-const touchExpandedCachedModel = (modelId: number): BNGLModel | undefined => {
-  const model = expandedCachedModels.get(modelId);
-  if (!model) return undefined;
-  expandedCachedModels.delete(modelId);
-  expandedCachedModels.set(modelId, model);
-  return model;
-};
-
 const cacheExpandedModel = (modelId: number, model: BNGLModel): void => {
   expandedCachedModels.delete(modelId);
   expandedCachedModels.set(modelId, model);
@@ -525,23 +517,6 @@ const safePostMessage = (msg: any) => {
   if (typeof ctx !== 'undefined' && ctx.postMessage) {
     ctx.postMessage(msg);
   }
-};
-
-const forwardWorkerNotification = (jobId: number, msg: Record<string, unknown>) => {
-  const type = typeof msg.type === 'string' ? msg.type : undefined;
-
-  if ((type === 'progress' || type === 'warning') && msg.payload === undefined) {
-    const { id: _id, type: _type, ...payload } = msg;
-    safePostMessage({ id: jobId, type, payload });
-    return;
-  }
-
-  if (msg.id === undefined) {
-    safePostMessage({ ...msg, id: jobId });
-    return;
-  }
-
-  safePostMessage(msg);
 };
 
 if (typeof ctx.addEventListener === 'function') {
@@ -768,7 +743,6 @@ if (typeof ctx.addEventListener === 'function') {
           let model: BNGLModel | undefined;
           let options: SimulationOptions | undefined;
           let cachedModelId: number | undefined;
-          let cachedSourceModel: BNGLModel | undefined;
           let hasParameterOverrides = false;
           let parameterOverrides: Record<string, number> | undefined;
 
@@ -780,7 +754,6 @@ if (typeof ctx.addEventListener === 'function') {
             if (!cached) throw new Error('Cached model not found in worker');
             touchCachedModel(p.modelId);
             cachedModelId = p.modelId;
-            cachedSourceModel = cached;
             options = p.options;
             parameterOverrides = p.parameterOverrides;
             hasParameterOverrides = !!p.parameterOverrides && Object.keys(p.parameterOverrides).length > 0;
@@ -1584,19 +1557,24 @@ if (typeof ctx.addEventListener === 'function') {
           },
         });
         const nNodes = analysisPayload.nodeLabels.length;
-        const inDegree = new Array<number>(nNodes).fill(0);
-        const outDegree = new Array<number>(nNodes).fill(0);
-        const degree = new Array<number>(nNodes).fill(0);
+        const inDegreeMap = new Map<number, number>();
+        const outDegreeMap = new Map<number, number>();
+        const degreeMap = new Map<number, number>();
         for (const edge of analysisPayload.edges) {
-          if (edge.from >= 0 && edge.from < nNodes && edge.to >= 0 && edge.to < nNodes) {
-            outDegree[edge.from]++;
-            inDegree[edge.to]++;
-            degree[edge.from]++;
-            if (!analysisPayload.directed || edge.from !== edge.to) {
-              degree[edge.to]++;
+          const from = Number(edge.from);
+          const to = Number(edge.to);
+          if (Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from < nNodes && to >= 0 && to < nNodes) {
+            outDegreeMap.set(from, (outDegreeMap.get(from) ?? 0) + 1);
+            inDegreeMap.set(to, (inDegreeMap.get(to) ?? 0) + 1);
+            degreeMap.set(from, (degreeMap.get(from) ?? 0) + 1);
+            if (!analysisPayload.directed || from !== to) {
+              degreeMap.set(to, (degreeMap.get(to) ?? 0) + 1);
             }
           }
         }
+        const inDegree = Array.from({ length: nNodes }, (_, i) => inDegreeMap.get(i) ?? 0);
+        const outDegree = Array.from({ length: nNodes }, (_, i) => outDegreeMap.get(i) ?? 0);
+        const degree = Array.from({ length: nNodes }, (_, i) => degreeMap.get(i) ?? 0);
         const numConnected = Number(bng3Metrics.numConnectedComponents ?? 1);
         const result: import('../types').IgraphAnalysisResult = {
           nodeCount: Number(bng3Metrics.numNodes ?? nNodes),
