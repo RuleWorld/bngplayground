@@ -10,7 +10,7 @@ import { bnglService } from './services/bnglService';
 import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
 import { getPinnedBng3Manifest } from './services/bng3Loader';
 import { exportToNetWithBng3 } from './services/exportNet';
-import { exportToSedMLWithBng3 } from './services/exportSedML';
+import { exportToSedMLWithBng3, normalizeSedMLMethod } from './services/exportSedML';
 import { exportToOMEXWithBng3 } from './services/exportOMEX';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
@@ -112,6 +112,7 @@ function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [isModalSimulating, setIsModalSimulating] = useState(false);
   const [currentMethod, setCurrentMethod] = useState<'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim'>('ode');
+  const [selectedSimMethod, setSelectedSimMethod] = useState<'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf'>('default');
   const [generationProgress, setGenerationProgress] = useState<string>('');
   const [progressStats, setProgressStats] = useState<{ species: number; reactions: number; iteration: number }>({ species: 0, reactions: 0, iteration: 0 });
   const [simulationProgress, setSimulationProgress] = useState<number | undefined>(0);
@@ -297,6 +298,20 @@ function App() {
     // prefer the override if it's a string, otherwise use latest state value.
     // this handles cases where it's used as an onClick handler (receiving an event).
     const source = (typeof codeOverride === 'string') ? codeOverride : codeRef.current;
+    if (!source.trim()) {
+      setModel(null);
+      setValidationWarnings([]);
+      setEditorMarkers([]);
+      lastParsedCodeRef.current = '';
+      setStatus({
+        type: 'warning',
+        message: 'Editor is empty. Enter a BNGL model or click Models to load an example.',
+      });
+      if (parseAbortRef.current === controller) {
+        parseAbortRef.current = null;
+      }
+      return null;
+    }
     try {
       const parsedModel = await bnglService.parse(source, {
         signal: controller.signal,
@@ -357,13 +372,17 @@ function App() {
     // Auto-parse on run when no parsed model exists or editor code has changed.
     if (!modelOverride) {
       const currentCode = normalizeCode(codeRef.current);
+      if (!currentCode) {
+        setStatus({
+          type: 'warning',
+          message: 'Editor is empty. Enter a BNGL model or click Models to load an example.',
+        });
+        return;
+      }
+
       const needsParse = !targetModel || currentCode !== lastParsedCodeRef.current;
 
       if (needsParse) {
-        if (!currentCode) {
-          setStatus({ type: 'warning', message: 'Please enter a model before simulating.' });
-          return;
-        }
         const parsedModel = await handleParse(codeRef.current);
         if (!parsedModel) return;
         targetModel = parsedModel;
@@ -1240,13 +1259,15 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SED-ML...' });
     try {
+      const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
+      const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const xml = await exportToSedMLWithBng3(
         code,
         {
           modelName: loadedModelName || 'model',
-          t_end: simOptions?.t_end || 100,
-          n_steps: simOptions?.n_steps || 100,
-          method: (simOptions?.method as string) || 'ode',
+          t_end: simOptions?.t_end ?? modelDefaults.t_end ?? 100,
+          n_steps: simOptions?.n_steps ?? modelDefaults.n_steps ?? 100,
+          method: exportMethod,
         },
         preparedParameterOverridesRef.current,
       );
@@ -1259,7 +1280,8 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'SED-ML export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export SED-ML.' });
+      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
+      setStatus({ type: 'error', message: `Failed to export SED-ML.${detail}` });
       console.warn('SED-ML export failed', e);
     }
   };
@@ -1271,14 +1293,16 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating OMEX archive...' });
     try {
+      const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
+      const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const data = await exportToOMEXWithBng3(
         code,
         {
           modelName: loadedModelName || 'model',
           simulationOptions: {
-            t_end: simOptions?.t_end || 100,
-            n_steps: simOptions?.n_steps || 100,
-            method: (simOptions?.method as string) || 'ode',
+            t_end: simOptions?.t_end ?? modelDefaults.t_end ?? 100,
+            n_steps: simOptions?.n_steps ?? modelDefaults.n_steps ?? 100,
+            method: exportMethod,
           },
         },
         preparedParameterOverridesRef.current,
@@ -1293,7 +1317,8 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'OMEX export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export OMEX.' });
+      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
+      setStatus({ type: 'error', message: `Failed to export OMEX.${detail}` });
       console.warn('OMEX export failed', e);
     }
   };
@@ -1439,6 +1464,7 @@ function App() {
                       onExportSBML={handleExportSBML}
                       onExportSedML={handleExportSedML}
                       onExportOMEX={handleExportOMEX}
+                      onSimulationMethodChange={setSelectedSimMethod}
                       onExportBNGL={handleExportBNGL}
                        onExportNET={handleExportNET}
                        onExportODE={handleExportODE}

@@ -97,6 +97,7 @@ interface EditorPanelProps {
   onExportSBML?: () => void;
   onExportSedML?: () => void;
   onExportOMEX?: () => void;
+  onSimulationMethodChange?: (method: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf') => void;
   onExportBNGL?: () => void;
   onExportNET?: () => void;
   onExportODE?: () => void;
@@ -138,6 +139,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   onExportSBML,
   onExportSedML,
   onExportOMEX,
+  onSimulationMethodChange,
   onExportBNGL,
   onExportNET,
   onExportODE,
@@ -468,6 +470,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               isSimulating={isSimulating}
               modelExists={modelExists}
               model={model}
+              onMethodChange={onSimulationMethodChange}
             />
           </div>
         </div>

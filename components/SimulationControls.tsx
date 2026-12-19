@@ -38,6 +38,30 @@ export function resolveSimulationControlDefaults(
   };
 }
 
+export function validateSimulationControlOptions(
+  raw: { tEnd: string; nSteps: string }
+): { tEndError: string | null; nStepsError: string | null; isValid: boolean } {
+  const trimmedTEnd = raw.tEnd.trim();
+  const parsedTEnd = Number(trimmedTEnd);
+  const tEndError =
+    trimmedTEnd === '' || !Number.isFinite(parsedTEnd) || parsedTEnd <= 0
+      ? 'Enter an end time greater than 0 (e.g. 100).'
+      : null;
+
+  const trimmedSteps = raw.nSteps.trim();
+  const parsedNSteps = Number(trimmedSteps);
+  const nStepsError =
+    trimmedSteps === '' || !Number.isFinite(parsedNSteps) || !Number.isInteger(parsedNSteps) || parsedNSteps < 1
+      ? 'Enter a whole number of steps (at least 1).'
+      : null;
+
+  return {
+    tEndError,
+    nStepsError,
+    isValid: tEndError === null && nStepsError === null,
+  };
+}
+
 export function sanitizeSimulationControlOptions(
   raw: { tEnd: string; nSteps: string },
   fallback: { t_end: number; n_steps: number }
@@ -180,7 +204,14 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     };
   }, [showOptions]);
 
+  const validation = validateSimulationControlOptions({ tEnd, nSteps });
+
   const handleRun = () => {
+    if (!validation.isValid) {
+      setShowOptions(true);
+      return;
+    }
+
     const fallbackOptions = model ? getSimulationOptionsFromParsedModel(model, method) : { method, t_end: 100, n_steps: 100 } as SimulationOptions;
     const sanitized = sanitizeSimulationControlOptions({ tEnd, nSteps }, fallbackOptions);
 
@@ -269,17 +300,25 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         </span>
         <button
           onClick={() => setShowOptions(!showOptions)}
-          title="Configure simulation options"
+          title={validation.isValid ? 'Configure simulation options' : 'Simulation options contain invalid values'}
           aria-label="Configure simulation options"
           aria-expanded={showOptions}
           aria-haspopup="dialog"
           aria-controls="simulation-options-popover"
-          className="flex items-center gap-1 px-3 py-2 text-sm text-slate-700 dark:text-slate-300
-                     hover:text-slate-900 dark:hover:text-slate-100
-                     hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-700 rounded border border-transparent hover:border-slate-200 dark:border-slate-700 dark:hover:border-slate-600 transition-all"
+          className={`flex items-center gap-1 px-3 py-2 text-sm hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-700 rounded border transition-all ${
+            validation.isValid
+              ? 'text-slate-700 dark:text-slate-300 border-transparent hover:border-slate-200 dark:border-slate-700 dark:hover:border-slate-600'
+              : 'text-red-700 dark:text-red-300 border-red-400 dark:border-red-500 bg-red-50/70 dark:bg-red-950/30'
+          }`}
         >
           <SettingsIcon className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="font-medium">Options</span>
+          {!validation.isValid && (
+            <span
+              className="inline-block w-2 h-2 rounded-full bg-red-500"
+              aria-hidden="true"
+            />
+          )}
           <ChevronDownIcon className={`w-3 h-3 transition-transform ${showOptions ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
 
@@ -334,22 +373,48 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 <input
                   id="sim-tend"
                   type="number"
+                  min="0"
+                  step="any"
                   inputMode="decimal"
                   value={tEnd}
+                  aria-invalid={Boolean(validation.tEndError)}
+                  aria-describedby={validation.tEndError ? 'sim-tend-error' : undefined}
                   onChange={e => setTEnd(e.target.value)}
-                  className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${
+                    validation.tEndError
+                      ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+                      : 'border-slate-300 dark:border-slate-600'
+                  }`}
                 />
+                {validation.tEndError && (
+                  <p id="sim-tend-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                    {validation.tEndError}
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="sim-steps" className="text-xs text-slate-600 dark:text-slate-400 mb-1 block">Steps</label>
                 <input
                   id="sim-steps"
                   type="number"
+                  min="1"
+                  step="1"
                   inputMode="numeric"
                   value={nSteps}
+                  aria-invalid={Boolean(validation.nStepsError)}
+                  aria-describedby={validation.nStepsError ? 'sim-steps-error' : undefined}
                   onChange={e => setNSteps(e.target.value)}
-                  className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${
+                    validation.nStepsError
+                      ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
+                      : 'border-slate-300 dark:border-slate-600'
+                  }`}
                 />
+                {validation.nStepsError && (
+                  <p id="sim-steps-error" role="alert" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                    {validation.nStepsError}
+                  </p>
+                )}
               </div>
             </div>
 

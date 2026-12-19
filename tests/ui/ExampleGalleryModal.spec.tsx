@@ -5,7 +5,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
-import { ExampleGalleryModal } from '@/components/ExampleGalleryModal';
+import { ExampleGalleryModal, MIN_SEMANTIC_SIMILARITY_SCORE } from '@/components/ExampleGalleryModal';
 import { loadModelCatalog } from '@/services/modelCatalog';
 
 // Mock the model catalog
@@ -23,17 +23,41 @@ vi.mock('@/services/semanticSearch', () => ({
 // Mock components that are not needed
 vi.mock('@/components/SemanticSearchInput', () => {
   return {
-    SemanticSearchInput: ({ onResults }: any) => (
-      <button
-        data-testid="trigger-search"
-        onClick={() => onResults([
-          { id: 'egfr', filename: 'egfr.bngl', path: 'Published/egfr.bngl', category: 'Metabolism', preview: 'egfr1', score: 0.95 },
-          { id: 'egfr', filename: 'egfr2.bngl', path: 'Published/egfr2.bngl', category: 'Metabolism', preview: 'egfr2', score: 0.90 },
-          { id: 'egfr_ground', filename: 'egfr_ground.bngl', path: 'Published/egfr_ground.bngl', category: 'Metabolism', preview: 'ground1', score: 0.85 }
-        ])}
-      >
-        Search
-      </button>
+    SemanticSearchInput: ({ onResults, onQueryChange }: any) => (
+      <div>
+        <button
+          data-testid="trigger-search"
+          onClick={() => onResults([
+            { id: 'egfr', filename: 'egfr.bngl', path: 'Published/egfr.bngl', category: 'Metabolism', preview: 'egfr1', score: 0.95 },
+            { id: 'egfr', filename: 'egfr2.bngl', path: 'Published/egfr2.bngl', category: 'Metabolism', preview: 'egfr2', score: 0.90 },
+            { id: 'egfr_ground', filename: 'egfr_ground.bngl', path: 'Published/egfr_ground.bngl', category: 'Metabolism', preview: 'ground1', score: 0.85 }
+          ])}
+        >
+          Search
+        </button>
+        <button
+          data-testid="trigger-gibberish-search"
+          onClick={() => {
+            onQueryChange?.('zzzzznotamodel');
+            onResults([
+              { id: 'egfr', filename: 'egfr.bngl', path: 'Published/egfr.bngl', category: 'Metabolism', preview: 'egfr1', score: MIN_SEMANTIC_SIMILARITY_SCORE - 0.1 },
+            ]);
+          }}
+        >
+          Gibberish Search
+        </button>
+        <button
+          data-testid="trigger-keyword-fallback-search"
+          onClick={() => {
+            onQueryChange?.('egfr_ground');
+            onResults([
+              { id: 'egfr', filename: 'egfr.bngl', path: 'Published/egfr.bngl', category: 'Metabolism', preview: 'egfr1', score: MIN_SEMANTIC_SIMILARITY_SCORE - 0.15 },
+            ]);
+          }}
+        >
+          Keyword Fallback Search
+        </button>
+      </div>
     )
   };
 });
@@ -88,6 +112,36 @@ describe('ExampleGalleryModal', () => {
       // - EGFR is 1
       // Total 2 headings containing "EGFR"
       expect(egfrCards).toHaveLength(2); 
+    });
+  });
+
+  it('filters out low-similarity gibberish matches and shows an empty state with clear button', async () => {
+    render(<ExampleGalleryModal isOpen={true} onClose={() => {}} onSelect={() => {}} />);
+    await screen.findByText('EGFR');
+
+    fireEvent.click(screen.getByTestId('trigger-gibberish-search'));
+
+    await waitFor(() => {
+      expect(screen.getByText('No models match "zzzzznotamodel"')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'EGFR' })).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear semantic search results/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'EGFR' })).toBeInTheDocument();
+    });
+  });
+
+  it('falls back to keyword matching when semantic scores fall below threshold', async () => {
+    render(<ExampleGalleryModal isOpen={true} onClose={() => {}} onSelect={() => {}} />);
+    await screen.findByText('EGFR');
+
+    fireEvent.click(screen.getByTestId('trigger-keyword-fallback-search'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'EGFR Ground' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'EGFR' })).not.toBeInTheDocument();
     });
   });
 });

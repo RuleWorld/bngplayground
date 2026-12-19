@@ -12,6 +12,7 @@ interface SemanticSearchInputProps {
   onResults: (results: SearchResult[]) => void;
   onSearchStart: () => void;
   onSearchEnd: () => void;
+  onQueryChange?: (query: string) => void;
   placeholder?: string;
 }
 
@@ -19,28 +20,29 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
   onResults,
   onSearchStart,
   onSearchEnd,
+  onQueryChange,
   placeholder = "Describe a model (e.g. 'MAPK cascade with scaffold')...",
 }) => {
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
-  const [isModelLoading, setIsModelLoading] = useState(false);
+  const [isModelLoading, setIsModelLoading] = useState(() => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    return !/firefox/i.test(ua);
+  });
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Preload embedding model on mount
   useEffect(() => {
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-    const isFirefox = /firefox/i.test(ua);
-    if (isFirefox) {
+    if (!isModelLoading) {
       return;
     }
 
-    setIsModelLoading(true);
     preloadEmbeddingModel();
     // Model loads in background; we'll know it's ready when first search succeeds
     const timer = setTimeout(() => setIsModelLoading(false), 3000);
     return () => clearTimeout(timer);
-  }, []);
+  }, [isModelLoading]);
 
   const performSearch = useCallback(async (searchQuery: string) => {
     if (!searchQuery.trim()) {
@@ -68,6 +70,7 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const newQuery = e.target.value;
     setQuery(newQuery);
+    onQueryChange?.(newQuery);
 
     // Debounce search
     if (debounceRef.current) {
@@ -77,7 +80,7 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
     debounceRef.current = setTimeout(() => {
       performSearch(newQuery);
     }, 300);
-  }, [performSearch]);
+  }, [performSearch, onQueryChange]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -91,11 +94,12 @@ export const SemanticSearchInput: React.FC<SemanticSearchInputProps> = ({
   const handleClear = useCallback(() => {
     setQuery('');
     setError(null);
+    onQueryChange?.('');
     onResults([]);
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
     }
-  }, [onResults]);
+  }, [onResults, onQueryChange]);
 
   return (
     <div className="relative">
