@@ -1,0 +1,39 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "index.tsx!",
+    "services/bnglWorker.ts!",
+    "src/shims/fs-shim.js!",
+    "packages/rulehub/src/index.ts!"
+  ],
+  "project": [
+    "App.tsx",
+    "index.tsx",
+    "types.ts",
+    "constants.ts",
+    "components/**/*.{ts,tsx}",
+    "services/**/*.{ts,tsx}",
+    "src/**/*.{ts,tsx,js}",
+    "types/**/*.ts",
+    "packages/rulehub/src/**/*.ts",
+    "tests/**/*.{ts,tsx}"
+  ],
+  "ignore": [
+    "public/**",
+    "old/**",
+    "scripts/**",
+    "tools/**",
+    "docs/**",
+    "dist/**",
+    "src/generated/**",
+    "tests/**/*.mjs",
+    "vitest.profile.config.ts",
+    "vitest.reference.config.ts"
+  ],
+  "ignoreDependencies": [
+    "tailwindcss"
+  ],
+  "ignoreUnresolved": [
+    "^/bngplayground/"
+  ]
+}
