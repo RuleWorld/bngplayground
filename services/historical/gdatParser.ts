@@ -5,10 +5,12 @@ export interface GdatData {
 }
 
 const splitLine = (line: string): string[] => {
-  if (line.includes('\t')) return line.split('\t');
-  if (line.includes(',')) return line.split(',');
+  if (line.includes('\t')) return line.split('\t').map((t) => t.trim());
+  if (line.includes(',')) return line.split(',').map((t) => t.trim());
   return line.split(/\s+/);
 };
+
+const NUMERIC_TOKEN_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
  * Parses BioNetGen GDAT (`.gdat`) trajectory data into structured headers and numeric time-series records.
@@ -27,7 +29,9 @@ export function parseGdat(gdat: string): GdatData {
       if (firstCommentIndex === -1) {
         firstCommentIndex = i;
       }
-      if (line.toLowerCase().includes('time')) {
+      const stripped = line.substring(start).replace(/^#\s*/, '').trim();
+      const commentTokens = stripped ? splitLine(stripped).filter(Boolean) : [];
+      if (commentTokens.some((t) => t.toLowerCase() === 'time')) {
         headerLineIndex = i;
         break;
       }
@@ -41,6 +45,7 @@ export function parseGdat(gdat: string): GdatData {
 
   let headerTokens: string[];
   let dataStartIndex = 0;
+  let firstNonCommentIndex = -1;
   let rawHeaderLine: string | undefined;
 
   if (headerLineIndex >= 0) {
@@ -57,6 +62,7 @@ export function parseGdat(gdat: string): GdatData {
       let start = 0;
       while (start < line.length && line.charCodeAt(start) <= 32) start++;
       if (start < line.length && line.charCodeAt(start) !== 35) {
+        firstNonCommentIndex = i;
         firstDataLine = line.trim();
         break;
       }
@@ -64,7 +70,7 @@ export function parseGdat(gdat: string): GdatData {
     headerTokens = firstDataLine ? splitLine(firstDataLine).filter(Boolean) : [];
   }
 
-  const looksNumeric = (token: string) => /^-?\d*(\.\d+)?([eE][+-]?\d+)?$/.test(token);
+  const looksNumeric = (token: string) => NUMERIC_TOKEN_RE.test(token);
   const hasTimeHeader = headerTokens.some((t) => t.toLowerCase() === 'time');
   const allNumeric = headerTokens.length > 0 && headerTokens.every(looksNumeric);
 
@@ -73,18 +79,26 @@ export function parseGdat(gdat: string): GdatData {
   let headers: string[];
   if (headerIsData) {
     headers = ['time', ...Array.from({ length: Math.max(0, headerTokens.length - 1) }, (_, i) => `O${i + 1}`)];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      let start = 0;
-      while (start < line.length && line.charCodeAt(start) <= 32) start++;
-      if (start < line.length && line.charCodeAt(start) !== 35) {
-        dataStartIndex = i;
-        break;
+    if (firstNonCommentIndex >= 0) {
+      dataStartIndex = firstNonCommentIndex;
+    } else {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let start = 0;
+        while (start < line.length && line.charCodeAt(start) <= 32) start++;
+        if (start < line.length && line.charCodeAt(start) !== 35) {
+          dataStartIndex = i;
+          break;
+        }
       }
     }
     rawHeaderLine = undefined;
   } else {
     headers = headerTokens.length > 0 ? headerTokens : ['time'];
+    if (headerLineIndex === -1 && firstNonCommentIndex >= 0) {
+      rawHeaderLine = lines[firstNonCommentIndex];
+      dataStartIndex = firstNonCommentIndex + 1;
+    }
   }
 
   const data: Record<string, number>[] = [];
