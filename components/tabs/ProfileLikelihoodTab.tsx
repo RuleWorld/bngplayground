@@ -303,7 +303,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 outline-none transition-all"
                 disabled={isAnalyzing}
               />
-              <p className="text-[10px] text-slate-400">Number of points per parameter profile.</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of points per parameter profile.</p>
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -316,7 +316,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 outline-none transition-all"
                 disabled={isAnalyzing}
               />
-              <p className="text-[10px] text-slate-400">Scan range: [val/{rangeFactor} to val*{rangeFactor}]</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Scan range: [val/{rangeFactor} to val*{rangeFactor}]</p>
             </div>
 
             <label className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 cursor-pointer border border-transparent hover:border-slate-200 dark:border-slate-700 transition-all">
@@ -329,14 +329,14 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               />
               <div className="flex flex-col">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Re-optimize</span>
-                <span className="text-[10px] text-slate-400">Adjust other parameters at each step.</span>
+                <span className="text-[10px] text-slate-600 dark:text-slate-400">Adjust other parameters at each step.</span>
               </div>
             </label>
 
             <Button 
               onClick={handleRun} 
               disabled={isAnalyzing || selectedParams.length === 0}
-              className="w-full h-10 font-bold bg-teal-600 hover:bg-teal-700 active:scale-[0.98] transition-all shadow-md mt-2"
+              className="w-full h-10 font-bold bg-teal-700 hover:bg-teal-800 active:scale-[0.98] transition-all shadow-md mt-2"
             >
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
@@ -371,7 +371,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 className={`flex items-center gap-3 p-2.5 rounded-lg border transition-all cursor-pointer ${
                   selectedParams.includes(name)
                     ? 'border-teal-200 bg-teal-50/20 dark:border-teal-800/30'
-                    : 'border-transparent hover:bg-slate-50 dark:bg-slate-900/50 opacity-60'
+                    : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/50 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 <input 
@@ -473,7 +473,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               {(() => {
                 try {
                   const parsed = parseExperimentalData(dataInput);
-                  if (parsed.length === 0) return <span className="text-slate-400">No data parsed</span>;
+                  if (parsed.length === 0) return <span className="text-slate-600 dark:text-slate-400">No data parsed</span>;
                   const dataObsNames = Object.keys(parsed[0].values);
                   const sharedObsNames = dataObsNames.filter(n => model.observables.map(o => o.name).includes(n));
                   return (
@@ -519,19 +519,19 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                   <div className="w-10 h-10 bg-teal-100 rounded-full flex items-center justify-center text-xl shadow-inner">✅</div>
                   <div>
                     <h3 className="text-lg font-black text-slate-800 dark:text-slate-100 leading-tight">Analysis Complete</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium tracking-tight">Likelihood threshold at SSR = <span className="text-teal-600 font-bold">{formatValue(results.threshold)}</span></p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 font-medium tracking-tight">Likelihood threshold at SSR = <span className="text-teal-700 dark:text-teal-400 font-bold">{formatValue(results.threshold)}</span></p>
                   </div>
                </div>
                
               <div className="flex flex-wrap gap-3">
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700 text-center min-w-[96px]">
-                     <div className="text-[9px] font-bold text-slate-400 uppercase">Identifiable</div>
+                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Identifiable</div>
                      <div className="text-xl font-black text-teal-600">
                         {Object.values(results.profiles).filter(p => p.identifiability === 'identifiable').length}
                      </div>
                   </div>
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700 text-center min-w-[96px]">
-                     <div className="text-[9px] font-bold text-slate-400 uppercase">Unidentifiable</div>
+                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Unidentifiable</div>
                      <div className="text-xl font-black text-rose-500">
                         {Object.values(results.profiles).filter(p => p.identifiability !== 'identifiable').length}
                      </div>
@@ -566,10 +566,10 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                          </span>
                       </h4>
                       <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] font-bold text-slate-400">
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
                           {profile.ciStatus === 'bounded' ? '95% Confidence:' : 'Threshold-compatible range:'}
                         </span>
-                        <span className={`text-[10px] font-mono font-bold ${isIdentifiable ? 'text-teal-600' : 'text-slate-500 dark:text-slate-400 italic'}`}>
+                        <span className={`text-[10px] font-mono font-bold ${isIdentifiable ? 'text-teal-700 dark:text-teal-400' : 'text-slate-600 dark:text-slate-400 italic'}`}>
                           {profile.ci
                             ? `[${formatValue(profile.ci.lower)} — ${formatValue(profile.ci.upper)}]`
                             : profile.ciGridRange

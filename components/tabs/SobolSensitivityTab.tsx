@@ -236,7 +236,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 <option value={512}>512 (Recommended)</option>
                 <option value={1024}>1024 (Solid)</option>
               </select>
-              <p className="text-[10px] text-slate-400">Total simulations: {formatValue(nSamples * (2 + activeParams.length))}</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Total simulations: {formatValue(nSamples * (2 + activeParams.length))}</p>
             </div>
 
             <label className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 cursor-pointer border border-transparent hover:border-slate-200 dark:border-slate-700 transition-all">
@@ -249,7 +249,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               />
               <div className="flex flex-col">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Log-Uniform</span>
-                <span className="text-[10px] text-slate-400">Sample across orders of magnitude.</span>
+                <span className="text-[10px] text-slate-600 dark:text-slate-400">Sample across orders of magnitude.</span>
               </div>
             </label>
 
@@ -355,7 +355,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       />
                       <span className="text-xs font-mono font-bold truncate max-w-[120px]">{name}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-400">{formatValue(value)}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">{formatValue(value)}</span>
                   </label>
                   
                   {b.active && (
@@ -368,7 +368,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                         disabled={isAnalyzing}
                         aria-label={`${name} min`}
                       />
-                      <span className="text-[10px] font-bold text-slate-300">→</span>
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">→</span>
                       <input 
                         type="number" 
                         value={b.max}
@@ -396,7 +396,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 <div>
                   <h3 className="text-xl font-black text-slate-800 dark:text-white uppercase tracking-tight">Sobol Indices</h3>
                   <div className="flex items-center gap-2 mt-1">
-                    <span className="text-xs font-bold text-slate-400">Observable:</span>
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Observable:</span>
                     <span className="text-xs font-mono font-black text-amber-600">{results[0].observable}</span>
                   </div>
                 </div>
