@@ -9,7 +9,22 @@
 - `npm run dev` - Start Vite dev server (port 3000, host 0.0.0.0)
 - `npm run build` - Production build with semantic search embeddings
 - `npm run build:quick` - Production build without embeddings (faster iteration)
+- `npm run build:verify` - Verify `dist/` chunks and BNG3 WASM bundle (zero legacy modules/WASMs)
 - `npm run preview` - Preview production build locally
+
+### Pre-PR Static Checks & Dead-Code Detection
+
+Run these local checks before opening or updating a PR to preempt GitHub Actions CI failures:
+
+- `npm run type-check` — TypeScript strict check (`tsc --noEmit`; enforced in `build-check` and `autofix` CI)
+- `npm run lint` — ESLint across the workspace (`eslint .`; run `npx eslint <changed-files>` for fast targeted checks)
+- `npm run check:dead-code` — Knip dead-code ratchet gate against `.knip-budget.json` (enforced in `Dead Code (Knip)` CI; fails if any unused file, export, type, or dependency increases above baseline)
+- `npm run knip` — Full Knip dead-code report (`knip.json` configures intentional Vite/worker/shim/RuleHub entrypoints; after removing dead code, lower `.knip-budget.json` with `node scripts/check-knip-budget.mjs --write`)
+- `node scripts/check-suppression-budget.mjs` — Ratchet gate for TypeScript escape hatches (`any`, `@ts-ignore`, etc.) in `services/` (enforced in `Suppression Budget` CI)
+- `npm run test:fast` — Hang-safe fast unit suite (enforced in `fast-tests` CI)
+- `npm run test:full:safe` — Hang-safe full BNG3 simulation/scientific suite (required for changes affecting simulation, parsing, or numerical results)
+- `npm run build:quick && npm run build:verify` — Production bundle + BNG3 WASM dist guard (enforced in `build-check` CI)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts` — Real-browser WASM smoke test (required for BNG3/worker/interchange changes)
 
 ### Testing
 
@@ -98,21 +113,21 @@ BNG Playground v2 uses upstream **BNG3 WASM** modules (`bng3_finite`, `bng3_nf`,
 ### Imports
 
 - Components in root (`App.tsx`, `index.tsx`): Use `./` for same-level imports
-- Components in `components/`: Use `../` for root services, `../../packages/engine/src/` for engine modules
-- Services in `services/`: Use `../packages/engine/src/` for engine modules
-- Scripts in `scripts/`: Use `../packages/engine/src/` for engine modules
+- Components in `components/`: Use `../` for root services/types (or `@/*` alias) and `@bngplayground/rulehub` for RuleHub catalog primitives
+- Services in `services/`: Use `../types` and sibling service modules; keep BNG3 WASM calls encapsulated inside `services/bng3Loader.ts` and `services/bnglWorker.ts`
+- Scripts in `scripts/`: Use relative imports to `../services/` or `../types.ts`
 - Examples:
 
 ```typescript
   // From root App.tsx:
   import { bnglService } from './services/bnglService';
   import { getModelFromUrl } from './src/utils/shareUrl';
-  import { types } from './types';
+  import type { BNGLModel } from './types';
 
   // From components/ directory:
   import { bnglService } from '../services/bnglService';
-  import { types } from '../../types';
-  import { NetworkGenerator, BNGLParser } from '@bngplayground/engine';
+  import type { BNGLModel } from '../types';
+  import { loadRuleHubModel } from '@bngplayground/rulehub';
 
   // From scripts/ directory:
   import type { BNGLModel } from '../types.ts';
@@ -241,12 +256,20 @@ The following are gitignored and should be considered temporary/debug:
 - These compare web simulator outputs against BioNetGen source to ensure robustness
 
 
-## Architecture Notes
+## Architecture Notes & Boundaries
 
-- React 19 + Vite 8 + TypeScript 6 + Vitest 4
-- Web Worker + BNG3 WASM (`bng3_finite`, `bng3_nf`, `bng3_interchange`) for browser-based simulation, parsing, interchange, and C++ analyses
-- Cytoscape for network visualization
-- Recharts for plotting
+- **Stack:** React 19 + Vite 8 + TypeScript 6 + Vitest 5 + Playwright
+- **BNG3 WASM Backend Integration Layer (`public/bng3/`, `services/bng3Loader.ts`, `services/bng3/HostContract.ts`, `services/bnglWorker.ts`, `services/bnglService.ts`, `services/BnglWorkerPool.ts`, `services/workerHandlers/`):**
+  - Owns loading and provenance verification (`src/config/bng3-wasm-manifest.json`) of upstream BNG3 WASM modules (`bng3_finite`, `bng3_nf`, `bng3_interchange`).
+  - Runs parsing, network generation, ODE/SSA/PLA/PSA/NFsim simulation, SBML/BNGL interchange, and C++ graph/scientific analyses inside Web Workers.
+  - All main-thread callers MUST go through `services/bnglService.ts` or `services/BnglWorkerPool.ts`; do not import `public/bng3/*.mjs` or worker internals directly from UI components.
+- **UI & Visualization Layer (`App.tsx`, `components/`, `components/tabs/`, `components/charts/`, `components/workspace/`, `src/hooks/`):**
+  - Owns React UI state, Monaco BNGL editor, IDE workspace navigator, Cytoscape network graphs, and lazy-loaded Recharts plots.
+  - Keep heavy compute and solver/parser logic out of React components; treat worker responses and `types.ts` contracts as the boundary.
+- **RuleHub Catalog Layer (`packages/rulehub/src/`):**
+  - Environment-neutral manifest, model loading, and search primitives shared by the browser app and build scripts.
+- **Upstream Boundary (`RuleWorld/BNG3`):**
+  - C++20 solver/engine source, Emscripten WASM builds (and C++ static checks such as `.clang-tidy`), BNG2/NFsim mathematical parity, and the native Python MCP server (`bionetgen mcp`) live upstream in `RuleWorld/BNG3`. This repository contains no first-party C/C++ sources.
 
 ## Autonomous Agent Conventions
 

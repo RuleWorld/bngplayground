@@ -1,0 +1,36 @@
+name: Dead Code (Knip)
+
+# Ratchet gate powered by Knip (configured in knip.json).
+# Fails CI if unused files, dependencies, exports, or types increase above
+# the committed baseline in .knip-budget.json while grandfathered items are
+# progressively deleted or ported upstream to RuleWorld/BNG3.
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  knip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Check dead-code budget (Knip)
+        run: npm run check:dead-code
