@@ -350,8 +350,8 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   return (
     <div role="region" aria-label="Visualization panel" className="flex h-full min-h-0 flex-col gap-0 border rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm relative">
       {/* Header / Tabs */}
-      <div className="flex items-center justify-between px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg">
-        <nav className="flex space-x-1" aria-label="Tabs" role="tablist">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg min-w-0">
+        <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Tabs" role="tablist">
           <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
             📈 Time Courses
           </TabButton>
@@ -414,7 +414,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
         {/* Network View Toggle - only visible on Network tab */}
         {activeTab === 1 && (
-          <div role="group" aria-label="Network View Mode" className="flex bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 ml-auto my-1 max-w-full min-w-0 overflow-x-auto whitespace-nowrap">
+          <div role="group" aria-label="Network View Mode" className="flex flex-wrap items-center gap-0.5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 ml-auto my-1 max-w-full min-w-0">
             <button
               onClick={() => setNetworkViewMode('contact')}
               aria-pressed={networkViewMode === 'contact'}
