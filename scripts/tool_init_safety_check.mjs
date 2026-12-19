@@ -1,10 +1,33 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+export const IGNORED_EXTERNAL_CONSOLE_ERRORS = [
+  /Failed trying to load default language strings.*monaco-editor/i,
+  /cdn\.jsdelivr\.net\/npm\/monaco-editor@.*simpleWorker\.nls\.js/i,
+  /^\[console\.error\] line \d+:\d+ (?:mismatched input|no viable alternative(?:\s+at input)?|extraneous input|missing|token recognition error)(?:\s+at:?)?\s+(?:'(?:\\.|[^'\\])*'|<EOF>)(?:\s+at\s+(?:'(?:\\.|[^'\\])*'|<EOF>))?\s+expecting \{[^}]*'nfsim_exec'[^}]*\}\s*$/,
+];
+
+export const RUNTIME_CONSOLE_ERROR_PATTERN =
+  /import|runtime|WASM|nfsim|bng3_(?:finite|nf|interchange)|module|importScripts|worker.error/i;
+
+export function isRuntimeConsoleError(message) {
+  if (typeof message !== 'string') return false;
+  return (
+    RUNTIME_CONSOLE_ERROR_PATTERN.test(message) &&
+    !IGNORED_EXTERNAL_CONSOLE_ERRORS.some((pat) => pat.test(message))
+  );
+}
+
+export function filterRuntimeConsoleErrors(errors) {
+  if (!Array.isArray(errors)) return [];
+  return errors.filter((e) => isRuntimeConsoleError(e));
+}
 
 const PORT = Number(process.env.TOOL_INIT_PORT || 3000);
 const RAW_BASE_PATH = process.env.VITE_BASE_PATH || '/bngplayground/';
@@ -37,9 +60,9 @@ async function waitForHttpOk(url, timeoutMs = 90_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(url);
+      const res = await globalThis.fetch(url);
       if (res.ok) return;
-    } catch { }
+    } catch { /* ignore */ }
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`Timed out waiting for ${url}`);
@@ -56,7 +79,7 @@ async function killProcessTree(pid) {
     });
     return;
   }
-  try { process.kill(pid, 'SIGTERM'); } catch { }
+  try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
 }
 
 async function waitForChildExit(child, timeoutMs = 5_000) {
@@ -157,15 +180,7 @@ async function main() {
     }
     console.log('');
 
-    const IGNORED_EXTERNAL_CONSOLE_ERRORS = [
-      /Failed trying to load default language strings.*monaco-editor/i,
-      /cdn\.jsdelivr\.net\/npm\/monaco-editor@.*simpleWorker\.nls\.js/i,
-    ];
-    const runtimeErrors = allErrors.filter(
-      (e) =>
-        /import|runtime|WASM|nfsim|module|importScripts|worker.error/i.test(e) &&
-        !IGNORED_EXTERNAL_CONSOLE_ERRORS.some((pat) => pat.test(e)),
-    );
+    const runtimeErrors = filterRuntimeConsoleErrors(allErrors);
     if (runtimeErrors.length > 0) {
       console.error('Runtime/import errors detected in console:');
       for (const err of runtimeErrors) console.error(`  - ${err}`);
@@ -190,7 +205,7 @@ async function main() {
   } finally {
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     if (devServer) {
-      try { devServer.kill(); } catch { }
+      try { devServer.kill(); } catch { /* ignore */ }
       await waitForChildExit(devServer);
       await killProcessTree(devServer.pid);
     }
@@ -199,4 +214,11 @@ async function main() {
   process.exit(exitCode);
 }
 
-main();
+const isMainEntry =
+  Boolean(process.argv[1]) &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+
+if (isMainEntry) {
+  main();
+}

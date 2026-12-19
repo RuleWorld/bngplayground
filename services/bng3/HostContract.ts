@@ -500,6 +500,13 @@ export interface SbmlToBnglOptions {
   atomize?: boolean;
   source_name?: string;
   bng2_dialect?: boolean;
+  allow_lossy?: boolean;
+  use_id?: boolean;
+  annotation?: boolean;
+  t_end?: number;
+  n_steps?: number;
+  actions?: string;
+  replace_loc_params?: boolean;
 }
 
 export interface SbmlToBnglRequest {

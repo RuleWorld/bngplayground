@@ -7,14 +7,9 @@ Utility scripts for building, verifying, testing, and benchmarking BNG Playgroun
 ### Test, Verification & CI Helpers
 - `run_full_tests.mjs` - Hang-safe Vitest wrapper used by `npm run test:fast` and `npm run test:full:safe`
 - `build/check_dist.js` - Verifies `dist/` and BNG3 WASM bundle integrity with zero legacy engine/WASM artifacts (`npm run build:verify`)
-- `check-suppression-budget.mjs` - TypeScript suppression ratchet gate (`services/` and `packages/mcp-server/src`)
+- `check-suppression-budget.mjs` - TypeScript suppression ratchet gate (`services/`)
 - `tool_init_safety_check.mjs` - Real browser check that ODE, SSA, and NFsim BNG3 runtimes initialize cleanly (`npm run test:tool-init`)
 - `sync-gallery.ts` - Syncs gallery metadata from RuleHub (`npm run sync-gallery`)
-- `normalize-esm.mjs` - Normalizes ESM relative imports in compiled `@bngplayground/mcp-server` output
-
-### MCP Conformance & Smoke
-- `run-mcp-conformance.mjs` / `mcp-conformance-server.mjs` / `conformance-fixtures.mjs` (`npm run test:mcp-conformance`)
-- `mcp-inspector-smoke.mjs` (`npm run test:mcp-inspector`)
 
 ### Browser & Benchmark Utilities
 - `benchmark_bng3_migration.mjs` - BNG3 WASM migration benchmark suite
@@ -32,6 +27,4 @@ npm run type-check
 npm run test:fast
 npm run test:full:safe
 npm run test:tool-init
-npm run test:mcp-conformance
-npm run test:mcp-inspector
 ```

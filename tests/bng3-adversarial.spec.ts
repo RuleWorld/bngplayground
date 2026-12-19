@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   BNG_HOST_ABI_VERSION,
   Bng3UnsupportedSbmlError,
@@ -20,18 +20,6 @@ import {
 import { assertSupportedSolver, isRetiredLegacySolver } from '../services/legacySolverGuard';
 import { BnglWorkerPool, isSharedEnsembleResultsHandle, materializeSharedSimulationResult } from '../services/BnglWorkerPool';
 import { SolveCoordinator } from '../src/lib/solveCoordinator';
-import {
-  bng3NodeParameterScan,
-  bng3NodeSimulate,
-  loadPinnedMcpManifest,
-} from '../packages/mcp-server/src/bng3NodeClient.js';
-import { handleSimulate } from '../packages/mcp-server/src/handlers/simulate.js';
-import { handleParameterScan } from '../packages/mcp-server/src/handlers/parameterScan.js';
-import { handleGenerateNetwork } from '../packages/mcp-server/src/handlers/generateNetwork.js';
-import { handleComputeFim } from '../packages/mcp-server/src/handlers/computeFim.js';
-import { handleSobolSensitivity } from '../packages/mcp-server/src/handlers/sobolSensitivity.js';
-import { handlePerturbationScreen } from '../packages/mcp-server/src/handlers/perturbationScreen.js';
-import { handlePKPD } from '../packages/mcp-server/src/handlers/pkpd.js';
 
 const SIMPLE_BNGL = `begin model
 begin parameters
@@ -899,28 +887,118 @@ end model`,
       expect(okSim.data).toHaveLength(6);
     });
 
-    it('rejects unsupported SBML packages (comp, multi, fbc, render) visibly with Bng3UnsupportedSbmlError', async () => {
-      const pkgCases = [
-        { pkg: 'comp', ns: 'http://www.sbml.org/sbml/level3/version1/comp/version1', attr: 'comp:required="true"' },
-        { pkg: 'multi', ns: 'http://www.sbml.org/sbml/level3/version1/multi/version1', attr: 'multi:required="true"' },
-        { pkg: 'fbc', ns: 'http://www.sbml.org/sbml/level3/version1/fbc/version2', attr: 'fbc:required="false"' },
-        { pkg: 'render', ns: 'http://www.sbml.org/sbml/level3/version1/render/version1', attr: 'render:required="false"' },
-      ];
-
-      for (const tc of pkgCases) {
-        const xml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:${tc.pkg}="${tc.ns}" level="3" version="1" ${tc.attr}><model id="m_${tc.pkg}"/></sbml>`;
-        let caught: unknown;
-        try {
-          await sbmlToBnglWithBng3({ sbmlXml: xml });
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(Bng3UnsupportedSbmlError);
-        const err = caught as Bng3UnsupportedSbmlError;
-        expect(err.code).toBe('UNSUPPORTED_SBML_PACKAGE');
-        expect(err.unsupportedPackages).toContain(tc.pkg);
-        expect(err.nativeRouteHint).toBeTruthy();
+    it('supports comp, multi, linear algebraicRule, delay, and render metadata via bng_atomizer while rejecting fbc and lossy constructs fail-closed', async () => {
+      // 1. fbc package MUST still fail closed with Bng3UnsupportedSbmlError
+      const fbcXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
+      xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version2"
+      level="3" version="1" fbc:required="false">
+  <model id="m_fbc" fbc:strict="true">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+    </fbc:listOfObjectives>
+  </model>
+</sbml>`;
+      let caughtFbc: unknown;
+      try {
+        await sbmlToBnglWithBng3({ sbmlXml: fbcXml });
+      } catch (err) {
+        caughtFbc = err;
       }
+      expect(caughtFbc).toBeInstanceOf(Bng3UnsupportedSbmlError);
+      const fbcErr = caughtFbc as Bng3UnsupportedSbmlError;
+      expect(fbcErr.code).toBe('UNSUPPORTED_SBML_PACKAGE');
+      expect(fbcErr.unsupportedPackages).toContain('fbc');
+      expect(fbcErr.nativeRouteHint).toBe('bionetgen.from_sbml()');
+
+      // 2. comp, render (metadata), linear algebraicRule, delay, and multi now succeed
+      const compXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="main">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <comp:listOfSubmodels><comp:submodel comp:id="sub1" comp:modelRef="submod"/></comp:listOfSubmodels>
+  </model>
+  <comp:listOfModelDefinitions>
+    <comp:modelDefinition id="submod">
+      <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+      <listOfSpecies><species id="Y" compartment="c" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    </comp:modelDefinition>
+  </comp:listOfModelDefinitions>
+</sbml>`;
+      const compRes = await sbmlToBnglWithBng3({ sbmlXml: compXml, atomize: true });
+      expect(compRes.bnglSource).toContain('sub1__Y');
+
+      const renderXml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:render="http://www.sbml.org/sbml/level3/version1/render/version1" level="3" version="1" render:required="false"><model id="m_render"><listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments><listOfSpecies><species id="A" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies></model></sbml>`;
+      const renderRes = await sbmlToBnglWithBng3({ sbmlXml: renderXml, atomize: true });
+      expect(renderRes.bnglSource).toContain('@sbml-metadata');
+
+      const algebraicLinearXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="alg_lin">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="X" compartment="c" initialConcentration="1" constant="false"/>
+      <species id="Y" compartment="c" initialConcentration="2" constant="false"/>
+    </listOfSpecies>
+    <listOfRules>
+      <algebraicRule>
+        <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><apply><plus/><ci>X</ci><ci>Y</ci></apply><cn>3</cn></apply></math>
+      </algebraicRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="X" stoichiometry="1"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.1</cn><ci>X</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>`;
+      const algRes = await sbmlToBnglWithBng3({ sbmlXml: algebraicLinearXml, atomize: true });
+      expect(algRes.bnglSource).toContain('begin model');
+
+      const delayXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="delay_m">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" constant="false"/></listOfSpecies>
+    <listOfEvents>
+      <event id="ev1">
+        <trigger><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>2</cn></apply></math></trigger>
+        <delay><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></delay>
+        <listOfEventAssignments><eventAssignment variable="X"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>5</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>`;
+      const delayRes = await sbmlToBnglWithBng3({ sbmlXml: delayXml, atomize: true });
+      expect(delayRes.bnglSource).toContain('begin model');
+
+      const multiExport = await bnglToExportWithBng3({ bnglSource: SIMPLE_BNGL, format: 'sbml_multi' });
+      const multiRes = await sbmlToBnglWithBng3({ sbmlXml: multiExport.text, atomize: true });
+      expect(multiRes.bnglSource).toContain('begin molecule types');
+      expect(multiRes.bnglSource).toContain('begin reaction rules');
+
+      // 3. Vendored BioModels: >= 24/25 import with allowLossy=true, while BIOMD0000001046 (fbc) rejects fail-closed
+      const sbmlDir = resolve(process.cwd(), 'tests/fixtures/sbml');
+      const biomdFiles = readdirSync(sbmlDir).filter((f) => f.endsWith('.xml')).sort();
+      expect(biomdFiles.length).toBe(25);
+      let passed = 0;
+      for (const f of biomdFiles) {
+        const xml = readFileSync(join(sbmlDir, f), 'utf8');
+        try {
+          const out = await sbmlToBnglWithBng3({ sbmlXml: xml, atomize: true, allowLossy: true, sourceName: f });
+          expect(out.bnglSource).toContain('begin model');
+          passed++;
+        } catch (err) {
+          expect(f).toBe('BIOMD0000001046.xml');
+          expect(err).toBeInstanceOf(Bng3UnsupportedSbmlError);
+          expect((err as Bng3UnsupportedSbmlError).code).toBe('UNSUPPORTED_SBML_PACKAGE');
+        }
+      }
+      expect(passed).toBeGreaterThanOrEqual(24);
     });
 
     it('enforces maxSpecies (fail-closed) and maxAgg budgets on polymerizing network generation without hanging or OOM', async () => {
@@ -943,221 +1021,16 @@ end model`,
   });
 
   // =========================================================================
-  // 4. packages/mcp-server/ edge probes
+  // 4. Pinned browser manifest verification
   // =========================================================================
-  describe('4. packages/mcp-server/ edge probes & offline manifest verification', () => {
-    it('rejects retired legacy solvers (rosenbrock23, rk45, webgpu_rk4) in simulate, parameter_scan, compute_fim, sobol_sensitivity, and perturbation_screen', async () => {
-      for (const retired of ['rosenbrock23', 'rk45', 'webgpu_rk4'] as const) {
-        const simRes = await handleSimulate({
-          code: SIMPLE_BNGL,
-          method: 'ode',
-          solver: retired,
-          t_end: 1,
-          n_steps: 5,
-        });
-        expect(simRes.isError).toBe(true);
-        expect((simRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_SOLVER');
-
-        const scanRes = await handleParameterScan({
-          code: SIMPLE_BNGL,
-          parameter: 'kf',
-          start: 0.05,
-          end: 0.2,
-          steps: 3,
-          solver: retired,
-        });
-        expect(scanRes.isError).toBe(true);
-        expect((scanRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_SOLVER');
-
-        const fimRes = await handleComputeFim({
-          code: SIMPLE_BNGL,
-          solver: retired,
-          t_end: 1,
-          n_steps: 5,
-        });
-        expect(fimRes.isError).toBe(true);
-        expect((fimRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_SOLVER');
-
-        const sobolRes = await handleSobolSensitivity({
-          code: SIMPLE_BNGL,
-          parameters: [{ name: 'kf', min: 0.05, max: 0.2 }],
-          n_samples: 4,
-          n_bootstrap: 10,
-          solver: retired,
-        });
-        expect(sobolRes.isError).toBe(true);
-        expect((sobolRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_SOLVER');
-
-        const pertRes = await handlePerturbationScreen({
-          code: SIMPLE_BNGL,
-          observables: ['FreeA'],
-          perturbations: ['rule_knockout'],
-          t_end: 1,
-          n_steps: 5,
-          solver: retired,
-        });
-        expect(pertRes.isError).toBe(true);
-        expect((pertRes.structuredContent as { code: string }).code).toBe('UNSUPPORTED_LEGACY_SOLVER');
-      }
-    });
-
-    it('accepts valid BNG3 solver "euler" in MCP simulate', async () => {
-      const eulerRes = await handleSimulate({
-        code: SIMPLE_BNGL,
-        method: 'ode',
-        solver: 'euler' as any,
-        t_end: 0.1,
-        n_steps: 5,
-      });
-      expect(eulerRes.isError).not.toBe(true);
-    });
-
-    it('parameter_scan does not silently alias method="nf" to "ode"', async () => {
-      const nfScan = await handleParameterScan({
-        code: SIMPLE_BNGL,
-        parameter: 'kf',
-        start: 0.05,
-        end: 0.1,
-        steps: 2,
-        method: 'nf',
-      });
-      const nfScanBody = nfScan.structuredContent as { provenance?: { engine_core?: string }; code?: string };
-      expect(nfScan.isError === true || nfScanBody?.provenance?.engine_core === 'nfcore').toBe(true);
-    });
-
-    it('bng3NodeParameterScan forwards solver option instead of dropping it', async () => {
-      const scanRk4 = await bng3NodeParameterScan(SIMPLE_BNGL, {
-        parameter: 'kf',
-        start: 0.05,
-        end: 0.2,
-        steps: 2,
-        method: 'ode',
-        solver: 'rk4',
-        t_end: 1,
-        n_steps: 10,
-      });
-      expect(scanRk4.provenance.solver).toBe('rk4');
-    });
-
-    it('handles malformed MCP inputs cleanly with structured errors and isError=true', async () => {
-      const travRes = await handleSimulate({ file: '../../../etc/passwd' });
-      expect(travRes.isError).toBe(true);
-
-      await expect(async () => handleSimulate({})).rejects.toThrow(/Provide code or file|Invalid arguments/);
-      await expect(async () => handleSimulate({ code: SIMPLE_BNGL, t_end: -1 })).rejects.toThrow(/Invalid arguments/);
-
-      const badBngl = await handleSimulate({ code: 'begin model\n  broken', t_end: 1, n_steps: 5 });
-      expect(badBngl.isError).toBe(true);
-
-      const badParam = await handleParameterScan({
-        code: SIMPLE_BNGL,
-        parameter: 'nonexistent_param',
-        start: 1,
-        end: 2,
-        steps: 3,
-      });
-      expect(badParam.isError).toBe(true);
-
-      const zeroObsScan = await handleParameterScan({
-        code: ZERO_OBS_BNGL,
-        parameter: 'k1',
-        start: 0.1,
-        end: 0.2,
-        steps: 2,
-      });
-      expect(zeroObsScan.isError).toBe(true);
-
-      const tooManyScan = await handleParameterScan({
-        code: SIMPLE_BNGL,
-        parameter: 'kf',
-        start: 0.01,
-        end: 0.1,
-        steps: 25,
-        parameter2: 'kr',
-        start2: 0.01,
-        end2: 0.1,
-        steps2: 20,
-      });
-      expect(tooManyScan.isError).toBe(true);
-
-      const genLimit = await handleGenerateNetwork({
-        code: POLYMER_BNGL,
-        max_agents: 2,
-        max_iterations: 10,
-      });
-      expect(genLimit.isError).toBe(true);
-    });
-
-    it('bng3NodeSimulate respects maxAgg budget on polymerizing models (bounded by maxSpecies=10 guard)', async () => {
-      // With maxAgg=3, only monomers/dimers/trimers (3 species) form so maxSpecies=10 is never reached.
-      // If maxAgg is dropped by bng3NodeSimulate, maxSpecies=10 trips immediately instead of spinning to OOM.
-      const sim = await bng3NodeSimulate(POLYMER_BNGL, {
-        method: 'ode',
-        t_end: 1,
-        n_steps: 5,
-        maxAgg: 3,
-        maxSpecies: 10,
-        includeSpeciesData: true,
-      });
-      expect(sim.speciesHeaders?.length ?? 0).toBeLessThanOrEqual(3);
-    });
-
-    it('pkpd simulate_dosing executes via BNG3 (returns provenance) rather than legacy TS simulate', async () => {
-      const gen = await handlePKPD({ action: 'generate_model', model_type: '1cmt_iv', dose: 100 });
-      const bnglCode = (gen.structuredContent as { bnglCode: string }).bnglCode;
-      const dosingRes = await handlePKPD({
-        action: 'simulate_dosing',
-        code: bnglCode,
-        dose: 100,
-        n_doses: 2,
-        dosing_interval: 12,
-      });
-      expect(dosingRes.isError).not.toBe(true);
-      const body = dosingRes.structuredContent as { provenance?: { bng3_commit?: string } };
-      expect(body.provenance?.bng3_commit).toBeTruthy();
-    });
-
-    it('bng3NodeClient manifest matches pinned browser manifest and rejects tampered manifest digest', async () => {
-      const mcpManifest = await loadPinnedMcpManifest();
+  describe('4. Pinned browser manifest verification', () => {
+    it('pinned browser manifest matches public/bng3/bng3-wasm-manifest.json and ABI version', () => {
       const browserManifest = getPinnedBng3Manifest();
       const publicManifest = JSON.parse(
         readFileSync(resolve(process.cwd(), 'public/bng3/bng3-wasm-manifest.json'), 'utf8'),
       );
-      expect(mcpManifest).toEqual(browserManifest);
-      expect(mcpManifest).toEqual(publicManifest);
-      expect(mcpManifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
-
-      vi.resetModules();
-      vi.doMock('node:fs/promises', async (importOriginal) => {
-        const orig = await importOriginal<typeof import('node:fs/promises')>();
-        return {
-          ...orig,
-          readFile: vi.fn(async (pathArg: any, enc?: any) => {
-            if (String(pathArg).endsWith('bng3-wasm-manifest.json')) {
-              return JSON.stringify({
-                ...mcpManifest,
-                modules: {
-                  ...mcpManifest.modules,
-                  bng3_finite: {
-                    ...mcpManifest.modules.bng3_finite!,
-                    wasm: {
-                      ...mcpManifest.modules.bng3_finite!.wasm,
-                      sha256: 'f'.repeat(64),
-                    },
-                  },
-                },
-              });
-            }
-            return orig.readFile(pathArg, enc);
-          }),
-        };
-      });
-
-      const { getBng3NodeClient: getIsolatedClient } = await import(
-        '../packages/mcp-server/src/bng3NodeClient.js'
-      );
-      await expect(getIsolatedClient('bng3_finite')).rejects.toThrow(/WASM_MANIFEST_MISMATCH/);
-      vi.doUnmock('node:fs/promises');
+      expect(browserManifest).toEqual(publicManifest);
+      expect(browserManifest.abi_version).toBe(BNG_HOST_ABI_VERSION);
     });
   });
 });

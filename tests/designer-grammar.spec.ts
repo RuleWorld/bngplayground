@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { BioParser } from "../services/grammar/parser";
 import { BNGLGenerator } from "../services/grammar/generator";
 import { validateInteractionSentence } from "../services/grammar/validator";
-import { composeModelFromStatements } from "../packages/mcp-server/src/services/intelligence/compose";
 
 const SIMPLE_DOC = [
   "Define A with sites b",
@@ -87,20 +86,5 @@ describe("Designer grammar ontology + validator", () => {
     const check = validateInteractionSentence(valid);
     expect(check.isValid).toBe(true);
     expect(check.errors).toHaveLength(0);
-  });
-});
-
-describe("Grammar parity between Designer and MCP", () => {
-  it("MCP compose uses canonical services grammar output", () => {
-    const canonicalSentences = BioParser.parseDocument(SIMPLE_DOC);
-    const canonicalBNGL = BNGLGenerator.generate(canonicalSentences);
-    const composed = composeModelFromStatements({
-      statements: SIMPLE_DOC.split("\n").filter(
-        (line) => line.trim().length > 0,
-      ),
-    });
-
-    expect(composed.code).toEqual(canonicalBNGL);
-    expect(composed.analysis.recognizedCount).toBeGreaterThan(0);
   });
 });

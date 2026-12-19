@@ -26,14 +26,15 @@ interface VersionHistoryTabProps {
   onSimulate: (options: SimulationOptions) => void;
   isSimulating: boolean;
   modelId?: string | null;
+  modelName?: string | null;
 }
 
 export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
-  model, bnglCode, onCodeChange, modelId,
+  model, bnglCode, onCodeChange, modelId, modelName,
 }) => {
   const modelKey = useMemo(
-    () => getVersionHistoryKey(model?.name, modelId),
-    [model?.name, modelId]
+    () => getVersionHistoryKey(modelName ?? model?.name, modelId),
+    [modelName, model?.name, modelId]
   );
 
   const [dag, setDag] = useState<VersionDAG | null>(() => loadModelVersionDAG(modelKey));
@@ -206,7 +207,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
     return d.toLocaleTimeString();
   };
 
-  if (!model) {
+  if (!model && !dag) {
     return (
       <div className="text-slate-500 dark:text-slate-400 p-4">
         Parse a model to use version tracking.

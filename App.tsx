@@ -21,7 +21,6 @@ import { validateBNGLModel, validationWarningsToMarkers } from './services/model
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
-import { updatePreparedModel } from './services/bngl/preparedModel';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
@@ -457,7 +456,7 @@ function App() {
             <span>
               Simulation ({effectiveMethod}) completed.&nbsp;
               Explore: <button className="underline" onClick={() => setActiveVizTab(0)}>Time Courses</button>,{' '}
-              <button className="underline" onClick={() => setActiveVizTab(2)}>Regulatory Graph</button>
+              <button className="underline" onClick={() => setActiveVizTab(1)}>Network</button>
             </span>
           )
         });
@@ -947,7 +946,8 @@ function App() {
             setLoadedModelName(shared.name ?? null);
           }
 
-          clearModelFromUrl();
+          // Keep the shared hash in the URL so reloading or bookmarking preserves the shared model;
+          // clearModelFromUrl() is called only when the user later loads a different model.
           setStatus({ type: 'success', message: 'Model loaded from shared link!' });
           await handleParse(shared.code);
           return;
@@ -1096,6 +1096,7 @@ function App() {
       workspace.manager.updateTabContent(activeTab.id, newCode);
     }
 
+    clearModelFromUrl();
     setCode(newCode);
     setModel(null);
     setResults(null);
@@ -1129,6 +1130,7 @@ function App() {
         timeoutMs: SBML_IMPORT_TIMEOUT_MS,
         description: `SBML import (${file.name})`,
         sourceName: file.name,
+        atomize: true,
       });
       if (result.success && result.bngl) {
         handleCodeChange(result.bngl);
@@ -1541,13 +1543,35 @@ function App() {
                   bnglCode={code}
                   modelSource={completedModelSource}
                   simulationOptions={simOptions}
+                  modelId={loadedModelId}
+                  modelName={loadedModelName}
                   onRequestPreparedNetwork={loadPreparedNetwork}
                   onRequestSpeciesData={loadSpeciesTrajectory}
+                  onRestoreVersion={(restoredCode) => {
+                    setCode(restoredCode);
+                    codeRef.current = restoredCode;
+                    setEditorResetKey((prev) => prev + 1);
+                    setResults(null);
+                    setCompletedModelSource(null);
+                    setValidationWarnings([]);
+                    setEditorMarkers([]);
+                    const activeTab = workspace.manager.getActiveTab();
+                    if (activeTab) {
+                      workspace.manager.updateTabContent(activeTab.id, restoredCode);
+                    }
+                    setStatus({ type: 'success', message: 'Restored version from history.' });
+                    void handleParse(restoredCode);
+                  }}
                   onLoadModel={(modelCode, name, id) => {
-                    setLoadedModelId(id);
+                    const prevModelId = loadedModelId;
+                    setLoadedModelId(id || null);
                     setLoadedModelName(name);
                     handleCodeChange(modelCode);
-                    setStatus({ type: 'success', message: `Loaded ${name} from Model Explorer` });
+                    setStatus({ type: 'success', message: `Loaded ${name}` });
+                    // If id is empty or unchanged, the loadedModelId effect won't trigger parse automatically
+                    if (!id || id === prevModelId) {
+                      void handleParse(modelCode);
+                    }
                   }}
                 />
               </ErrorBoundary>

@@ -356,12 +356,32 @@ describe('bnglWorker real BNG3 WASM interchange & graph tests', () => {
     expect((getMsg(403).payload as { success: boolean; bngl: string }).success).toBe(true);
     expect((getMsg(403).payload as { bngl: string }).bngl).toContain('begin reaction rules');
 
-    const compSbml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true"><model id="m"/></sbml>`;
+    const compSbml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="m">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+  </model>
+</sbml>`;
     await sendAndWait(404, 'atomize', compSbml, 'atomize_success');
-    expect(getMsg(404).payload).toMatchObject({
+    expect((getMsg(404).payload as { success: boolean; bngl: string }).success).toBe(true);
+    expect((getMsg(404).payload as { bngl: string }).bngl).toContain('begin model');
+
+    const fbcSbml = `<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version2" level="3" version="1" fbc:required="false">
+  <model id="m_fbc" fbc:strict="true">
+    <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+    </fbc:listOfObjectives>
+  </model>
+</sbml>`;
+    await sendAndWait(408, 'atomize', fbcSbml, 'atomize_success');
+    expect(getMsg(408).payload).toMatchObject({
       success: false,
       code: 'UNSUPPORTED_SBML_PACKAGE',
-      unsupportedPackages: ['comp'],
+      unsupportedPackages: ['fbc'],
       nativeRouteHint: 'bionetgen.from_sbml()',
     });
 

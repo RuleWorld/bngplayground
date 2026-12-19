@@ -8,93 +8,75 @@
 
 ## Features
 
-- BNGL editor + parser (client-side ANTLR4)
-- Network generation and simulation in the browser (Web Worker + WASM)
-- **ODE Solvers**: CVODE (SUNDIALS) for stiff/adaptive ODEs and RK4 for fixed-step integration (legacy `rosenbrock23`, `rk45`, and `webgpu_rk4` solvers are deprecated and slated for removal)
-- **Stochastic Solvers**: SSA (Gillespie), PLA (partitioned leaping), PSA (hybrid ODE/SSA via Haseltine-Rawlings adaptive scaling)
-- **Network-Free Simulation**: Integrated **NFsim** (WASM) for efficient simulation without network generation
-- **Large Network Support**: Symmetry reduction using **Nauty** WASM for fast canonical labeling
+- **BNGL Editor & IDE Workspace**: Monaco editor, ANTLR4-based BNGL parsing/linting (`services/parseBNGL.ts`), and an IDE workspace navigator (`components/workspace/`, `src/hooks/useWorkspace.ts`)
+- **BNG3 WebAssembly Engine**: Network generation, simulation, SBML interchange, and structural analysis running in Web Workers (`services/bnglWorker.ts`) over pinned upstream **RuleWorld/BNG3** WASM modules (`public/bng3/`: `bng3_finite.wasm`, `bng3_nf.wasm`, `bng3_interchange.wasm`)
+- **ODE Solvers**: SUNDIALS `v7.6.0` CVODE (`cvode`, `cvode_sparse`, `auto`) plus `rk4` and `euler` (retired legacy `rosenbrock23`, `rk45`, and `webgpu_rk4` solvers fail explicitly with `UNSUPPORTED_LEGACY_SOLVER`)
+- **Stochastic & Hybrid Solvers**: Gillespie `ssa`, `pla` (partitioned leaping), and `psa` (hybrid ODE/SSA)
+- **Network-Free Simulation**: Integrated **NFsim** (`bng3_nf.wasm`, `nfcore`/`nfnext`) for efficient simulation directly from rules without network generation
+- **Large Network Support**: Symmetry reduction using BNG3's integrated C++ Nauty canonical labeling inside `bng3_finite.wasm`
+- **Unified C++20 SBML Atomizer & Interchange**: `bng3_interchange.wasm` supports `sbml_to_bngl` (`comp`, `multi`, linear `algebraicRule`, `delay()` / events, `render` metadata) and exports (`sbml`, `sbml_multi`, `sedml`, `omex`, `ode`, `net`)
 - **Multi-Compartment Support (cBNGL)**: Full support for compartmentalized models with molecule transport
 - **Visual Designer**: Construct models using a structured visual interface
 - **What-If Comparison Mode**: Run baseline vs modified-parameter simulations and compare trajectories in real-time
-- **Enhanced Example Gallery**: 482 curated RuleHub models with semantic search across 426 embedded models (powered by TensorFlow.js)
-- Interactive charts (series toggle / isolate, zoom, export)
-- **Analysis Modules**: Parameter scan, dose-response, perturbation screen, linear noise approximation, first passage time, NFsim post-processing, identifiability (FIM), steady state, parameter estimation, flux analysis, verification
+- **Enhanced Example Gallery**: 482 curated RuleHub models with client-side semantic search across 426 embedded models (powered by `@xenova/transformers` and `Xenova/all-MiniLM-L6-v2`)
+- **Interactive Charts & Analysis Modules**: Parameter scan (1D/2D), dose-response, perturbation screen, linear noise approximation, first passage time, identifiability (FIM), profile likelihood, Sobol sensitivity, steady state, bifurcation analysis, parameter estimation, flux/CRNT analysis, verification, PK/PD, and temporal information theory
 - **Bayesian Inference**: ABC-SMC parameter estimation with posterior predictive simulation and credible bands
-- **Provenance Recording**: PROV-O JSON-LD export, RO-Crate packaging for reproducible workflows
-- **URL State Sharing**: Compressed model sharing via pako-compressed URLs
-- **Neural ODE Surrogates**: TF.js-powered neural ODE approximations for fast inference
+- **Provenance Recording**: BNG3 execution provenance (`bng3_commit`, `abi_version`), PROV-O JSON-LD export, and RO-Crate / OMEX packaging for reproducible workflows
+- **URL State Sharing**: Compressed model sharing via `pako`-compressed URLs
 - **Publication Figure Pipeline**: Export figures with PLOS/Nature/Cell presets at 300 DPI
-- **CVODES Forward Sensitivity Analysis**: Compute parameter sensitivities alongside ODE solutions
 - **Dynamic Contact Map**: Interactive overlays with rule highlighting and animated simulations
-- **MCP Server**: 36 task-oriented tools in the default `stable` profile (45 tools in the opt-in `full` profile) for programmatic model analysis (parse, simulate, calibration, sensitivity, inference, verification, and multiscale workflows)
+- **MCP Server**: Maintained natively in Python inside upstream [`RuleWorld/BNG3`](https://github.com/RuleWorld/BNG3) (`bionetgen mcp`, including the interactive MCP App result views)
 
 ## Quick Start
 
 ```bash
 npm install
-npm run build
+npm run build:quick
+npm run build:verify
 npm run dev
 ```
 
-## MCP Client Installation
+Then open `http://localhost:3000/bngplayground/` (configured by `base: process.env.VITE_BASE_PATH || '/bngplayground/'` in `vite.config.ts`). Use `npm run build` instead of `npm run build:quick` when you also want to regenerate `public/model-embeddings.json`.
 
-Cross-platform installation instructions for Claude Desktop, Claude Code, Codex, ChatGPT, Claude.ai, and Claude Cowork are in the [MCP server guide](packages/mcp-server/README.md).
+## MCP Server
 
-### MCP Capabilities Snapshot
-
-The MCP package (`packages/mcp-server`) exposes **36 tools** in the default `stable` profile (**45 tools** in the opt-in `full` profile including legacy compatibility aliases) across:
-
-- Core model lifecycle (parse, validate, network generation, simulation, parameter scans)
-- Calibration workflows (parameter fitting, PEtab import, model reduction)
-- Sensitivity and inference (Sobol analysis, identifiability, Bayesian inference, optimal experiment design)
-- Intelligence assistance (model composition, editing, diagnosis, explanation)
-- Advanced analysis and formal methods (verification, bifurcation, temporal information analysis, symbolic steady state, perturbation screening, dose-response, QSSA)
-- Applied domains (PK/PD workflows and multiscale simulation)
-
-For the authoritative tool list and schemas, see [packages/mcp-server/README.md](packages/mcp-server/README.md) and [packages/mcp-server/src/index.ts](packages/mcp-server/src/index.ts).
+The BioNetGen MCP server has moved upstream into [`RuleWorld/BNG3`](https://github.com/RuleWorld/BNG3) as a native Python server (`bionetgen mcp [--profile stable|full]`) backed directly by the C++20 BNG3 engine, including RuleHub search and the interactive MCP App result views. See [docs/mcp-server.md](docs/mcp-server.md) for details.
 
 ## Scripts
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start the Vite dev server |
-| `npm run build` | Production build (also generates semantic-search embeddings) |
-| `npm run build:quick` | Production build without embeddings generation |
-| `npm run build:full` | Full build including verification |
-| `npm run preview` | Preview the production build |
-| `npm run test` | Run Vitest once |
+| `npm run dev` | Sync RuleHub gallery and start the Vite dev server |
+| `npm run build` | Production build (syncs gallery, regenerates semantic-search embeddings, runs `vite build`) |
+| `npm run build:quick` | Fast production build without gallery sync or embedding regeneration |
+| `npm run build:verify` | Verify `dist/bng3/` SHA-256 digests and zero legacy artifacts against `src/config/bng3-wasm-manifest.json` |
+| `npm run build:full` | Full production build followed by `build:verify` |
+| `npm run preview` | Preview the production build locally |
+| `npm run type-check` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm run lint` | Run ESLint across the repository |
+| `npm run test` | Run Vitest once (`vitest.config.ts`) |
 | `npm run test:fast` | Hang-safe narrow unit test gate |
-| `npm run test:full:safe` | Hang-safe full scientific test suite |
+| `npm run test:full:safe` | Hang-safe full scientific test suite (`vitest.full.config.ts`) |
+| `npm run test:tool-init` | Playwright browser tool-initialization and BNG3 ODE/SSA/NFsim smoke check |
 | `npm run test:watch` | Run Vitest in watch mode |
+| `npm run sync-gallery` | Sync RuleHub gallery manifest and examples |
 | `npm run generate:gdat` | Regenerate GDAT reference fixtures |
 | `npm run generate:embeddings` | Generate `public/model-embeddings.json` for semantic search |
 
-### Rebuilding WASM artifacts
+### BNG3 WASM Provenance & Verification
 
-**CVODE (SUNDIALS)** — stiff ODE solver:
-```bash
-cd wasm-sundials
-./build_wasm.sh        # Linux/macOS
-build_wasm.bat         # Windows
-```
+The browser app loads pinned **RuleWorld/BNG3** WebAssembly modules from `public/bng3/`:
 
-**NFsim** — network-free stochastic simulator:
-```bash
-# Requires NFSIM_SRC env var pointing to the akutuva21/nfsim C++ source
-cd wasm-nfsim
-./build_wasm.sh        # Linux/macOS
-build_wasm.bat         # Windows
+- `bng3_finite.wasm` (`2,300,915 B` / `858,986 B` gzip) — session management, network generation with integrated Nauty symmetry reduction, SUNDIALS `v7.6.0` CVODE / RK4 / Euler, SSA / PLA / PSA, and parameter scans
+- `bng3_nf.wasm` (`2,075,033 B` / `782,843 B` gzip) — network-free NFsim (`nfcore` / `nfnext`)
+- `bng3_interchange.wasm` (`4,886,917 B` / `1,793,705 B` gzip) — unified C++20 SBML atomizer (`sbml_to_bngl`), interchange exports (`bngl_to_export`), and structural/sensitivity analyses (`analyze`)
 
-# Or fetch the latest pre-built artifacts from CI (requires GitHub CLI):
-./tools/fetch-nfsim-wasm.sh
-```
-Build outputs land in `public/nfsim.js` and `public/nfsim.wasm` automatically.
+Every artifact is pinned by SHA-256 digest, `abi_version` (`65536`), and `bng3_commit` in `src/config/bng3-wasm-manifest.json` and verified at runtime by `services/bng3Loader.ts`, and at build time by `npm run build:verify`.
 
 ## Workflow
 
 1. Pick a model from the Example Gallery (or paste your own BNGL).
-2. Edit BNGL in the editor.
+2. Edit BNGL in the editor (or manage multi-file workspaces in the IDE Workspace Navigator).
 3. Click **Parse** to (re)parse the model.
 4. Run a simulation (ODE, SSA, PLA, PSA, or NFsim) and explore results in the tabs.
 
@@ -108,7 +90,7 @@ The Example Gallery features a curated library of **482 BioNetGen models** synce
 - **Cell Cycle & Death**: Mitosis, apoptosis, and cell cycle checkpoints.
 - **Metabolism**: Metabolic pathways, enzyme kinetics, and glucose homeostasis.
 - **Developmental Biology**: Morphogens, differentiation, and tissue patterning.
-- **Ecology & Evolution**: Predator-prey dynamics, food webs, infectious disease (Zombies), and spatial niche models.
+- **Ecology & Evolution**: Predator-prey dynamics, food webs, infectious disease, and spatial niche models.
 - **Mathematics & Physics**: Strange attractors (Lorenz), N-body gravity, wave equations, bouncing balls, and quantum-inspired circuits.
 - **Computer Science & Algorithms**: Encryption, Huffman coding, Regex engines, PID controllers, and even a BNGL-in-BNGL interpreter.
 - **Machine Learning & Signal Processing**: Bio-inspired implementations of K-means, SVMs, Q-learning, Hopfield networks, Fourier synthesizers, and Kalman filters.
@@ -118,20 +100,18 @@ The Example Gallery features a curated library of **482 BioNetGen models** synce
 
 ### Performance & Parity
 
-We maintain high fidelity with canonical BioNetGen (`BNG2.pl` and the native C++ `BNG3` core) and provide high-performance simulation capabilities:
+We maintain high fidelity with canonical BioNetGen (`BNG2.pl` and the upstream C++ `RuleWorld/BNG3` core) and provide native-speed WASM simulation capabilities:
 
-- **High Precision**: Integrated **CVODE (SUNDIALS)** solver handles stiff ODE systems with adaptive time-stepping.
-- **Scalability**: Accelerated by **Nauty (WASM)** for fast symmetry reduction and canonical labeling in large reaction networks.
-- **Network-Free**: Native **NFsim** support for simulating models that are too large for network expansion.
+- **High Precision**: Integrated **SUNDIALS `v7.6.0` CVODE** solver inside `bng3_finite.wasm` handles stiff ODE systems with adaptive time-stepping.
+- **Scalability**: Accelerated by BNG3's integrated **Nauty** symmetry reduction and canonical labeling in large reaction networks.
+- **Network-Free**: Native **NFsim** (`bng3_nf.wasm`) support for simulating models that are too large for network expansion.
 - **Multi-Compartment**: Full support for **cBNGL** (Compartmental BioNetGen) across both ODE and stochastic solvers.
 - **Hybrid Simulation**: PSA (Partitioned Stochastic Algorithm) adaptively partitions species between ODE and SSA based on copy number.
 
 Search capabilities include:
 
 - **Keyword search**: Fast text matching across model names and descriptions.
-- **Semantic search**: Natural-language queries (e.g., "MAPK pathway with feedback") using Vector embeddings.
-
-Semantic search uses a precomputed embeddings index at `public/model-embeddings.json`.
+- **Semantic search**: Natural-language queries (e.g., "MAPK pathway with feedback") using precomputed embeddings in `public/model-embeddings.json` and client-side inference via `@xenova/transformers` (`Xenova/all-MiniLM-L6-v2`).
 
 - `npm run build` regenerates embeddings automatically.
 - Use `npm run build:quick` to skip embedding generation during rapid iteration.
@@ -151,7 +131,6 @@ The UI exposes a small set of core tabs by default, with additional analysis tab
 - **Parameter Scan**
   - **1D scan**: sweep a parameter range and plot an observable vs parameter value (drag-to-zoom supported).
   - **2D scan**: heatmap of an observable across two parameters (hover tooltip, click-to-pin, and it scales to fill the panel).
-  - Optional surrogate training for fast sweeps on large parameter spaces.
 
 - **Regulatory Graph**
   - Graph view of how rules influence molecular states.
@@ -165,135 +144,70 @@ The UI exposes a small set of core tabs by default, with additional analysis tab
 - **Identifiability (FIM)**: Fisher Information Matrix analysis, eigen/sensitivity views, and heatmaps.
 - **Steady State**: run an extended ODE sweep and detect steady state (result appears as the final point in Time Courses).
 - **Parameter Estimation**: fit parameters to experimental time-series data (includes priors and convergence diagnostics).
-- **Flux Analysis**: compute and visualize reaction flux contributions from the expanded reaction network.
+- **Flux Analysis**: compute and visualize reaction flux and CRNT structural analysis from the expanded reaction network.
 - **Verification**: define constraints over observables (inequalities, equality, conservation) and check against simulation results.
+- Additional analysis tabs in `components/tabs/` include **Bifurcation**, **Sobol Sensitivity**, **Profile Likelihood**, **ABC-SMC**, **PK/PD**, **Temporal Analysis**, **Trajectory Explorer**, **Network Analysis**, and **Version History**.
 
 ## Architecture
 
 ```mermaid
 graph TD
-    UI["React Frontend (App)"]
-    AppSvc["App-level Services\n(services/)"]
-    Engine["Engine Package\n(packages/engine — @bngplayground/engine)"]
-    Worker["Web Workers"]
-    Solvers["WASM Solvers\n(CVODE · NFsim · Nauty)"]
-    Analysis["Analysis & Visualization"]
+    UI["React Frontend (App.tsx, components/)"]
+    AppSvc["Worker & Analysis Services (services/)"]
+    Worker["Web Worker (services/bnglWorker.ts)"]
+    Bridge["BNG3 Host ABI v1 Bridge (services/bng3Loader.ts)"]
+    WASM["BNG3 WASM Modules\n(bng3_finite · bng3_nf · bng3_interchange)"]
 
     UI --> AppSvc
-    AppSvc --> Engine
     AppSvc --> Worker
-    Worker --> Engine
-    Worker --> Solvers
-    AppSvc --> Analysis
+    Worker --> Bridge
+    Bridge --> WASM
 ```
 
-The codebase is split into two layers:
+## Directory Structure & Codebase Overview
 
-| Layer | Location | Purpose |
-|-------|----------|---------|
-| **App** | `App.tsx`, `components/`, `services/`, `hooks/` | React UI, worker communication, visualization |
-| **Engine** | `packages/engine/` (`@bngplayground/engine`) | Core algorithms: parser, graph, solvers, analysis |
-
-All legacy shims have been eliminated; consumers import core engine APIs directly from `@bngplayground/engine`. Remaining modules under `src/` have browser or framework dependencies (TF.js, WebGPU, Atomizer/libsbml, Web Workers, DOM APIs).
-
-## Directory Structure & Codebase Deep Dive
-
-### Top-level layout
-
-```
-bionetgen-web-simulator/
-├── App.tsx / index.tsx       # React entry points
-├── types.ts                  # Shared app-level type barrel export
-├── components/               # React UI components and 27 analysis tabs
-├── hooks/                    # Custom React hooks
-├── services/                 # App-level services (worker comms, UI helpers)
-│   ├── bnglService.ts        # Main worker communication layer
-│   ├── parseBNGL.ts          # Parser API wrapper
-│   ├── visualization/        # UI visualization helpers
-│   ├── grammar/              # Visual Designer grammar parser
-│   └── semanticSearch.ts     # TensorFlow.js semantic search
-├── src/                      # Browser-dependent services (WebGPU, TF.js, Atomizer, routing)
+```text
+julesplayground/
+├── App.tsx / index.tsx              # React entry points
+├── types.ts                         # Shared app-level type definitions
+├── components/                      # React UI components, tabs/, and workspace/ IDE navigator
+├── hooks/                           # Root UI hooks (useTheme.ts)
+├── src/
+│   ├── config/
+│   │   └── bng3-wasm-manifest.json  # Pinned BNG3 commit, ABI version, and SHA-256 digests
+│   ├── hooks/
+│   │   └── useWorkspace.ts          # IDE Workspace Navigator state
+│   ├── generated/                   # Synced RuleHub gallery data
+│   └── utils/                       # Browser helpers, share URL, transformers loader
+├── services/                        # Web Worker orchestration, BNG3 bridge, analyses, visualization
+│   ├── bng3/HostContract.ts         # Strictly typed BNG3 Host C ABI v1 contract
+│   ├── bng3Loader.ts                # WASM loader, SHA-256 manifest verifier, result mapper
+│   ├── bnglService.ts               # Main-thread worker RPC client
+│   ├── bnglWorker.ts                # Web Worker dispatch to BNG3 WASM & analysis handlers
+│   ├── legacySolverGuard.ts         # Explicit UNSUPPORTED_LEGACY_SOLVER guard & alias mapping
+│   ├── parseBNGL.ts                 # ANTLR-based BNGL parser wrapper
+│   ├── semanticSearch.ts            # @xenova/transformers semantic search
+│   ├── analysis/                    # Sensitivity, FIM, flux, inference, steady-state, etc.
+│   ├── visualization/               # Contact map, regulatory graph, rule cartoons
+│   └── workspace/                   # File workspace providers
 ├── packages/
-│   ├── engine/               # @bngplayground/engine — all core algorithms
-│   │   └── src/
-│   │       ├── index.ts      # Public barrel export
-│   │       ├── interfaces/   # SimulationEngine interface + EngineRegistry
-│   │       ├── parser/       # ANTLR4 BNGL parser implementation
-│   │       ├── services/
-│   │       │   ├── graph/    # Network generation, matching, canonicalization (Nauty)
-│   │       │   ├── simulation/ # ODE/SSA/PLA/PSA/NFsim solvers + SimulationLoop
-│   │       │   ├── analysis/ # Dose-response, LNA, FPT, perturbation, FIM, flux, steady state
-│   │       │   ├── inference/ # ABC-SMC, posterior predictive
-│   │       │   ├── parity/   # BNG2.pl regression testing utilities
-│   │       │   └── debugger/ # Rule-firing diagnostics
-│   │       └── utils/        # Shared utility functions
-│   ├── mcp-server/           # @bngplayground/mcp-server — MCP server & interactive Apps
-│   └── rulehub/              # @bngplayground/rulehub — manifest, model loading, search
-├── wasm-nfsim/               # NFsim WASM build scripts (C++ source in akutuva21/nfsim)
-│   ├── build_wasm.sh         # Linux/macOS build
-│   ├── build_wasm.bat        # Windows build
-│   └── build-wasm.github-actions-template.yml
-├── wasm-sundials/            # CVODE (SUNDIALS) WASM build scripts + C source
-├── wasm-igraph/              # igraph WASM build scripts
-├── wasm-libbng/              # libBNG WASM build scripts
-├── wasm-spatial/             # Spatial reaction-diffusion WASM build scripts
-├── tools/
-│   ├── build/                # Embeddings & GDAT generation tools
-│   ├── validation/           # BNG2.pl comparison and reference validation
-│   └── fetch-nfsim-wasm.sh   # Fetch pre-built NFsim artifacts from CI
+│   └── rulehub/                     # @bngplayground/rulehub — manifest, model loading, search
 ├── public/
-│   ├── model-embeddings.json # Semantic search vector index (generated from RuleHub)
-│   ├── cvode.wasm            # Pre-built CVODE solver
-│   ├── nfsim.js / nfsim.wasm # Pre-built NFsim solver
-│   ├── nauty.wasm            # Pre-built Nauty canonical labeler
-│   ├── igraph.wasm           # Pre-built igraph network analysis module
-│   ├── libbng.wasm           # Pre-built libBNG module
-│   ├── libsbml.wasm          # Pre-built libSBML module
-│   └── spatial.wasm          # Pre-built spatial simulation module
-├── scripts/                  # Developer utilities, benchmarks, parity, and CI scripts
-└── tests/                    # Vitest test suite (*.spec.ts)
+│   ├── bng3/                        # Pinned BNG3 WASM bundle (bng3_finite, bng3_nf, bng3_interchange)
+│   └── model-embeddings.json        # Semantic search vector index (426 embedded RuleHub models)
+├── tools/                           # Build (embeddings, GDAT) and BNG2.pl validation scripts
+├── scripts/                         # Build verification (check_dist.js), gallery sync, CI scripts
+└── tests/                           # Vitest and Playwright test suites
 ```
-
-### Key entry points
-
-- `App.tsx` — app shell and routing
-- `components/EditorPanel.tsx` — BNGL editor and run controls
-- `components/VisualizationPanel.tsx` — analysis tab container
-- `services/bnglService.ts` — worker communication (parse / simulate)
-- `packages/engine/src/index.ts` — engine public API
-- `tools/build/generateEmbeddings.mjs` — build-time semantic search embeddings
-
-### Services organization
-
-**App-level (`services/`)** — interface between React and the engine:
-- `bnglService.ts` / `bnglWorker.ts`: worker lifecycle, parse/simulate requests
-- `semanticSearch.ts`: TensorFlow.js vector search
-- `cvode_loader.js` / `nauty_loader.js`: WASM loader glue
-
-**Engine core (`packages/engine/src/services/`)** — pure algorithmic implementations:
-- `graph/NetworkGenerator.ts`: rule-based network expansion
-- `graph/core/`: Species, Rxn, Matcher, canonical labeling (Nauty)
-- `simulation/ODESolver.ts`: CVODE WASM integration (primary stiff solver)
-- `simulation/PSASimulator.ts`: Hybrid ODE/SSA partitioned stochastic algorithm
-- `simulation/nfsim/`: NFsim adapter and result parsing
-- `analysis/`: dose-response, LNA, first passage time, perturbation screen, NFsim post-processing, FIM, flux, steady-state
-- `inference/`: ABC-SMC Bayesian inference, posterior predictive simulation
-
-- **Concurrency**: Distributed Web Worker pool for parsing, network generation, and simulation, ensuring 0 ms UI lag even during stiff ODE solving.
-- **WASM Acceleration**: Native-speed solvers for CVODE, NFsim, and Nauty (canonical labeling).
-- **Semantic Search**: Client-side vector embeddings via TensorFlow.js for natural-language model discovery.
-- **Parallel Trajectories**: Core Comparison Engine for real-time "What-If" parameter perturbation analysis.
 
 ## Monorepo Summary
 
-BNG Playground uses a monorepo architecture with clear separation of concerns:
+BNG Playground uses a monorepo architecture powered by upstream **BNG3 WASM**:
 
-- **Engine** (`packages/engine`): Pure TypeScript, zero browser dependencies. Contains all core algorithms (parsing, simulation, analysis).
-- **MCP Server** (`packages/mcp-server`): 36 default (`stable`) / 45 (`full`) tool endpoints for programmatic access.
-- **RuleHub** (`packages/rulehub`): Manifest, model loading, and search primitives.
-- **App Root**: React UI with 27 analysis tabs, Web Worker orchestration, and WASM module loading.
-- **7 WASM Modules**: CVODE (SUNDIALS), NFsim, Nauty, igraph, libBNG, libSBML, and Spatial for native-speed computation.
+- **App & Services** (`App.tsx`, `components/`, `services/`, `src/`): React 19 UI, IDE workspace navigator, Web Worker orchestration, and BNG3 Host ABI v1 bridge (`services/bng3Loader.ts`).
+- **RuleHub** (`packages/rulehub`): Manifest, model loading, and search primitives across 482 curated models.
+- **3 BNG3 WASM Modules** (`public/bng3/`): `bng3_finite.wasm`, `bng3_nf.wasm`, and `bng3_interchange.wasm`.
 
-## License:
+## License
 
 MIT

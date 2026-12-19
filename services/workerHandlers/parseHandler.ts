@@ -13,6 +13,7 @@ import {
   requiresCompartmentResolution,
 } from '../bngl/CompartmentResolver';
 import { inspectAndValidateWithBng3, sbmlToBnglWithBng3, Bng3UnsupportedSbmlError } from '../bng3Loader';
+import { isRecord } from './guards';
 import type { JobState } from './types';
 
 // ---- Shared context contract ------------------------------------------------
@@ -85,11 +86,56 @@ export async function handleAtomize(
   ctx.workerVerboseLog(`[Worker] Received atomize request ${id}`);
   ctx.registerJob(id);
   try {
-    const sbmlXml = typeof payload === 'string' ? payload : '';
+    const sbmlXml = typeof payload === 'string'
+      ? payload
+      : (isRecord(payload) && typeof payload.sbmlXml === 'string' ? payload.sbmlXml : '');
+    const atomizeOpt = isRecord(payload) && typeof payload.atomize === 'boolean'
+      ? payload.atomize
+      : true;
+    const sourceName = isRecord(payload) && typeof payload.sourceName === 'string'
+      ? payload.sourceName
+      : 'model.sbml';
+    const bng2Dialect = isRecord(payload) && typeof payload.bng2Dialect === 'boolean'
+      ? payload.bng2Dialect
+      : undefined;
+    const allowLossy = isRecord(payload) && typeof payload.allowLossy === 'boolean'
+      ? payload.allowLossy
+      : undefined;
+    const useId = isRecord(payload) && typeof payload.useId === 'boolean'
+      ? payload.useId
+      : undefined;
+    const annotation = isRecord(payload) && typeof payload.annotation === 'boolean'
+      ? payload.annotation
+      : undefined;
+    const tEnd = isRecord(payload) && typeof payload.tEnd === 'number'
+      ? payload.tEnd
+      : undefined;
+    const nSteps = isRecord(payload) && typeof payload.nSteps === 'number'
+      ? payload.nSteps
+      : undefined;
+    const actions = isRecord(payload) && typeof payload.actions === 'string'
+      ? payload.actions
+      : undefined;
+    const replaceLocParams = isRecord(payload) && typeof payload.replaceLocParams === 'boolean'
+      ? payload.replaceLocParams
+      : undefined;
+
     if (!sbmlXml.trim()) {
       throw new Error('SBML XML input is empty');
     }
-    const imported = await sbmlToBnglWithBng3({ sbmlXml, atomize: false, sourceName: 'model.sbml' });
+    const imported = await sbmlToBnglWithBng3({
+      sbmlXml,
+      atomize: atomizeOpt,
+      sourceName,
+      bng2Dialect,
+      allowLossy,
+      useId,
+      annotation,
+      tEnd,
+      nSteps,
+      actions,
+      replaceLocParams,
+    });
     const response: WorkerResponse = {
       id,
       type: 'atomize_success',
