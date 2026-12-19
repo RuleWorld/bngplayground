@@ -87,15 +87,15 @@ function App() {
     setStatus(notice);
   }, []);
   const workspace = useWorkspace({ onNotice: handleWorkspaceNotice });
-  const prevActiveTabIdRef = useRef<string | null>(null);
-  const prevActiveTabContentRef = useRef<string | null>(null);
 
   // Auto-open Explorer when a workspace becomes active
-  useEffect(() => {
+  const [prevWorkspace, setPrevWorkspace] = useState(workspace.snapshot.workspace);
+  if (workspace.snapshot.workspace !== prevWorkspace) {
+    setPrevWorkspace(workspace.snapshot.workspace);
     if (workspace.snapshot.workspace) {
       setIsExplorerOpen(true);
     }
-  }, [workspace.snapshot.workspace]);
+  }
 
   // Global Cmd/Ctrl+B shortcut to toggle File Navigator
   useEffect(() => {
@@ -824,31 +824,35 @@ function App() {
   }, [code]);
 
   // Synchronize active workspace tab switches and external disk reloads into the editor
-  useEffect(() => {
-    const tab = workspace.activeTab;
-    if (!tab) {
-      prevActiveTabIdRef.current = null;
-      prevActiveTabContentRef.current = null;
-      return;
-    }
+  const [pendingWorkspaceParse, setPendingWorkspaceParse] = useState<{ key: string; content: string } | null>(null);
+  const activeWorkspaceTab = workspace.activeTab;
+  const [prevWorkspaceTabSync, setPrevWorkspaceTabSync] = useState<{
+    id: string | null;
+    content: string | null;
+  }>({ id: null, content: null });
 
-    const switchedTab = prevActiveTabIdRef.current !== tab.id;
+  if (!activeWorkspaceTab) {
+    if (prevWorkspaceTabSync.id !== null || prevWorkspaceTabSync.content !== null) {
+      setPrevWorkspaceTabSync({ id: null, content: null });
+    }
+  } else {
+    const switchedTab = prevWorkspaceTabSync.id !== activeWorkspaceTab.id;
     const externallyReloaded =
       !switchedTab &&
-      prevActiveTabContentRef.current !== tab.content &&
-      tab.content !== codeRef.current;
-
-    prevActiveTabIdRef.current = tab.id;
-    prevActiveTabContentRef.current = tab.content;
+      prevWorkspaceTabSync.content !== activeWorkspaceTab.content &&
+      activeWorkspaceTab.content !== code;
 
     if (switchedTab || externallyReloaded) {
-      setCode(tab.content);
-      codeRef.current = tab.content;
-      setLoadedModelName(tab.title.replace(/\.bngl$/i, ''));
-      setLoadedModelId(tab.isScratch ? (tab.scratchModelId ?? null) : null);
+      setPrevWorkspaceTabSync({ id: activeWorkspaceTab.id, content: activeWorkspaceTab.content });
+      setCode(activeWorkspaceTab.content);
+      setLoadedModelName(activeWorkspaceTab.title.replace(/\.bngl$/i, ''));
+      setLoadedModelId(activeWorkspaceTab.isScratch ? (activeWorkspaceTab.scratchModelId ?? null) : null);
 
-      if (isBnglFile(tab.path) && !tab.tooLarge && tab.content.trim().length > 0) {
-        void handleParse(tab.content);
+      if (isBnglFile(activeWorkspaceTab.path) && !activeWorkspaceTab.tooLarge && activeWorkspaceTab.content.trim().length > 0) {
+        setPendingWorkspaceParse({
+          key: `${activeWorkspaceTab.id}:${activeWorkspaceTab.content.length}`,
+          content: activeWorkspaceTab.content,
+        });
       } else if (switchedTab) {
         setModel(null);
         setResults(null);
@@ -856,8 +860,23 @@ function App() {
         setValidationWarnings([]);
         setEditorMarkers([]);
       }
+    } else if (prevWorkspaceTabSync.content !== activeWorkspaceTab.content) {
+      setPrevWorkspaceTabSync({ id: activeWorkspaceTab.id, content: activeWorkspaceTab.content });
     }
-  }, [workspace.activeTab, handleParse]);
+  }
+
+  useEffect(() => {
+    if (!pendingWorkspaceParse) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void handleParse(pendingWorkspaceParse.content);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingWorkspaceParse, handleParse]);
 
   const handleExportWorkspaceZip = useCallback(async () => {
     const blob = await workspace.manager.exportProjectZip();
