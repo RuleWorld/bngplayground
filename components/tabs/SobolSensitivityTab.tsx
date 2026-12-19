@@ -46,25 +46,35 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
   // Parameter selection
   const [paramBounds, setParamBounds] = useState<Record<string, { min: number; max: number; active: boolean }>>({});
 
-  // Initialize parameter bounds if not set
-  React.useEffect(() => {
+  // Reset parameter bounds and focus observable whenever the model changes
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  if (model !== prevModel) {
+    setPrevModel(model);
     setResults(null);
+    setError(null);
     setCompletedModelSource(null);
-    if (model && Object.keys(paramBounds).length === 0) {
+    if (!model) {
+      setParamBounds({});
+      setSelectedObs('');
+    } else {
       const initial: typeof paramBounds = {};
       Object.entries(model.parameters).forEach(([name, value]) => {
+        const safeMin = !Number.isFinite(value) || value === 0
+          ? 0
+          : Number((value > 0 ? value * 0.1 : value * 10).toPrecision(6));
+        const safeMax = !Number.isFinite(value) || value === 0
+          ? 1
+          : Number((value > 0 ? value * 10 : value * 0.1).toPrecision(6));
         initial[name] = {
-          min: Number((value * 0.1).toPrecision(6)),
-          max: Number((value * 10).toPrecision(6)),
+          min: safeMin,
+          max: safeMax,
           active: true
         };
       });
       setParamBounds(initial);
-      if (model.observables.length > 0) {
-        setSelectedObs(model.observables[0].name);
-      }
+      setSelectedObs(model.observables[0]?.name ?? '');
     }
-  }, [model]);
+  }
 
   const activeParams = useMemo(() => {
     return Object.entries(paramBounds)

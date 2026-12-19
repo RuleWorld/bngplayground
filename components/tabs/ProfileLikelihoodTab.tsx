@@ -30,7 +30,7 @@ interface ProfileLikelihoodTabProps {
   bnglText?: string;
 }
 
-const DEFAULT_DATA = `# time, A, B
+const DEFAULT_DATA = `time, A, B
 0, 100, 0
 10, 60, 40
 20, 36, 64
@@ -55,16 +55,21 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<ExperimentalDataPoint[]>([]);
 
-  // Initialize selected parameters
-  React.useEffect(() => {
+  // Reset selected parameters whenever the model changes
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  if (model !== prevModel) {
+    setPrevModel(model);
     setResults(null);
+    setError(null);
     setCompletedModelSource(null);
     setCompletedExperimentalData([]);
-    if (model && selectedParams.length === 0) {
+    if (!model) {
+      setSelectedParams([]);
+    } else {
       const names = Object.keys(model.parameters);
       setSelectedParams(names.slice(0, 2));
     }
-  }, [model]);
+  }
 
   // Full reset so the user can start over with a fresh dataset.
   const handleStartOver = () => {
@@ -81,7 +86,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const handleRun = async () => {
     if (!model || selectedParams.length === 0) return;
 
-    let parsedData: ExperimentalDataPoint[] = [];
+    let parsedData: ExperimentalDataPoint[];
     try {
       parsedData = parseExperimentalData(dataInput);
       if (parsedData.length === 0) {

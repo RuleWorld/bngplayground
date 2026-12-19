@@ -50,23 +50,34 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
   const [priors, setPriors] = useState<Record<string, { min: number, max: number, active: boolean }>>({});
 
-  // Initialize priors from model parameters
-  React.useEffect(() => {
+  // Reset priors from model parameters whenever the model changes
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  if (model !== prevModel) {
+    setPrevModel(model);
     setResult(null);
+    setError(null);
     setCompletedModelSource(null);
     setCompletedExperimentalData([]);
-    if (model && Object.keys(priors).length === 0) {
+    if (!model) {
+      setPriors({});
+    } else {
       const initial: Record<string, { min: number, max: number, active: boolean }> = {};
       Object.entries(model.parameters).forEach(([name, value]) => {
+        const safeMin = !Number.isFinite(value) || value === 0
+          ? 0
+          : Number((value > 0 ? value / 10 : value * 10).toPrecision(6));
+        const safeMax = !Number.isFinite(value) || value === 0
+          ? 1
+          : Number((value > 0 ? value * 10 : value / 10).toPrecision(6));
         initial[name] = {
-          min: value / 10,
-          max: value * 10,
+          min: safeMin,
+          max: safeMax,
           active: name === 'ka' || name === 'kd' || name.endsWith('0') // Guessing defaults
         };
       });
       setPriors(initial);
     }
-  }, [model]);
+  }
 
   const activePriors = useMemo(() => {
     return Object.entries(priors)

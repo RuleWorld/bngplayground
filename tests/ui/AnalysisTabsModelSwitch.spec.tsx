@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { render, fireEvent, screen, waitFor, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { BNGLModel } from '../../types';
+
+const analyzeMock = vi.fn();
+
+vi.mock('../../services/bnglService', () => ({
+  bnglService: {
+    analyze: (...args: any[]) => analyzeMock(...args),
+    prepareModel: vi.fn(),
+    simulateCached: vi.fn(),
+    releaseModel: vi.fn(),
+    simulate: vi.fn(),
+    getModelSource: vi.fn(),
+  },
+}));
+
+vi.mock('../../hooks/useTheme', () => ({
+  useTheme: () => ['light', vi.fn()] as const,
+}));
+
+// Recharts ResponsiveContainer needs ResizeObserver in jsdom
+class MockResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
+import { FIMTab } from '../../components/tabs/FIMTab';
+import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
+import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
+
+function makeModel(
+  name: string,
+  parameters: Record<string, number>,
+  observables: string[],
+): BNGLModel {
+  return {
+    name,
+    parameters,
+    moleculeTypes: [{ name: 'A', components: [] }],
+    species: [{ name: 'A()', initialConcentration: 100 }],
+    observables: observables.map((obs) => ({ type: 'Molecules', name: obs, pattern: 'A()' })),
+    reactions: [],
+    reactionRules: [],
+  };
+}
+
+describe('Interactive analysis tabs reset state on model switch', () => {
+  beforeEach(() => {
+    analyzeMock.mockReset();
+    vi.stubGlobal('Worker', class {});
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('SobolSensitivityTab resets parameters, bounds (including <=0), and focus observable when switching models', async () => {
+    analyzeMock.mockResolvedValue({
+      analysis: 'sobol',
+      result: { totalEvaluations: 128, outputVariance: 1, s1: [0.6, 0.4], sT: [0.6, 0.4] },
+      warnings: [],
+      diagnostics: [],
+    });
+
+    const modelA = makeModel('ModelA', { alpha: 1, beta: 2 }, ['ObsA']);
+    const modelB = makeModel('ModelB', { gamma: 0, delta: -5 }, ['ObsB']);
+
+    const { rerender } = render(<SobolSensitivityTab model={modelA} bnglText="model A" />);
+    expect(screen.getByText('alpha')).toBeTruthy();
+
+    rerender(<SobolSensitivityTab model={modelB} bnglText="model B" />);
+
+    await waitFor(() => {
+      expect(screen.queryByText('alpha')).toBeNull();
+      expect(screen.getByText('gamma')).toBeTruthy();
+      expect(screen.getByText('delta')).toBeTruthy();
+    });
+
+    const obsSelect = screen.getByLabelText('Focus Observable') as HTMLSelectElement;
+    expect(obsSelect.value).toBe('ObsB');
+
+    const startButtons = screen.getAllByRole('button', { name: /Start Analysis/i });
+    fireEvent.click(startButtons[0]);
+
+    await waitFor(() => {
+      expect(analyzeMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [kind, opts] = analyzeMock.mock.calls[0];
+    expect(kind).toBe('sobol');
+    expect(opts.bnglSource).toBe('model B');
+    expect(opts.analysisOptions.parameter_names).toEqual(['gamma', 'delta']);
+    expect(opts.analysisOptions.observable).toBe('ObsB');
+    // Bounds must be strictly ordered (min < max) even for zero or negative nominal parameters
+    const lb = opts.analysisOptions.lower_bounds as number[];
+    const ub = opts.analysisOptions.upper_bounds as number[];
+    expect(lb[0]).toBeLessThan(ub[0]);
+    expect(lb[1]).toBeLessThan(ub[1]);
+  });
+
+  it('FIMTab clears stale results and resets selected parameters when switching models', async () => {
+    analyzeMock.mockResolvedValue({
+      analysis: 'fim',
+      result: {
+        parameterNames: ['alpha', 'beta'],
+        rank: 2,
+        conditionNumber: 1.5,
+        eigenvalues: [2, 1],
+        paramStdErrors: [0.1, 0.2],
+        unidentifiableParameters: [],
+        nullspaceDim: 0,
+      },
+      warnings: [],
+      diagnostics: [],
+    });
+
+    const modelA = makeModel('ModelA', { alpha: 1, beta: 2 }, ['ObsA']);
+    const modelB = makeModel('ModelB', { gamma: 3, delta: 4 }, ['ObsB']);
+
+    const { rerender } = render(<FIMTab model={modelA} bnglText="model A" />);
+    const runButtonsA = screen.getAllByRole('button', { name: /Run Local Sensitivity Analysis/i });
+    fireEvent.click(runButtonsA[0]);
+
+    await waitFor(() => {
+      expect(analyzeMock).toHaveBeenCalledTimes(1);
+    });
+
+    analyzeMock.mockClear();
+    analyzeMock.mockResolvedValue({
+      analysis: 'fim',
+      result: {
+        parameterNames: ['gamma', 'delta'],
+        rank: 2,
+        conditionNumber: 1.2,
+        eigenvalues: [3, 2],
+        paramStdErrors: [0.05, 0.05],
+        unidentifiableParameters: [],
+        nullspaceDim: 0,
+      },
+      warnings: [],
+      diagnostics: [],
+    });
+
+    rerender(<FIMTab model={modelB} bnglText="model B" />);
+
+    const runButtonsB = screen.getAllByRole('button', { name: /Run Local Sensitivity Analysis/i });
+    fireEvent.click(runButtonsB[0]);
+
+    await waitFor(() => {
+      expect(analyzeMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [kind, opts] = analyzeMock.mock.calls[0];
+    expect(kind).toBe('fim');
+    expect(opts.bnglSource).toBe('model B');
+    expect(opts.analysisOptions.parameter_names).toEqual(['gamma', 'delta']);
+  });
+
+  it('ProfileLikelihoodTab resets selected parameters when switching models', async () => {
+    analyzeMock.mockResolvedValue({
+      analysis: 'profile_likelihood',
+      result: {
+        bestChi2: 0.1,
+        chi2Threshold: 3.94,
+        profiles: [
+          { name: 'gamma', identifiability: 'identifiable', ciLow: 1, ciHigh: 5 },
+          { name: 'delta', identifiability: 'identifiable', ciLow: 2, ciHigh: 6 },
+        ],
+      },
+      warnings: [],
+      diagnostics: [],
+    });
+
+    const modelA = makeModel('ModelA', { alpha: 1, beta: 2 }, ['A', 'B']);
+    const modelB = makeModel('ModelB', { gamma: 3, delta: 4 }, ['A', 'B']);
+
+    const { rerender } = render(<ProfileLikelihoodTab model={modelA} bnglText="model A" />);
+    rerender(<ProfileLikelihoodTab model={modelB} bnglText="model B" />);
+
+    const startButtons = screen.getAllByRole('button', { name: /Start Analysis/i });
+    fireEvent.click(startButtons[0]);
+
+    await waitFor(() => {
+      expect(analyzeMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [kind, opts] = analyzeMock.mock.calls[0];
+    expect(kind).toBe('profile_likelihood');
+    expect(opts.bnglSource).toBe('model B');
+    expect(opts.analysisOptions.parameter_names).toEqual(['gamma', 'delta']);
+  });
+
+  it('ABCSMCTab resets priors (including <=0 bounds) when switching models', async () => {
+    analyzeMock.mockResolvedValue({
+      analysis: 'abc_smc',
+      result: { numParticles: 50, totalEvaluations: 100, posteriorMean: [5] },
+      warnings: [],
+      diagnostics: [],
+    });
+
+    const modelA = makeModel('ModelA', { ka: 1, kd: 2 }, ['A', 'B']);
+    const modelB = makeModel('ModelB', { k0: 5, zero0: 0, neg0: -2 }, ['A', 'B']);
+
+    const { rerender } = render(<ABCSMCTab model={modelA} bnglText="model A" />);
+    expect(screen.getByText('ka')).toBeTruthy();
+
+    rerender(<ABCSMCTab model={modelB} bnglText="model B" />);
+
+    await waitFor(() => {
+      expect(screen.queryByText('ka')).toBeNull();
+      expect(screen.getByText('k0')).toBeTruthy();
+      expect(screen.getByText('zero0')).toBeTruthy();
+      expect(screen.getByText('neg0')).toBeTruthy();
+    });
+
+    const startButtons = screen.getAllByRole('button', { name: /Start Analysis/i });
+    fireEvent.click(startButtons[0]);
+
+    await waitFor(() => {
+      expect(analyzeMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [kind, opts] = analyzeMock.mock.calls[0];
+    expect(kind).toBe('abc_smc');
+    expect(opts.bnglSource).toBe('model B');
+    expect(opts.analysisOptions.parameter_names).toEqual(['k0', 'zero0', 'neg0']);
+    const lb = opts.analysisOptions.lower_bounds as number[];
+    const ub = opts.analysisOptions.upper_bounds as number[];
+    for (let i = 0; i < lb.length; i++) {
+      expect(lb[i]).toBeLessThan(ub[i]);
+    }
+  });
+});

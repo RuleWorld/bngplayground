@@ -749,10 +749,16 @@ class BnglService {
   }
 
   public generateNetwork(model: BNGLModel, options?: NetworkGeneratorOptions, requestOptions?: RequestOptions): Promise<BNGLModel> {
-    return this.postMessage<BNGLModel>('generate_network', { model, options }, {
-      ...requestOptions,
-      description: requestOptions?.description ?? 'Network Generation'
-    });
+    const source = this.resolveModelSource(model);
+    const payload = source !== undefined ? { model, options, source } : { model, options };
+    return this.postMessage<BNGLModel>(
+      'generate_network',
+      payload as { model: BNGLModel; options?: NetworkGeneratorOptions },
+      {
+        ...requestOptions,
+        description: requestOptions?.description ?? 'Network Generation'
+      },
+    );
   }
 
   public analyseNetwork(payload: NetworkAnalysisPayload, requestOptions?: RequestOptions): Promise<IgraphAnalysisResult> {

@@ -71,12 +71,14 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     return mapping;
   }, [model]);
 
-  React.useEffect(() => {
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  if (model !== prevModel) {
+    setPrevModel(model);
+    setResult(null);
+    setError(null);
+    setCompletedModelSource(null);
     if (!model) {
       setSelected([]);
-      setResult(null);
-      setError(null);
-      setCompletedModelSource(null);
     } else {
       const simOpts = model.simulationOptions;
       const nextT = simOpts?.t_end ?? 100;
@@ -84,12 +86,9 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       setAnalysisConfig((prev) =>
         prev.t_end === nextT && prev.n_steps === nextN ? prev : { ...prev, t_end: nextT, n_steps: nextN },
       );
-      if (parameterNames.length > 0 && selected.length === 0) {
-        setSelected(parameterNames.length <= 20 ? parameterNames.slice() : parameterNames.slice(0, 20));
-      }
+      setSelected(parameterNames.length <= 20 ? parameterNames.slice() : parameterNames.slice(0, 20));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model]);
+  }
 
   const toggleParam = (p: string) => {
     setSelected((prev) => toggleArrayMember(prev, p));
