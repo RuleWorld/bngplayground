@@ -33,3 +33,39 @@ This ledger tracks nightly adversarial bug-hunting and bug-fixing passes on `aku
   - `npm run test:full:safe`: PASS (76 files, 808 tests)
   - `npm run build:quick` + `npm run build:verify`: PASS
   - Note: `npm run test:tool-init` could not launch headless Chromium because Playwright browser binary revision `1260` is not installed in the local cache (`~/Library/Caches/ms-playwright`).
+
+---
+
+## 2026-12-19
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-19` (base: `main`, previous stacked PR: none; deduplicated against open PRs `#1170` and `#1171`)
+- **Hunted Lanes**:
+  1. **Lane 2 — BNGL Parser, Serialization & SBML/Export Round-Trip** (`services/bngl/BNGLWriter.ts`, `services/historical/gdatParser.ts`, `services/exportSBML.ts`, `services/exportSedML.ts`, `services/exportOMEX.ts`, `services/exportNet.ts`, `services/exportODE.ts`, `src/utils/shareUrl.ts`)
+  2. **Lane 5 — Visualization & Graph Components** (`services/visualization/dynamicContactMap.ts`, `services/visualization/arGraphBuilder.ts`, `services/visualization/arGraphExporter.ts`, `services/visualization/contactMapBuilder.ts`, `services/visualization/regulatoryGraphBuilder.ts`, `services/visualization/computeInfluence.ts`)
+- **Verified Fixes (4)**:
+  1. **Invalid BNGL rule modifiers and unsolicited `begin reactions` block in `writeBNGL`** (`services/bngl/BNGLWriter.ts`; regression test: `tests/services/bnglWriter.spec.ts`):
+     - `writeBNGL` joined multiple rule modifiers with `', '` (`DeleteMolecules, MoveConnected`), emitted the non-BioNetGen keyword `exclude_intramolecular`, omitted `TotalRate`, and unconditionally emitted a `.net`-only `begin reactions` block with species-string syntax whenever `model.reactions` was populated (true for every `parseBNGL` output), causing parse/abort errors in both `BNG2.pl` and `BNG3 WASM`.
+     - Updated `writeBNGL` to emit space-separated BioNetGen modifiers (`TotalRate`, `DeleteMolecules`, `MoveConnected`, `MatchOnce`), remove invalid `exclude_intramolecular`, and gate `begin reactions` behind an explicit `includeReactions` option (default `false`), matching `BNGModel.pm::writeBNGL`.
+  2. **Header-row data corruption and comment-header hijacking in `parseGdat`** (`services/historical/gdatParser.ts`; regression test: `tests/services/gdatParser.spec.ts`):
+     - Unprefixed CSV/TSV/GDAT files (e.g. `time, A, B\n0, 100, 0`) left `dataStartIndex` at `0`, parsing the header row itself as a phantom all-zero first data row and preserving untrimmed whitespace in comma/tab-delimited headers.
+     - Leading metadata comments containing `"time"` as a substring (e.g. `# Generated at runtime`) matched `line.toLowerCase().includes('time')` and hijacked column headers; `looksNumeric` also accepted empty/sign-only tokens (`""`, `"-"`) and rejected explicit `+` signs (`+1.5e2`).
+     - Fixed token-level `"time"` header matching, advanced `dataStartIndex` past unprefixed header rows, trimmed delimited header tokens, and tightened numeric token validation.
+  3. **Dynamic Contact Map `bondOccupancy` and multi-site `stateFractions` normalization errors** (`services/visualization/dynamicContactMap.ts`; regression test: `tests/visualization/dynamicContactMap.test.ts`):
+     - `bondOccupancy` divided only by `molTotalForBond` (which summed exclusively over bound species), reporting `1.0` (100% occupancy) for single-bond-type models even when 90–99% of molecules were unbound, and dropped bond multiplicity in multi-bond complexes.
+     - `stateFractions` normalized by molecule-wide state totals (`mol`) instead of per-component totals (`mol.comp`), deflating occupancy by `1/k` for proteins with `k` stateful sites (e.g. 100% phosphorylated at two sites reported as `0.5` each).
+     - Fixed `stateFractions` to normalize per `Mol.Comp` site and `bondOccupancy` to normalize against total bound + unbound endpoint site abundance (accounting for 2× site usage on homotypic homodimer bonds and multi-bond multiplicity).
+  4. **BNG2 Atom-Rule Graph positional component matching, `!+` wildcard misclassification, and bond multiplicity** (`services/visualization/arGraphBuilder.ts`; regression test: `tests/arGraphBuilder.spec.ts`):
+     - `extractAtomicPatternsBNG2` paired reactant/product components by array index (`pMol.comps[cIdx]`) instead of component name, silently dropping `ChangeState` edges or corrupting state atoms whenever component order differed between reactants and products.
+     - Bound wildcards (`!+`) were ignored in `flattenMols` and misclassified as free component context (`A(b)`), and set-based `rBondKeys`/`pBondKeys` missed `AddBond`/`DeleteBond` whenever another bond of the same type already existed in the rule.
+     - Matched components by name (preserving order for duplicate site names), emitted `!+` wildcard atoms into context so `resolveWildcards` expands them to matching concrete bonds (while suppressing `!?`), and compared bond multiplicities for `AddBond`/`DeleteBond`.
+- **Probed Clean**:
+  - `src/utils/shareUrl.ts` (`tests/shareUrl.spec.ts`, `tests/urlStateCodec.spec.ts` — 27/27 tests passing).
+  - `services/exportSBML.ts`, `services/exportSedML.ts`, `services/exportOMEX.ts`, `services/exportNet.ts` BNG3 interchange round-trips (`tests/serialization-sbml-bngl.spec.ts` — 4/4 tests passing).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - `npx eslint` on all 8 modified/added files: PASS (0 errors)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+  - `npm run test:fast`: PASS (99/99 files, 947/947 tests)
+  - `npm run test:full:safe`: PASS (78/78 files, 841/841 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (54 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy WASMs)
+  - Independent `BNG2.pl` oracle check on `writeBNGL` output: PASS (parsed & generated network with 0 errors)
