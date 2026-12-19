@@ -28,7 +28,31 @@ const MERGED_PHASE_SUFFIX = '__merged_phases__';
 
 function isLikelyMultiPhaseSuffixRun(results: SimulationResults | null, model: BNGLModel | null): boolean {
   if (!results?.dataBySuffix || !model?.simulationPhases || model.simulationPhases.length < 2) return false;
-  return Object.keys(results.dataBySuffix).length > 1;
+  const suffixKeys = Object.keys(results.dataBySuffix);
+  if (suffixKeys.length <= 1) return false;
+
+  // Branched protocols using save/resetConcentrations or resetParameters produce distinct
+  // trajectories starting from reset states and must stay selectable per suffix.
+  const hasBranchReset =
+    (model.concentrationChanges ?? []).some((change) => change.mode === 'reset') ||
+    (model.parameterChanges ?? []).some((change) => change.mode === 'reset');
+  if (hasBranchReset) return false;
+
+  // Only merge into a single timeline when consecutive phases advance monotonically in time.
+  const ordered = getOrderedSuffixKeys(results, model);
+  let prevEndTime = -Infinity;
+  for (let i = 0; i < ordered.length; i++) {
+    const rows = results.dataBySuffix[ordered[i]] ?? [];
+    if (rows.length === 0) continue;
+    const firstTime = rows[0]?.time;
+    const lastTime = rows[rows.length - 1]?.time;
+    if (typeof firstTime !== 'number' || typeof lastTime !== 'number') return false;
+    if (i > 0 && firstTime < prevEndTime - 1e-9) {
+      return false;
+    }
+    prevEndTime = lastTime;
+  }
+  return true;
 }
 
 function getOrderedSuffixKeys(results: SimulationResults, model: BNGLModel | null): string[] {
@@ -182,9 +206,8 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   const availableSuffixes = useMemo(() => {
     if (useMergedPhaseView) return [MERGED_PHASE_SUFFIX];
     if (!results?.dataBySuffix) return ['__default__'];
-    const keys = Object.keys(results.dataBySuffix);
-    return keys.length > 0 ? keys : ['__default__'];
-  }, [results, useMergedPhaseView]);
+    return getOrderedSuffixKeys(results, model);
+  }, [results, model, useMergedPhaseView]);
 
   const isNFsimMode = useMemo(() => {
     if (typeof isNFsim === 'boolean') return isNFsim;
@@ -626,7 +649,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     <Card className="max-w-full flex flex-col h-auto">
       {/* Suffix Tabs (if multiple available) */}
       {availableSuffixes.length > 1 && (
-        <div className="flex gap-2 p-2 px-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50/50 dark:bg-slate-900/10">
+        <div className="flex flex-wrap gap-1.5 p-2 px-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
           {availableSuffixes.map(sfx => (
             <button
               key={sfx}

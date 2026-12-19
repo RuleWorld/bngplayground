@@ -69,11 +69,26 @@ export interface RecentWorkspaceEntry {
   handle?: FileSystemDirectoryHandle;
 }
 
+export interface SavedSimulationControls {
+  method: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf';
+  tEnd: string;
+  nSteps: string;
+  solver?: string;
+  atol?: string;
+  rtol?: string;
+  includeInfluence?: boolean;
+  poplevel?: string;
+  utl?: string;
+  gml?: string;
+  equilibrate?: string;
+}
+
 export interface WorkspaceUiState {
   workspaceId: string;
   openPaths: string[];
   activePath: string | null;
   expandedDirs: string[];
+  simulationControlsByPath?: Record<string, SavedSimulationControls>;
 }
 
 export interface RecoveryDraft {

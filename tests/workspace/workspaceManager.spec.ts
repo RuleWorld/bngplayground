@@ -126,4 +126,37 @@ describe('WorkspaceManager', () => {
 
     mgr.dispose();
   });
+
+  it('tracks per-file simulation controls across renames and deletes', async () => {
+    const provider = new InMemoryProvider({
+      name: 'ligon-project',
+      initialFiles: { 'Ligon_2014.bngl': 'begin model\nend model\n' },
+    });
+    const mgr = new WorkspaceManager({ autoSaveDebounceMs: 20, pollIntervalMs: 60_000 });
+    await mgr.attachProvider(provider);
+
+    mgr.setFileSimulationControls('Ligon_2014.bngl', {
+      method: 'nf',
+      tEnd: '108000',
+      nSteps: '300',
+    });
+    expect(mgr.getSnapshot().simulationControlsByPath['Ligon_2014.bngl']).toEqual({
+      method: 'nf',
+      tEnd: '108000',
+      nSteps: '300',
+    });
+
+    await mgr.renameEntry('Ligon_2014.bngl', 'Ligon_renamed.bngl');
+    expect(mgr.getSnapshot().simulationControlsByPath['Ligon_2014.bngl']).toBeUndefined();
+    expect(mgr.getSnapshot().simulationControlsByPath['Ligon_renamed.bngl']).toEqual({
+      method: 'nf',
+      tEnd: '108000',
+      nSteps: '300',
+    });
+
+    await mgr.deleteEntry('Ligon_renamed.bngl');
+    expect(mgr.getSnapshot().simulationControlsByPath['Ligon_renamed.bngl']).toBeUndefined();
+
+    mgr.dispose();
+  });
 });

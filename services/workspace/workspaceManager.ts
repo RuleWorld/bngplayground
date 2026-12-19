@@ -5,6 +5,7 @@ import {
   type OpenTab,
   type RecentWorkspaceEntry,
   type RecoveryDraft,
+  type SavedSimulationControls,
   type WorkspaceNode,
   MAX_EDITOR_FILE_BYTES,
   createStarterBnglTemplate,
@@ -67,6 +68,7 @@ export interface WorkspaceSnapshot {
   recoveryDrafts: RecoveryDraft[];
   isLoadingTree: boolean;
   settings: WorkspaceSettings;
+  simulationControlsByPath: Record<string, SavedSimulationControls>;
 }
 
 type Listener = (snapshot: WorkspaceSnapshot) => void;
@@ -88,6 +90,7 @@ export class WorkspaceManager {
   private activeTabId: string | null = null;
   private recoveryDrafts: RecoveryDraft[] = [];
   private isLoadingTree = false;
+  private simulationControlsByPath: Record<string, SavedSimulationControls> = {};
   private settings: WorkspaceSettings = {
     autoSaveEnabled: true,
     notifyOnSave: false,
@@ -209,6 +212,7 @@ export class WorkspaceManager {
         recoveryDrafts: this.recoveryDrafts,
         isLoadingTree: this.isLoadingTree,
         settings: this.settings,
+        simulationControlsByPath: this.simulationControlsByPath,
       };
     }
     return this.snapshotCache;
@@ -365,6 +369,7 @@ export class WorkspaceManager {
     this.provider = provider;
     this.pendingReconnect = null;
     this.expandedDirs.clear();
+    this.simulationControlsByPath = {};
     // Preserve any scratch tabs? Close workspace tabs from previous workspace.
     this.openTabs = this.openTabs.filter((t) => t.isScratch);
     this.activeTabId = this.openTabs[0]?.id ?? null;
@@ -384,9 +389,12 @@ export class WorkspaceManager {
 
     await this.refreshTree();
 
-    // Restore previous UI state (expanded dirs & open tabs)
+    // Restore previous UI state (expanded dirs, open tabs, and per-file simulation controls)
     const savedUi = await loadWorkspaceUiState(provider.id);
     if (savedUi) {
+      if (savedUi.simulationControlsByPath) {
+        this.simulationControlsByPath = { ...savedUi.simulationControlsByPath };
+      }
       for (const dir of savedUi.expandedDirs) {
         await this.expandDirectory(dir);
       }
@@ -425,6 +433,26 @@ export class WorkspaceManager {
     this.openTabs = this.openTabs.filter((t) => t.isScratch);
     this.activeTabId = this.openTabs[0]?.id ?? null;
     this.recoveryDrafts = [];
+    this.simulationControlsByPath = {};
+    this.emit();
+  }
+
+  setFileSimulationControls(filePath: string, controls: SavedSimulationControls | null): void {
+    if (!this.provider) return;
+    const norm = normalizePath(filePath);
+    if (!norm) return;
+    if (controls === null) {
+      if (!(norm in this.simulationControlsByPath)) return;
+      const next = { ...this.simulationControlsByPath };
+      delete next[norm];
+      this.simulationControlsByPath = next;
+    } else {
+      this.simulationControlsByPath = {
+        ...this.simulationControlsByPath,
+        [norm]: { ...controls },
+      };
+    }
+    this.persistUiState();
     this.emit();
   }
 
@@ -812,6 +840,18 @@ export class WorkspaceManager {
       return tab;
     });
 
+    const nextControlsByPath: Record<string, SavedSimulationControls> = {};
+    for (const [savedPath, savedControls] of Object.entries(this.simulationControlsByPath)) {
+      if (savedPath === oldNorm) {
+        nextControlsByPath[targetNorm] = savedControls;
+      } else if (savedPath.startsWith(oldPrefix)) {
+        nextControlsByPath[`${targetNorm}/${savedPath.slice(oldPrefix.length)}`] = savedControls;
+      } else {
+        nextControlsByPath[savedPath] = savedControls;
+      }
+    }
+    this.simulationControlsByPath = nextControlsByPath;
+
     await this.refreshTree();
     this.persistUiState();
   }
@@ -838,6 +878,14 @@ export class WorkspaceManager {
         this.activeTabId = remaining[0]?.id ?? null;
       }
     }
+
+    const nextControlsByPath: Record<string, SavedSimulationControls> = {};
+    for (const [savedPath, savedControls] of Object.entries(this.simulationControlsByPath)) {
+      if (savedPath !== norm && !savedPath.startsWith(prefix)) {
+        nextControlsByPath[savedPath] = savedControls;
+      }
+    }
+    this.simulationControlsByPath = nextControlsByPath;
 
     await this.refreshTree();
     this.persistUiState();
@@ -1010,6 +1058,7 @@ export class WorkspaceManager {
       openPaths,
       activePath: active && !active.isScratch ? active.path : null,
       expandedDirs: [...this.expandedDirs],
+      simulationControlsByPath: this.simulationControlsByPath,
     });
   }
 
