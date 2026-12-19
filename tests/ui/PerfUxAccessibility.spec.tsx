@@ -85,15 +85,17 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(select.getAttribute('id')).toBe('contact-map-rule-overlay');
   });
 
-  it('makes the DesignerPanel scrollable Logic Parser region keyboard focusable', () => {
+  it('makes the DesignerPanel scrollable Logic Parser region keyboard focusable', async () => {
     render(
       <DesignerPanel
         text="A binds B at rate 0.1"
         onTextChange={vi.fn()}
         onCodeChange={vi.fn()}
+        onParse={vi.fn(async () => null)}
+        onSimulate={vi.fn()}
       />,
     );
-    const region = screen.getByRole('region', { name: 'Logic parser output' });
+    const region = await screen.findByRole('region', { name: 'Logic parser output' });
     expect(region.getAttribute('tabindex')).toBe('0');
   });
 });
