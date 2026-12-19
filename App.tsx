@@ -20,6 +20,7 @@ import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
+import { importSbmlFile } from './src/utils/sbmlImport';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -86,15 +87,15 @@ function App() {
     setStatus(notice);
   }, []);
   const workspace = useWorkspace({ onNotice: handleWorkspaceNotice });
-  const prevActiveTabIdRef = useRef<string | null>(null);
-  const prevActiveTabContentRef = useRef<string | null>(null);
 
   // Auto-open Explorer when a workspace becomes active
-  useEffect(() => {
+  const [prevWorkspace, setPrevWorkspace] = useState(workspace.snapshot.workspace);
+  if (workspace.snapshot.workspace !== prevWorkspace) {
+    setPrevWorkspace(workspace.snapshot.workspace);
     if (workspace.snapshot.workspace) {
       setIsExplorerOpen(true);
     }
-  }, [workspace.snapshot.workspace]);
+  }
 
   // Global Cmd/Ctrl+B shortcut to toggle File Navigator
   useEffect(() => {
@@ -823,31 +824,35 @@ function App() {
   }, [code]);
 
   // Synchronize active workspace tab switches and external disk reloads into the editor
-  useEffect(() => {
-    const tab = workspace.activeTab;
-    if (!tab) {
-      prevActiveTabIdRef.current = null;
-      prevActiveTabContentRef.current = null;
-      return;
-    }
+  const [pendingWorkspaceParse, setPendingWorkspaceParse] = useState<{ key: string; content: string } | null>(null);
+  const activeWorkspaceTab = workspace.activeTab;
+  const [prevWorkspaceTabSync, setPrevWorkspaceTabSync] = useState<{
+    id: string | null;
+    content: string | null;
+  }>({ id: null, content: null });
 
-    const switchedTab = prevActiveTabIdRef.current !== tab.id;
+  if (!activeWorkspaceTab) {
+    if (prevWorkspaceTabSync.id !== null || prevWorkspaceTabSync.content !== null) {
+      setPrevWorkspaceTabSync({ id: null, content: null });
+    }
+  } else {
+    const switchedTab = prevWorkspaceTabSync.id !== activeWorkspaceTab.id;
     const externallyReloaded =
       !switchedTab &&
-      prevActiveTabContentRef.current !== tab.content &&
-      tab.content !== codeRef.current;
-
-    prevActiveTabIdRef.current = tab.id;
-    prevActiveTabContentRef.current = tab.content;
+      prevWorkspaceTabSync.content !== activeWorkspaceTab.content &&
+      activeWorkspaceTab.content !== code;
 
     if (switchedTab || externallyReloaded) {
-      setCode(tab.content);
-      codeRef.current = tab.content;
-      setLoadedModelName(tab.title.replace(/\.bngl$/i, ''));
-      setLoadedModelId(tab.isScratch ? (tab.scratchModelId ?? null) : null);
+      setPrevWorkspaceTabSync({ id: activeWorkspaceTab.id, content: activeWorkspaceTab.content });
+      setCode(activeWorkspaceTab.content);
+      setLoadedModelName(activeWorkspaceTab.title.replace(/\.bngl$/i, ''));
+      setLoadedModelId(activeWorkspaceTab.isScratch ? (activeWorkspaceTab.scratchModelId ?? null) : null);
 
-      if (isBnglFile(tab.path) && !tab.tooLarge && tab.content.trim().length > 0) {
-        void handleParse(tab.content);
+      if (isBnglFile(activeWorkspaceTab.path) && !activeWorkspaceTab.tooLarge && activeWorkspaceTab.content.trim().length > 0) {
+        setPendingWorkspaceParse({
+          key: `${activeWorkspaceTab.id}:${activeWorkspaceTab.content.length}`,
+          content: activeWorkspaceTab.content,
+        });
       } else if (switchedTab) {
         setModel(null);
         setResults(null);
@@ -855,8 +860,23 @@ function App() {
         setValidationWarnings([]);
         setEditorMarkers([]);
       }
+    } else if (prevWorkspaceTabSync.content !== activeWorkspaceTab.content) {
+      setPrevWorkspaceTabSync({ id: activeWorkspaceTab.id, content: activeWorkspaceTab.content });
     }
-  }, [workspace.activeTab, handleParse]);
+  }
+
+  useEffect(() => {
+    if (!pendingWorkspaceParse) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void handleParse(pendingWorkspaceParse.content);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingWorkspaceParse, handleParse]);
 
   const handleExportWorkspaceZip = useCallback(async () => {
     const blob = await workspace.manager.exportProjectZip();
@@ -1098,6 +1118,7 @@ function App() {
 
     clearModelFromUrl();
     setCode(newCode);
+    codeRef.current = newCode;
     setModel(null);
     setResults(null);
     setCompletedModelSource(null);
@@ -1119,49 +1140,19 @@ function App() {
   };
 
   const handleImportSBML = async (file: File) => {
-    setStatus({ type: 'info', message: 'Importing SBML...' });
-    try {
-      const startedAt = performance.now();
-      const text = await file.text();
-      console.log(
-        `[App][SBML Import] file=${file.name} bytes=${file.size} chars=${text.length} timeoutMs=${SBML_IMPORT_TIMEOUT_MS}`
-      );
-      const result = await bnglService.atomize(text, {
-        timeoutMs: SBML_IMPORT_TIMEOUT_MS,
-        description: `SBML import (${file.name})`,
-        sourceName: file.name,
-        atomize: true,
-      });
-      if (result.success && result.bngl) {
-        handleCodeChange(result.bngl);
-        // Use the incoming file name (e.g., BIOMD0000000123.xml) as the loaded model title
-        try {
-          setLoadedModelName(file.name.replace(/\.[^.]+$/, ''));
-        } catch (e) {
-          // ignore failures in name parsing
-        }
-        console.log(`[App][SBML Import] success in ${Math.round(performance.now() - startedAt)} ms`);
-        setStatus({ type: 'success', message: 'SBML imported successfully!' });
-      } else {
-        const pkgs = result.unsupportedPackages?.length
-          ? ` Unsupported SBML packages: ${result.unsupportedPackages.join(', ')}.`
-          : '';
-        const hint = result.nativeRouteHint
-          ? ` Use native Python: ${result.nativeRouteHint}`
-          : '';
-        const detail = `${result.error || 'Unknown error'}${pkgs}${hint}`;
-        setStatus({ type: 'error', message: `Import failed: ${detail}` });
-        throw new Error(detail);
-      }
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      const timedOut = (e as { name?: string } | null)?.name === 'TimeoutError' || /timed out/i.test(message);
-      if (timedOut) {
-        bnglService.restart();
-      }
-      setStatus({ type: 'error', message: `Import failed: ${message}` });
-      console.error('SBML Import error:', e);
-    }
+    await importSbmlFile(file, {
+      atomize: (sbmlXml, opts) => bnglService.atomize(sbmlXml, opts),
+      onCodeLoaded: (bngl) => handleCodeChange(bngl),
+      onModelMetadata: (name) => {
+        setLoadedModelName(name);
+        setLoadedModelId(null);
+        loadedModelKeyRef.current = getVersionHistoryKey(name, null);
+      },
+      onParse: (bngl) => handleParse(bngl),
+      onStatus: (nextStatus) => setStatus(nextStatus),
+      onTimeoutRestart: () => bnglService.restart(),
+      timeoutMs: SBML_IMPORT_TIMEOUT_MS,
+    });
   };
 
   // Note: When importing from BioModels, the file name is set to the BioModels
