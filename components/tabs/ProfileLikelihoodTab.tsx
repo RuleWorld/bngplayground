@@ -498,7 +498,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                      label: "Start Analysis",
                      onClick: () => handleRun(),
                      icon: <span>⚡</span>,
-                     disabled: isAnalyzing || selectedParams.length === 0,
+                     disabled: selectedParams.length === 0,
                      title: selectedParams.length === 0
                        ? 'Select at least one parameter to run profile likelihood'
                        : undefined,

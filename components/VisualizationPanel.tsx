@@ -5,8 +5,9 @@ import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
 import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
-import { getSeedParameters } from '../services/bngl/expressionEval';
-import { ExpressionInputPanel, CustomExpression, evaluateExpression } from './ExpressionInputPanel';
+import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
+import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
+import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { HelpSection } from './HelpSection';
@@ -149,13 +150,20 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     } else {
       let nextExpressions = identityChanged ? [] : expressions;
       if (nextExpressions.length > 0) {
-        const testVars: Record<string, number> = { time: 1 };
-        for (const obs of model.observables) testVars[obs.name] = 1;
-        for (const paramName of seedParameterNames) testVars[paramName] = 1;
-        for (const speciesName of results?.speciesHeaders ?? []) testVars[speciesName] = 1;
+        const testVarsMap = new Map<string, number>();
+        testVarsMap.set('time', 1);
+        for (const obs of model.observables) {
+          if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+        }
+        for (const paramName of seedParameterNames) {
+          if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+        }
+        for (const speciesName of results?.speciesHeaders ?? []) {
+          if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+        }
         nextExpressions = nextExpressions.filter((expr) => {
           if (expr.type === 'bngl') return true;
-          return evaluateExpression(expr.expression, testVars) !== null;
+          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
         });
       }
       if (nextExpressions !== expressions) {
