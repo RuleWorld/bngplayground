@@ -605,7 +605,19 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             action={{
               label: "Start Analysis",
               onClick: () => handleRun(),
-              icon: <span>⚡</span>
+              icon: <span>⚡</span>,
+              disabled: !canRun,
+              title: !canRun
+                ? activePriors.length === 0
+                  ? 'Select at least one active prior parameter'
+                  : dataError
+                    ? `Fix experimental data error: ${dataError}`
+                    : parsedData.length === 0
+                      ? 'Provide experimental data or click Auto-Generate'
+                      : sharedObsNames.length === 0
+                        ? 'Experimental data columns must match model observables (or click Auto-Generate)'
+                        : 'Inference is currently running'
+                : undefined,
             }}
           />
         )}

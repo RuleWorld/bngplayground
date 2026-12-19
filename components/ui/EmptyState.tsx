@@ -8,6 +8,8 @@ interface EmptyStateProps {
         label: string;
         onClick: () => void;
         icon?: React.ReactNode;
+        disabled?: boolean;
+        title?: string;
     };
     className?: string;
 }
@@ -37,8 +39,11 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 
             {action && (
                 <button
+                    type="button"
                     onClick={action.onClick}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md shadow-sm transition-all active:scale-95"
+                    disabled={action.disabled}
+                    title={action.title}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 disabled:active:scale-100 text-white text-sm font-medium rounded-md shadow-sm transition-all active:scale-95"
                 >
                     {action.icon}
                     {action.label}
