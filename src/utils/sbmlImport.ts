@@ -1,6 +1,6 @@
 import type { BNGLModel } from '../../types';
 
-export interface SbmlAtomizeResult {
+interface SbmlAtomizeResult {
   success: boolean;
   bngl?: string;
   error?: string;
