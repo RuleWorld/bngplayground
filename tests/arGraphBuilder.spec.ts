@@ -121,6 +121,70 @@ describe('Atom-rule graph builder enhancements', () => {
     const badEdge = graph.edges.find(e => e.from === 'IL6(r!+)' || e.to === 'IL6(r!+)');
     expect(badEdge).toBeUndefined();
   });
+
+  it('detects ChangeState accurately when components are reordered between reactants and products (bng2 mode)', () => {
+    const rule = {
+      name: 'phos',
+      reactants: ['A(b!1,s~u).K(a!1)'],
+      products: ['A(s~p,b!1).K(a!1)'],
+      rate: 'k',
+      isBidirectional: false,
+    };
+
+    const graph = buildAtomRuleGraph([rule], { atomization: 'bng2', includeRateLawDeps: false });
+    expect(graph.edges).toContainEqual({ from: 'A(s~u)', to: 'phos', edgeType: 'consumes' });
+    expect(graph.edges).toContainEqual({ from: 'phos', to: 'A(s~p)', edgeType: 'produces' });
+    expect(graph.edges).toContainEqual({ from: 'A(b!1).K(a!1)', to: 'phos', edgeType: 'modifies' });
+  });
+
+  it('expands !+ bound wildcards to matching concrete bonds instead of emitting a free-site context edge (bng2 mode)', () => {
+    const rules = [
+      {
+        name: 'bind',
+        reactants: ['A(b)', 'B(a)'],
+        products: ['A(b!1).B(a!1)'],
+        rate: 'kf',
+        isBidirectional: false,
+      },
+      {
+        name: 'phos_bound',
+        reactants: ['A(b!+,s~u)'],
+        products: ['A(b!+,s~p)'],
+        rate: 'kp',
+        isBidirectional: false,
+      },
+    ];
+
+    const graph = buildAtomRuleGraph(rules, { atomization: 'bng2', includeRateLawDeps: false });
+    // Should expand A(b!+) to concrete bond A(b!1).B(a!1) -> phos_bound
+    expect(graph.edges).toContainEqual({
+      from: 'A(b!1).B(a!1)',
+      to: 'phos_bound',
+      edgeType: 'modifies',
+    });
+    // Must NOT misclassify A(b!+) as free component A(b)
+    expect(graph.edges).not.toContainEqual({
+      from: 'A(b)',
+      to: 'phos_bound',
+      edgeType: 'modifies',
+    });
+  });
+
+  it('detects AddBond when another bond of the same type already exists in the rule (bng2 mode)', () => {
+    const rule = {
+      name: 'coop_bind',
+      reactants: ['A(b!1).B(a!1)', 'A(b)', 'B(a)'],
+      products: ['A(b!1).B(a!1)', 'A(b!2).B(a!2)'],
+      rate: 'kc',
+      isBidirectional: false,
+    };
+
+    const graph = buildAtomRuleGraph([rule], { atomization: 'bng2', includeRateLawDeps: false });
+    expect(graph.edges).toContainEqual({ from: 'A(b)', to: 'coop_bind', edgeType: 'consumes' });
+    expect(graph.edges).toContainEqual({ from: 'B(a)', to: 'coop_bind', edgeType: 'consumes' });
+    expect(graph.edges).toContainEqual({ from: 'coop_bind', to: 'A(b!1).B(a!1)', edgeType: 'produces' });
+    expect(graph.edges).toContainEqual({ from: 'A(b!1).B(a!1)', to: 'coop_bind', edgeType: 'modifies' });
+  });
 });
 
 describe('GraphML exporter styling & id scheme', () => {
