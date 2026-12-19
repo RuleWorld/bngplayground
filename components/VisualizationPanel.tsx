@@ -337,7 +337,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                   <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Advanced</div>
                   <DropdownItem onClick={() => setActiveTab(18)}>🔀 Bifurcation Analysis</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(19)}>🎵 Temporal Info Theory</DropdownItem>
-                  <DropdownItem onClick={() => setActiveTab(22)}>💊 PK/PD Framework</DropdownItem>
                 </div>
                 {/* Right column */}
                 <div>
@@ -350,8 +349,9 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                   <DropdownItem onClick={() => setActiveTab(10)}>🌎 Model Explorer</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(12)}>📓 Jupyter Export</DropdownItem>
                   <div className="border-t border-slate-100 dark:border-slate-700 my-1" />
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">History</div>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Experimental</div>
                   <DropdownItem onClick={() => setActiveTab(20)}>📜 Version History</DropdownItem>
+                  <DropdownItem onClick={() => setActiveTab(22)}>💊 PK/PD Framework</DropdownItem>
                 </div>
               </div>
 
