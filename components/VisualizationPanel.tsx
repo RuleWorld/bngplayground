@@ -5,7 +5,8 @@ import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
 import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
-import { getSeedParameters } from '../services/bngl/expressionEval';
+import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
+import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 import { ExpressionInputPanel, CustomExpression } from './ExpressionInputPanel';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
@@ -100,10 +101,94 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   onRequestPreparedNetwork,
   onRequestSpeciesData,
 }) => {
-  const [visibleSpecies, setVisibleSpecies] = useState<Set<string>>(new Set());
+  const [visibleSpecies, setVisibleSpecies] = useState<Set<string>>(() =>
+    model ? new Set(model.observables.map((o) => o.name)) : new Set()
+  );
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
   const [expressions, setExpressions] = useState<CustomExpression[]>([]);
   const reactionRules = React.useMemo(() => model?.reactionRules ?? [], [model?.reactionRules]);
+
+  // Filter parameter names to only those used in seed species (as requested by user)
+  const seedParameterNames = React.useMemo(() => {
+    if (!bnglCode) return [];
+    return getSeedParameters(bnglCode);
+  }, [bnglCode]);
+
+  const modelIdentity = `${modelId ?? ''}|${modelName ?? ''}|${model?.name ?? ''}`;
+  const [prevModelSync, setPrevModelSync] = useState<{
+    model: BNGLModel | null;
+    identity: string;
+    seedParamsKey: string;
+  }>({
+    model,
+    identity: modelIdentity,
+    seedParamsKey: seedParameterNames.join('\0'),
+  });
+
+  const currentSeedParamsKey = seedParameterNames.join('\0');
+  if (
+    prevModelSync.model !== model ||
+    prevModelSync.identity !== modelIdentity ||
+    prevModelSync.seedParamsKey !== currentSeedParamsKey
+  ) {
+    const identityChanged =
+      prevModelSync.identity !== modelIdentity &&
+      prevModelSync.identity !== '||' &&
+      modelIdentity !== '||';
+    setPrevModelSync({
+      model,
+      identity: modelIdentity,
+      seedParamsKey: currentSeedParamsKey,
+    });
+
+    if (!model) {
+      setVisibleSpecies(new Set());
+      setSelectedRuleId(null);
+      if (identityChanged) {
+        setExpressions([]);
+      }
+    } else {
+      let nextExpressions = identityChanged ? [] : expressions;
+      if (nextExpressions.length > 0) {
+        const testVarsMap = new Map<string, number>();
+        testVarsMap.set('time', 1);
+        for (const obs of model.observables) {
+          if (isSafeObjectKey(obs.name)) testVarsMap.set(obs.name, 1);
+        }
+        for (const paramName of seedParameterNames) {
+          if (isSafeObjectKey(paramName)) testVarsMap.set(paramName, 1);
+        }
+        for (const speciesName of results?.speciesHeaders ?? []) {
+          if (isSafeObjectKey(speciesName)) testVarsMap.set(speciesName, 1);
+        }
+        nextExpressions = nextExpressions.filter((expr) => {
+          if (expr.type === 'bngl') return true;
+          return !Number.isNaN(evaluateExpressionText(expr.expression, testVarsMap, new Set()));
+        });
+      }
+      if (nextExpressions !== expressions) {
+        setExpressions(nextExpressions);
+      }
+
+      const nextVisible = new Set(model.observables.map((o) => o.name));
+      for (const expr of nextExpressions) {
+        nextVisible.add(expr.name);
+      }
+      setVisibleSpecies(nextVisible);
+
+      if (reactionRules.length === 0) {
+        setSelectedRuleId(null);
+      } else if (selectedRuleId) {
+        const hasRule = reactionRules.some((rule, index) => {
+          const ruleId = rule.name ?? `rule_${index + 1}`;
+          return ruleId === selectedRuleId;
+        });
+        if (!hasRule) {
+          setSelectedRuleId(null);
+        }
+      }
+    }
+  }
 
   // Local active tab state if not controlled
   const [localActiveTab, setLocalActiveTab] = useState(0);
@@ -117,14 +202,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   const auxiliaryRequestRef = React.useRef(new Set<string>());
   const [isLoadingAuxiliary, setIsLoadingAuxiliary] = useState(false);
   const [auxiliaryError, setAuxiliaryError] = useState<string | null>(null);
-
-  React.useEffect(() => {
-    if (model) {
-      setVisibleSpecies(new Set(model.observables.map((o) => o.name)));
-    } else {
-      setVisibleSpecies(new Set());
-    }
-  }, [model]);
 
   // Wrapper to sync expression names with visibleSpecies for legend toggle
   const handleExpressionsChange = React.useCallback((newExpressions: CustomExpression[]) => {
@@ -152,26 +229,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     setExpressions(newExpressions);
   }, [expressions]);
 
-  React.useEffect(() => {
-    if (!model || reactionRules.length === 0) {
-      setSelectedRuleId(null);
-      return;
-    }
-
-    setSelectedRuleId((prev) => {
-      if (!prev) {
-        return null;
-      }
-
-      const hasRule = reactionRules.some((rule, index) => {
-        const ruleId = rule.name ?? `rule_${index + 1}`;
-        return ruleId === prev;
-      });
-
-      return hasRule ? prev : null;
-    });
-  }, [model, reactionRules]);
-
   // Tab definitions:
   // 0: Time Courses
   // 1: Network (Regulatory / Contact / Rules / Influence / Analysis)
@@ -191,13 +248,6 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   // Map activeTab to a group for UI highlighting
   const isAnalysisTab = (activeTab >= 2 && activeTab <= 9) || activeTab >= 11;
 
-
-  // Filter parameter names to only those used in seed species (as requested by user)
-  const seedParameterNames = React.useMemo(() => {
-    if (!bnglCode) return [];
-    return getSeedParameters(bnglCode);
-  }, [bnglCode]);
-
   const localInfluenceGraphData = React.useMemo<InfluenceGraphData>(() => {
     if (activeTab !== 1 || networkViewMode !== 'influence' || !model || reactionRules.length === 0) {
       return { nodes: [], edges: [] };
@@ -206,18 +256,22 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     return computeInfluenceGraph(overlays, reactionRules);
   }, [activeTab, model, networkViewMode, reactionRules]);
 
-  const [bng3InfluenceGraphData, setBng3InfluenceGraphData] = useState<InfluenceGraphData | null>(null);
+  const influenceRequestKey =
+    activeTab === 1 && networkViewMode === 'influence' && model && bnglCode
+      ? `${modelIdentity}:${bnglCode.length}:${reactionRules.length}`
+      : null;
+  const [bng3InfluenceGraphState, setBng3InfluenceGraphState] = useState<{
+    key: string;
+    data: InfluenceGraphData;
+  } | null>(null);
 
   React.useEffect(() => {
     if (
-      activeTab !== 1 ||
-      networkViewMode !== 'influence' ||
-      !model ||
+      !influenceRequestKey ||
       !bnglCode ||
       typeof Worker === 'undefined' ||
       typeof bnglService?.exportText !== 'function'
     ) {
-      setBng3InfluenceGraphData(null);
       return;
     }
     let cancelled = false;
@@ -261,17 +315,23 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             });
           }
         }
-        setBng3InfluenceGraphData({ nodes, edges: Array.from(grouped.values()) });
+        setBng3InfluenceGraphState({
+          key: influenceRequestKey,
+          data: { nodes, edges: Array.from(grouped.values()) },
+        });
       })
       .catch(() => {
-        if (!cancelled) setBng3InfluenceGraphData(null);
+        if (!cancelled) setBng3InfluenceGraphState(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, networkViewMode, model, bnglCode, reactionRules]);
+  }, [influenceRequestKey, bnglCode, reactionRules]);
 
-  const influenceGraphData = bng3InfluenceGraphData ?? localInfluenceGraphData;
+  const influenceGraphData =
+    influenceRequestKey && bng3InfluenceGraphState?.key === influenceRequestKey
+      ? bng3InfluenceGraphState.data
+      : localInfluenceGraphData;
 
   React.useEffect(() => {
     if (!results) return;
@@ -298,8 +358,8 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   return (
     <div role="region" aria-label="Visualization panel" className="flex h-full min-h-0 flex-col gap-0 border rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm relative">
       {/* Header / Tabs */}
-      <div className="flex items-center justify-between px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg">
-        <nav className="flex space-x-1" aria-label="Tabs" role="tablist">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg min-w-0">
+        <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Tabs" role="tablist">
           <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
             📈 Time Courses
           </TabButton>
@@ -362,7 +422,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
         {/* Network View Toggle - only visible on Network tab */}
         {activeTab === 1 && (
-          <div role="group" aria-label="Network View Mode" className="flex bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 ml-auto my-1 max-w-full min-w-0 overflow-x-auto whitespace-nowrap">
+          <div role="group" aria-label="Network View Mode" className="flex flex-wrap items-center gap-0.5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 ml-auto my-1 max-w-full min-w-0">
             <button
               onClick={() => setNetworkViewMode('contact')}
               aria-pressed={networkViewMode === 'contact'}

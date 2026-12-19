@@ -498,7 +498,11 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
             action={{
               label: "Start Analysis",
               onClick: () => handleRun(),
-              icon: <span>⚡</span>
+              icon: <span>⚡</span>,
+              disabled: isAnalyzing || activeParams.length === 0,
+              title: activeParams.length === 0
+                ? 'Select at least one parameter to run Sobol sensitivity analysis'
+                : undefined,
             }}
           />
         )}
