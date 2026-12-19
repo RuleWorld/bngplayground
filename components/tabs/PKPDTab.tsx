@@ -253,10 +253,9 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
       <div className="p-3 rounded-md bg-green-100 dark:bg-green-900/50 text-green-800 dark:text-green-200 flex items-start gap-3 shrink-0">
         <InfoIcon className="w-5 h-5 mt-0.5 flex-shrink-0" />
         <p className="text-sm">
-          <b>PK/PD Framework:</b> Generate pharmacokinetic models from templates (1-comp, 2-comp,
-          TMDD, PBPK), design dosing schedules, compute standard PK metrics (Cmax, AUC, t½),
-          and run virtual patient population simulations. BNGL rules naturally describe
-          drug-target binding — the TMDD model demonstrates this.
+          <b>PK/PD Framework (Experimental):</b> Generate pharmacokinetic models from templates (1-comp, 2-comp,
+          TMDD, PBPK) and compute Non-Compartmental Analysis (NCA) PK metrics (Cmax, AUC, t½, CL/F, Vss, MRT)
+          via BNG3. BNGL rules naturally describe drug-target binding — the TMDD model demonstrates this.
         </p>
       </div>
 

@@ -1,7 +1,7 @@
 {
-  "files": 36,
-  "dependencies": 6,
-  "devDependencies": 14,
+  "files": 4,
+  "dependencies": 0,
+  "devDependencies": 1,
   "exports": 126,
   "types": 144,
   "duplicates": 13,

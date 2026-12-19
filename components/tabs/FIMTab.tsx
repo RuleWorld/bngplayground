@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { formatValue } from '../../src/utils/formatValue';
 import { toggleArrayMember } from '../../services/collections';
+import { FIMHeatmap } from '../FIMHeatmap';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
 
@@ -34,6 +35,33 @@ interface Bng3FimResult {
   identifiableParams: string[];
   unidentifiableParams: string[];
   nullspaceDim: number;
+  fisherMatrix?: number[][];
+  correlationMatrix?: number[][];
+  covarianceMatrix?: number[][];
+  vif?: number[];
+}
+
+function isSquareMatrix(value: unknown, size: number): value is number[][] {
+  return (
+    Array.isArray(value) &&
+    value.length === size &&
+    size > 0 &&
+    value.every((row) => Array.isArray(row) && row.length === size)
+  );
+}
+
+function downloadSquareMatrixCsv(matrix: number[][], paramNames: string[], filename: string): void {
+  const header = ['Parameter', ...paramNames].join(',');
+  const rows = matrix.map((row, idx) =>
+    [paramNames[idx] ?? `p${idx}`, ...row.map((v) => (Number.isFinite(v) ? String(v) : ''))].join(','),
+  );
+  const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
@@ -44,6 +72,8 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
   const [error, setError] = useState<string | null>(null);
   const [controller, setController] = useState<AbortController | null>(null);
   const [useLogParams, setUseLogParams] = useState(true);
+  const [showCorrelationHeatmap, setShowCorrelationHeatmap] = useState(true);
+  const [showFIMHeatmap, setShowFIMHeatmap] = useState(false);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [analysisConfig, setAnalysisConfig] = useState<{ method: 'ode' | 'ssa'; t_end: number; n_steps: number }>(() => {
     const simOpts = model?.simulationOptions;
@@ -140,6 +170,10 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         paramStdErrors?: number[];
         unidentifiableParameters?: string[];
         nullspaceDim?: number;
+        fisherMatrix?: number[][];
+        correlationMatrix?: number[][];
+        covarianceMatrix?: number[][];
+        vif?: number[];
       }>('fim', {
         bnglSource: source,
         analysisOptions: {
@@ -168,6 +202,10 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         identifiableParams,
         unidentifiableParams: Array.from(unidentifiableSet),
         nullspaceDim: Number(bng3Fim.nullspaceDim ?? unidentifiableSet.size),
+        fisherMatrix: isSquareMatrix(bng3Fim.fisherMatrix, paramNamesOut.length) ? bng3Fim.fisherMatrix : undefined,
+        correlationMatrix: isSquareMatrix(bng3Fim.correlationMatrix, paramNamesOut.length) ? bng3Fim.correlationMatrix : undefined,
+        covarianceMatrix: isSquareMatrix(bng3Fim.covarianceMatrix, paramNamesOut.length) ? bng3Fim.covarianceMatrix : undefined,
+        vif: Array.isArray(bng3Fim.vif) ? bng3Fim.vif : undefined,
       });
       setCompletedModelSource(bnglText || source);
     } catch (err) {
@@ -419,6 +457,81 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
                 })}
               </tbody>
             </table>
+          </div>
+        </Card>
+      )}
+
+      {result?.correlationMatrix && (
+        <Card className="space-y-3">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/70">
+              <button
+                type="button"
+                onClick={() => setShowCorrelationHeatmap((prev) => !prev)}
+                aria-expanded={showCorrelationHeatmap}
+                aria-controls="fim-correlation-heatmap-panel"
+                className="flex items-center gap-2 text-left font-semibold text-slate-800 dark:text-slate-100"
+              >
+                <span>Parameter Correlation Matrix (heatmap)</span>
+                <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                  {showCorrelationHeatmap ? '▾' : '▸'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadSquareMatrixCsv(result.correlationMatrix!, result.paramNames, 'fim-correlation-matrix.csv')}
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Export CSV
+              </button>
+            </div>
+            {showCorrelationHeatmap && (
+              <div id="fim-correlation-heatmap-panel" className="p-4 overflow-x-auto bg-white dark:bg-slate-900">
+                <FIMHeatmap
+                  correlations={result.correlationMatrix}
+                  paramNames={result.paramNames}
+                  ariaLabel="Parameter correlation matrix heatmap"
+                />
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {result?.fisherMatrix && (
+        <Card className="space-y-3">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/70">
+              <button
+                type="button"
+                onClick={() => setShowFIMHeatmap((prev) => !prev)}
+                aria-expanded={showFIMHeatmap}
+                aria-controls="fim-matrix-heatmap-panel"
+                className="flex items-center gap-2 text-left font-semibold text-slate-800 dark:text-slate-100"
+              >
+                <span>Fisher Information Matrix (heatmap)</span>
+                <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                  {showFIMHeatmap ? '▾' : '▸'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadSquareMatrixCsv(result.fisherMatrix!, result.paramNames, 'fim-matrix.csv')}
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Export CSV
+              </button>
+            </div>
+            {showFIMHeatmap && (
+              <div id="fim-matrix-heatmap-panel" className="p-4 overflow-x-auto bg-white dark:bg-slate-900">
+                <FIMHeatmap
+                  correlations={result.fisherMatrix}
+                  paramNames={result.paramNames}
+                  ariaLabel="Fisher Information Matrix heatmap"
+                  normalizeScale
+                />
+              </div>
+            )}
           </div>
         </Card>
       )}

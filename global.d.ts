@@ -9,5 +9,3 @@ declare module 'libsbmljs_stable';
 declare module 'cytoscape-dagre';
 declare module 'cytoscape-fcose';
 
-declare module 'react-markdown';
-declare module 'remark-gfm';
