@@ -21,16 +21,23 @@ export class BNGLParser {
 
     if (!bnglString.trim()) return graph;
 
-    // Handle global compartment prefix like @nuc:A.B
+    // Handle global compartment prefix like @nuc:A.B and fixed-species prefix ($)
     let globalCompartment: string | undefined;
     let content = bnglString.trim();
 
+    if (content.startsWith('$')) {
+      content = content.slice(1).trim();
+    }
+
     // Support both single colon (Web) and double colon (BNG2) separators
-    // e.g. @cell:Species or @cell::Species
+    // e.g. @cell:Species, @cell::Species, or @cell:$Species
     const prefixMatch = content.match(/^@([A-Za-z0-9_]+):(:?)(.+)$/);
     if (prefixMatch) {
       globalCompartment = prefixMatch[1];
-      content = prefixMatch[3]; // Group 3 is the content after :: or :
+      content = prefixMatch[3].trim(); // Group 3 is the content after :: or :
+      if (content.startsWith('$')) {
+        content = content.slice(1).trim();
+      }
       graph.compartment = globalCompartment;
     }
 
@@ -130,8 +137,11 @@ export class BNGLParser {
       return `Unmatched opening parenthesis in pattern`;
     }
 
-    // Extract content without compartment prefix/suffix for molecule validation
+    // Extract content without compartment or fixed-species prefix/suffix for molecule validation
     let content = trimmed;
+    if (content.startsWith('$')) {
+      content = content.slice(1).trim();
+    }
 
     // Handle global compartment prefix (@cell: or @cell::)
     const prefixMatch = content.match(/^@([A-Za-z_][A-Za-z0-9_]*):(:?)(.+)$/);
@@ -140,7 +150,10 @@ export class BNGLParser {
       if (!/^[A-Za-z_]/.test(prefixMatch[1])) {
         return `Invalid compartment name "${prefixMatch[1]}": must start with a letter or underscore`;
       }
-      content = prefixMatch[3];
+      content = prefixMatch[3].trim();
+      if (content.startsWith('$')) {
+        content = content.slice(1).trim();
+      }
     }
 
     // Handle suffix compartment notation (after closing paren)
@@ -268,16 +281,23 @@ export class BNGLParser {
   }
   static parseMolecule(molStr: string): Molecule {
     if (shouldLogParser && molStr.includes('!+')) console.log(`[BNGLParser] parseMolecule input: '${molStr}'`);
-    // Check for prefix notation: @comp:Name...
+    // Check for prefix notation: @comp:Name... or fixed-species prefix ($)
     let compartment: string | undefined;
-    let cleanStr = molStr;
+    let cleanStr = molStr.trim();
+
+    if (cleanStr.startsWith('$')) {
+      cleanStr = cleanStr.slice(1).trim();
+    }
 
     // Support both single colon (Web) and double colon (BNG2/canonical) separators
-    // e.g. @cell:Mol(...) or @cell::Mol(...)
-    const prefixMatch = molStr.match(/^@([A-Za-z0-9_]+)::?(.+)$/);
+    // e.g. @cell:Mol(...), @cell::Mol(...), or @cell:$Mol(...)
+    const prefixMatch = cleanStr.match(/^@([A-Za-z0-9_]+)::?(.+)$/);
     if (prefixMatch) {
       compartment = prefixMatch[1];
-      cleanStr = prefixMatch[2];
+      cleanStr = prefixMatch[2].trim();
+      if (cleanStr.startsWith('$')) {
+        cleanStr = cleanStr.slice(1).trim();
+      }
     }
 
     // Check for suffix notation: Name@comp

@@ -8,14 +8,8 @@
 
 import type { BNGLAlgebraicRule, BNGLModel, BNGLEvent, BNGLReactionConversionFactor, BNGLVariableStoichiometry } from '../types.ts';
 import { BNGLParser } from './bngl/core/BNGLParser';
+import { parseActionsFromBNGL } from './bngl/actionParser';
 import { SafeExpressionEvaluator } from './bngl/safeExpressionEvaluator';
-
-interface NetworkGenerationOptions {
-  maxStoich?: Record<string, number>;
-  maxAgg?: number;
-  maxIter?: number;
-  overwrite?: boolean;
-}
 
 // (Removed unused vulnerable regex)
 
@@ -570,30 +564,42 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
           .map((m) => completeSpeciesName(m.trim()))
           .join('.');
       }
+      let fixedPrefix = '';
+      let work = partial;
+      const compFixedMatch = work.match(/^(@[A-Za-z0-9_]+::?)(\$)(.+)$/);
+      if (compFixedMatch) {
+        fixedPrefix = `${compFixedMatch[1]}${compFixedMatch[2]}`;
+        work = compFixedMatch[3];
+      } else if (work.startsWith('$')) {
+        fixedPrefix = '$';
+        work = work.slice(1);
+      }
       // allow optional @Compartment suffix after molecule or after parentheses
-      const mm = partial.match(/^([A-Za-z0-9_]+)(\(([^)]*)\))?(?:@([A-Za-z0-9_]+))?$/);
+      const mm = work.match(/^([A-Za-z0-9_]+)(\(([^)]*)\))?(?:@([A-Za-z0-9_]+))?$/);
       if (!mm) return partial;
       const name = mm[1];
       const specified = (mm[3] || '').trim();
       const compartment = mm[4];
-      if (specified) return `${name}(${specified})${compartment ? `@${compartment}` : ''}`;
+      if (specified) return `${fixedPrefix}${name}(${specified})${compartment ? `@${compartment}` : ''}`;
       const mt = model.moleculeTypes.find((m) => m.name === name);
       if (!mt) return partial;
       const comps = mt.components.map((c) => {
         const [base, ...states] = c.split('~');
         return states.length ? `${base}~${states[0]}` : base;
       });
-      return `${name}(${comps.join(',')})${compartment ? `@${compartment}` : ''}`;
+      return `${fixedPrefix}${name}(${comps.join(',')})${compartment ? `@${compartment}` : ''}`;
     };
 
     for (const [s, amt] of seedSpeciesMap.entries()) {
       maybeCancel();
+      const isConstant = s.startsWith('$') || /^@[A-Za-z0-9_]+::?\$/.test(s);
       const completed = completeSpeciesName(s);
       const initialExpression = seedExprMap.get(s);
       logDebug('[parseBNGL] seed species', s, '=>', completed, amt);
       model.species.push({
         name: completed,
         initialConcentration: amt,
+        ...(isConstant ? { isConstant: true } : {}),
         ...(initialExpression ? { initialExpression } : {}),
       });
     }
@@ -954,111 +960,25 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
     }
   }
 
-  // Parse actions like generate_network, simulate, simulate_ode
-  const actionKeywords = ['generate_network', 'simulate', 'simulate_ode'];
-
-  for (const keyword of actionKeywords) {
-    const regex = new RegExp(`${keyword}\\s*\\(`, 'g');
-    let match;
-    while ((match = regex.exec(code)) !== null) {
-      const startIndex = match.index + match[0].length;
-      let depth = 1;
-      let endIndex = startIndex;
-      for (let i = startIndex; i < code.length; i++) {
-        if (code[i] === '(') depth++;
-        else if (code[i] === ')') depth--;
-
-        if (depth === 0) {
-          endIndex = i;
-          break;
-        }
-      }
-
-      if (depth === 0) {
-        const argsStr = code.substring(startIndex, endIndex);
-
-        if (keyword === 'generate_network') {
-          try {
-            const options: NetworkGenerationOptions = {};
-
-            // Extract max_stoich
-            const maxStoichMatch = argsStr.match(/max_stoich\s*=>\s*({[^}]+})/);
-            if (maxStoichMatch) {
-              const stoichContent = maxStoichMatch[1];
-              const stoichMap = new Map<string, number>();
-              const pairs = stoichContent.match(/([a-zA-Z0-9_]+)\s*=>\s*(\d+)/g);
-              if (pairs) {
-                pairs.forEach(p => {
-                  const [mol, val] = p.split('=>').map(s => s.trim());
-                  if (isSafeRecordKey(mol)) {
-                    stoichMap.set(mol, parseInt(val, 10));
-                  }
-                });
-              }
-              options.maxStoich = Object.fromEntries(stoichMap);
-            }
-
-            // Extract max_agg
-            const maxAggMatch = argsStr.match(/max_agg\s*=>\s*(\d+)/);
-            if (maxAggMatch) {
-              options.maxAgg = parseInt(maxAggMatch[1], 10);
-            }
-
-            // Extract max_iter
-            const maxIterMatch = argsStr.match(/max_iter\s*=>\s*(\d+)/);
-            if (maxIterMatch) {
-              options.maxIter = parseInt(maxIterMatch[1], 10);
-            }
-
-            // Extract overwrite
-            const overwriteMatch = argsStr.match(/overwrite\s*=>\s*(\d+)/);
-            if (overwriteMatch) {
-              options.overwrite = parseInt(overwriteMatch[1], 10) === 1;
-            }
-
-            model.networkOptions = options;
-            logDebug('[parseBNGL] Parsed network options:', options);
-
-          } catch (e) {
-            console.warn('[parseBNGL] Failed to parse generate_network options', e);
-          }
-        } else if (keyword === 'simulate' || keyword === 'simulate_ode') {
-          try {
-            // Initialize if not exists
-            if (!model.simulationOptions) model.simulationOptions = {};
-
-            const parseNum = (str: string, key: string) => {
-              const regex = new RegExp(`${key}\\s*=>\\s*([0-9.eE+-]+)`);
-              const match = str.match(regex);
-              return match ? parseFloat(match[1]) : undefined;
-            };
-
-            const t_end = parseNum(argsStr, 't_end');
-            if (t_end !== undefined) model.simulationOptions.t_end = t_end;
-
-            const n_steps = parseNum(argsStr, 'n_steps');
-            if (n_steps !== undefined) model.simulationOptions.n_steps = n_steps;
-            
-            // Handle both atol and atoll (legacy typo support)
-            const atol = parseNum(argsStr, 'atol') ?? parseNum(argsStr, 'atoll');
-            if (atol !== undefined) model.simulationOptions.atol = atol;
-
-            const rtol = parseNum(argsStr, 'rtol');
-            if (rtol !== undefined) model.simulationOptions.rtol = rtol;
-            
-            const sparseMatch = argsStr.match(/sparse\s*=>\s*(\d+)/);
-            if (sparseMatch) {
-               model.simulationOptions.sparse = parseInt(sparseMatch[1], 10) === 1;
-            }
-
-            logDebug('[parseBNGL] Parsed simulation options:', model.simulationOptions);
-
-          } catch (e) {
-            console.warn('[parseBNGL] Failed to parse simulate options', e);
-          }
-        }
-      }
-    }
+  // Parse actions (generate_network, simulate*, setConcentration, save/resetConcentrations, setParameter, etc.)
+  const parsedActions = parseActionsFromBNGL(code, model.parameters, logDebug);
+  if (parsedActions.actions.length > 0) {
+    model.actions = parsedActions.actions;
+  }
+  if (parsedActions.simulationPhases.length > 0) {
+    model.simulationPhases = parsedActions.simulationPhases;
+  }
+  if (parsedActions.concentrationChanges.length > 0) {
+    model.concentrationChanges = parsedActions.concentrationChanges;
+  }
+  if (parsedActions.parameterChanges.length > 0) {
+    model.parameterChanges = parsedActions.parameterChanges;
+  }
+  if (parsedActions.networkOptions) {
+    model.networkOptions = parsedActions.networkOptions;
+  }
+  if (parsedActions.simulationOptions) {
+    model.simulationOptions = parsedActions.simulationOptions;
   }
 
   return model;
