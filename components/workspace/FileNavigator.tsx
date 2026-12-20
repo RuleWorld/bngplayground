@@ -546,11 +546,12 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
 
           {/* Open from URL (yEd Live-inspired: e.g. raw GitHub BNGL link) */}
           <form onSubmit={handleSubmitOpenUrl} className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <label htmlFor="workspace-open-url" className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
               Open From URL
             </label>
             <div className="flex gap-1">
               <input
+                id="workspace-open-url"
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
@@ -565,11 +566,11 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
 
           {/* Recent Workspaces */}
           <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
               Recent Projects
             </div>
             {snapshot.recentWorkspaces.length === 0 ? (
-              <div className="rounded border border-dashed border-slate-200 dark:border-slate-700 px-2.5 py-3 text-center text-[11px] text-slate-400">
+              <div className="rounded border border-dashed border-slate-200 dark:border-slate-700 px-2.5 py-3 text-center text-[11px] text-slate-600 dark:text-slate-300">
                 No recently opened projects yet.
               </div>
             ) : (
@@ -587,7 +588,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                       <span className="truncate font-medium text-slate-700 dark:text-slate-200">
                         {entry.name}
                       </span>
-                      <span className="shrink-0 text-[9px] uppercase text-slate-400">
+                      <span className="shrink-0 text-[9px] uppercase text-slate-600 dark:text-slate-300">
                         {entry.kind === 'local-directory' ? 'Disk' : 'OPFS'}
                       </span>
                     </button>

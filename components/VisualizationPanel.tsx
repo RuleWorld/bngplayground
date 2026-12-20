@@ -1,8 +1,6 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
-import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
-import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
 import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
@@ -75,8 +73,8 @@ const TabButton: React.FC<{
     aria-controls={ariaControls}
     onClick={onClick}
     className={`whitespace-nowrap py-2 px-3 border-b-2 font-medium text-sm transition-colors ${active
-      ? 'border-teal-600 text-teal-600 dark:text-teal-400 dark:border-teal-400'
-      : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:text-slate-200 dark:hover:border-slate-600'
+      ? 'border-teal-700 text-teal-700 dark:text-teal-400 dark:border-teal-400'
+      : 'border-transparent text-slate-600 hover:text-slate-800 dark:text-slate-300 hover:border-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-600'
       }`}
   >
     {children}
@@ -252,13 +250,43 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   // Map activeTab to a group for UI highlighting
   const isAnalysisTab = (activeTab >= 2 && activeTab <= 9) || activeTab >= 11;
 
-  const localInfluenceGraphData = React.useMemo<InfluenceGraphData>(() => {
-    if (activeTab !== 1 || networkViewMode !== 'influence' || !model || reactionRules.length === 0) {
-      return { nodes: [], edges: [] };
-    }
-    const overlays = buildRuleOverlays(reactionRules);
-    return computeInfluenceGraph(overlays, reactionRules);
-  }, [activeTab, model, networkViewMode, reactionRules]);
+  const [localInfluenceGraphState, setLocalInfluenceGraphState] = useState<{
+    key: string;
+    data: InfluenceGraphData;
+  } | null>(null);
+
+  const localInfluenceKey =
+    activeTab === 1 && networkViewMode === 'influence' && model && reactionRules.length > 0
+      ? `${modelIdentity}:${reactionRules.length}`
+      : null;
+
+  React.useEffect(() => {
+    if (!localInfluenceKey) return;
+    let cancelled = false;
+    void Promise.all([
+      import('../services/visualization/buildRuleOverlays'),
+      import('../services/visualization/computeInfluence'),
+    ])
+      .then(([{ buildRuleOverlays }, { computeInfluenceGraph }]) => {
+        if (cancelled) return;
+        const overlays = buildRuleOverlays(reactionRules);
+        setLocalInfluenceGraphState({
+          key: localInfluenceKey,
+          data: computeInfluenceGraph(overlays, reactionRules),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setLocalInfluenceGraphState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [localInfluenceKey, reactionRules]);
+
+  const localInfluenceGraphData: InfluenceGraphData =
+    localInfluenceKey && localInfluenceGraphState?.key === localInfluenceKey
+      ? localInfluenceGraphState.data
+      : { nodes: [], edges: [] };
 
   const influenceRequestKey =
     activeTab === 1 && networkViewMode === 'influence' && model && bnglCode
@@ -363,23 +391,24 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
     <div role="region" aria-label="Visualization panel" className="flex h-full min-h-0 flex-col gap-0 border rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm relative">
       {/* Header / Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 shrink-0 rounded-t-lg min-w-0">
-        <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Tabs" role="tablist">
-          <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
-            📈 Time Courses
-          </TabButton>
+        <nav className="flex flex-wrap items-center space-x-1 min-w-0" aria-label="Visualization views">
+          <div className="flex flex-wrap items-center space-x-1 min-w-0" role="tablist" aria-label="Tabs">
+            <TabButton active={activeTab === 0} onClick={() => setActiveTab(0)} id="viz-tab-0" ariaControls="viz-tabpanel-0">
+              📈 Time Courses
+            </TabButton>
 
-          <TabButton active={activeTab === 1} onClick={() => setActiveTab(1)} id="viz-tab-1" ariaControls="viz-tabpanel-1">
-            🔗 Network
-          </TabButton>
+            <TabButton active={activeTab === 1} onClick={() => setActiveTab(1)} id="viz-tab-1" ariaControls="viz-tabpanel-1">
+              🔗 Network
+            </TabButton>
+          </div>
 
-
-          {/* Analysis Dropdown */}
+          {/* Analysis Dropdown (sibling outside role="tablist" to satisfy ARIA required-children) */}
           <div className="relative flex items-center">
             <Dropdown
               trigger={
                 <button aria-label="Analysis options" aria-haspopup="menu" className={`flex items-center gap-1 py-2 px-3 border-b-2 font-medium text-sm transition-colors ${isAnalysisTab || activeTab === 10
-                  ? 'border-teal-600 text-teal-600 dark:text-teal-400 dark:border-teal-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:border-slate-600'
+                  ? 'border-teal-700 text-teal-700 dark:text-teal-400 dark:border-teal-400'
+                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-800 hover:border-slate-300 dark:hover:text-slate-100 dark:hover:border-slate-600'
                   }`}>
                   📊 Analysis
                   <ChevronDownIcon className="w-3 h-3" />
@@ -389,7 +418,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
               <div className="grid grid-cols-2 gap-x-2" style={{ width: '28rem' }}>
                 {/* Left column */}
                 <div>
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Parameter Analysis</div>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Parameter Analysis</div>
                   <DropdownItem onClick={() => setActiveTab(2)}>🔍 Parameter Scan</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(4)}>🎯 Local Sensitivity</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(14)}>📊 Global Sensitivity (Sobol)</DropdownItem>
@@ -398,13 +427,13 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                   <DropdownItem onClick={() => setActiveTab(15)}>📈 Profile Likelihood</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(3)}>⚖️ Steady State</DropdownItem>
                   <div className="border-t border-slate-100 dark:border-slate-700 my-1" />
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Advanced</div>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Advanced</div>
                   <DropdownItem onClick={() => setActiveTab(18)}>🔀 Bifurcation Analysis</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(19)}>🎵 Temporal Info Theory</DropdownItem>
                 </div>
                 {/* Right column */}
                 <div>
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Model Analysis</div>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Model Analysis</div>
                   <DropdownItem onClick={() => setActiveTab(11)}>☄️ Trajectory Explorer</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(6)}>🌊 Flux Analysis</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(9)}>🎨 Rule Cartoons</DropdownItem>
@@ -413,7 +442,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
                   <DropdownItem onClick={() => setActiveTab(10)}>🌎 Model Explorer</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(12)}>📓 Jupyter Export</DropdownItem>
                   <div className="border-t border-slate-100 dark:border-slate-700 my-1" />
-                  <div className="px-2 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">Experimental</div>
+                  <div className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Experimental</div>
                   <DropdownItem onClick={() => setActiveTab(20)}>📜 Version History</DropdownItem>
                   <DropdownItem onClick={() => setActiveTab(22)}>💊 PK/PD Framework</DropdownItem>
                 </div>

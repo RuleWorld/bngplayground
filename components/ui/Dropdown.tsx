@@ -133,6 +133,8 @@ export const Dropdown: React.FC<DropdownProps> = ({ trigger, children, direction
       {isOpen && ReactDOM.createPortal(
         <div
           ref={dropdownRef}
+          role="region"
+          aria-label="Dropdown menu"
           style={{
             top: coords.top,
             left: coords.left,

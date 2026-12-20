@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -49,23 +49,25 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
   const [bisectionResult, setBisectionResult] = useState<any>(null);
   const [isBisecting, setIsBisecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prevModelKey, setPrevModelKey] = useState<string>(modelKey);
+  const bnglCodeRef = useRef<string>(bnglCode);
 
-  // Load persisted history for the active model and subscribe to auto-snapshots (Parse / Simulate)
   useEffect(() => {
-    let existing = loadModelVersionDAG(modelKey);
-    if (!existing && bnglCode.trim().length > 0) {
-      try {
-        existing = recordModelSnapshot(modelKey, bnglCode, 'Initial model').dag;
-      } catch {
-        existing = null;
-      }
-    }
+    bnglCodeRef.current = bnglCode;
+  }, [bnglCode]);
+
+  if (modelKey !== prevModelKey) {
+    setPrevModelKey(modelKey);
+    const existing = loadModelVersionDAG(modelKey);
     setDag(existing);
     setSelectedVersionId(existing?.headId ?? null);
     setCompareVersionId(null);
     setBisectionResult(null);
     setSaveNotice(null);
+  }
 
+  // Subscribe to persisted history updates and seed an initial snapshot if none exists yet
+  useEffect(() => {
     const unsubscribe = subscribeVersionHistory(modelKey, (updatedDag) => {
       setDag(updatedDag);
       setSelectedVersionId((prev) => {
@@ -74,6 +76,16 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
         return updatedDag.headId;
       });
     });
+
+    const initialCode = bnglCodeRef.current;
+    if (!loadModelVersionDAG(modelKey) && initialCode.trim().length > 0) {
+      try {
+        recordModelSnapshot(modelKey, initialCode, 'Initial model');
+      } catch {
+        // Ignore storage write errors on initial snapshot
+      }
+    }
+
     return unsubscribe;
   }, [modelKey]);
 
@@ -271,7 +283,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
             Version Timeline
           </h3>
           {history.length === 0 ? (
-            <p className="text-xs text-slate-400">No versions yet. Click "Start Tracking" to begin.</p>
+            <p className="text-xs text-slate-600 dark:text-slate-300">No versions yet. Click "Start Tracking" to begin.</p>
           ) : (
             <div className="space-y-1">
               {history.map((version, idx) => {
@@ -302,10 +314,10 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                       <div className="flex-1 min-w-0">
                         <div className="font-medium truncate">
                           {version.label || `Version ${history.length - idx}`}
-                          {isHead && <span className="ml-1 text-blue-600 dark:text-blue-400">(HEAD)</span>}
-                          {isCompare && <span className="ml-1 text-amber-600 dark:text-amber-400">(Base)</span>}
+                          {isHead && <span className="ml-1 text-blue-700 dark:text-blue-300">(HEAD)</span>}
+                          {isCompare && <span className="ml-1 text-amber-800 dark:text-amber-300">(Base)</span>}
                         </div>
-                        <div className="text-slate-400 truncate">
+                        <div className="text-slate-600 dark:text-slate-300 truncate">
                           {formatTime(version.timestamp)} · {nChanges} change{nChanges !== 1 ? 's' : ''}
                         </div>
                       </div>
@@ -411,7 +423,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                       )}
                     </>
                   ) : (
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
                       {compareVersion && compareVersion.id !== selectedVersion.id
                         ? 'No semantic differences between these two versions.'
                         : 'Initial version — no changes.'}
@@ -421,7 +433,7 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
               </Card>
             </>
           ) : (
-            <div className="flex items-center justify-center h-full text-slate-400 text-sm">
+            <div className="flex items-center justify-center h-full text-slate-600 dark:text-slate-300 text-sm">
               Select a version from the timeline to view its details.
             </div>
           )}
