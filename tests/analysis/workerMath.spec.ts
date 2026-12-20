@@ -121,3 +121,200 @@ describe('Julia-parity profile likelihood (MLE-anchored continuation + crossing 
     expect(plFlat.profiles.k1.identifiability).toBe('structurally_unidentifiable');
   });
 });
+
+describe('BNG3 WASM analytical / Julia-package parity suite', () => {
+  it('matches GlobalSensitivity.jl Sobol indices on additive and multiplicative models', async () => {
+    const additive = `begin model
+begin parameters
+  k1 1.0
+  k2 0.5
+end parameters
+begin molecule types
+  X()
+end molecule types
+begin seed species
+  X() 0
+end seed species
+begin observables
+  Molecules X X()
+end observables
+begin reaction rules
+  0 -> X() k1
+  0 -> X() k2
+end reaction rules
+end model`;
+    const sobAdd = (await analyzeWithBng3<{ s1: number[]; sT: number[]; outputVariance: number }>({
+      bnglSource: additive, analysis: 'sobol',
+      options: { parameter_names: ['k1', 'k2'], lower_bounds: [0, 0], upper_bounds: [2, 1], observable: 'X', metric: 'final', base_samples: 256, t_end: 10 },
+    })).result;
+    expect(sobAdd.s1[0]).toBeCloseTo(0.8, 1);
+    expect(sobAdd.s1[1]).toBeCloseTo(0.2, 1);
+    expect(sobAdd.sT[0]).toBeCloseTo(0.8, 1);
+    expect(sobAdd.sT[1]).toBeCloseTo(0.2, 1);
+
+    const mult = additive.replace('0 -> X() k1\n  0 -> X() k2', '0 -> X() k1*k2');
+    const sobMult = (await analyzeWithBng3<{ s1: number[]; sT: number[] }>({
+      bnglSource: mult, analysis: 'sobol',
+      options: { parameter_names: ['k1', 'k2'], lower_bounds: [0, 0], upper_bounds: [1, 1], observable: 'X', metric: 'final', base_samples: 256, t_end: 10 },
+    })).result;
+    expect(sobMult.s1[0]).toBeCloseTo(3 / 7, 1);
+    expect(sobMult.sT[0]).toBeCloseTo(4 / 7, 1);
+    expect(sobMult.sT[0]).toBeGreaterThan(sobMult.s1[0]);
+  });
+
+  it('matches exact linear and log-parameter Fisher Information eigenvalues and standard errors', async () => {
+    const k = 0.2;
+    let exactF = 0;
+    for (let i = 0; i <= 50; i++) {
+      const t = (5 * i) / 50;
+      const dXdk = -t * 100 * Math.exp(-k * t);
+      exactF += dXdk * dXdk;
+    }
+    const fimLin = (await analyzeWithBng3<{ eigenvalues: number[]; paramStdErrors: number[]; rank: number }>({
+      bnglSource, analysis: 'fim',
+      options: { parameter_names: ['k'], observable_names: ['X'], log_parameters: false, ode_options: { t_end: 5, n_steps: 50 } },
+    })).result;
+    expect(fimLin.rank).toBe(1);
+    expect(fimLin.eigenvalues[0]).toBeCloseTo(exactF, 1);
+    expect(fimLin.paramStdErrors[0]).toBeCloseTo(1 / Math.sqrt(exactF), 6);
+
+    const fimLog = (await analyzeWithBng3<{ eigenvalues: number[]; paramStdErrors: number[]; rank: number }>({
+      bnglSource, analysis: 'fim',
+      options: { parameter_names: ['k'], observable_names: ['X'], log_parameters: true, ode_options: { t_end: 5, n_steps: 50 } },
+    })).result;
+    expect(fimLog.eigenvalues[0]).toBeCloseTo(k * k * exactF, 1);
+    expect(fimLog.paramStdErrors[0]).toBeCloseTo(1 / (k * Math.sqrt(exactF)), 6);
+  });
+
+  it('matches BifurcationKit.jl on Brusselator Hopf (B=2, omega=1) and toggle switch bistability (alpha=2)', async () => {
+    const brusselator = `begin model
+begin parameters
+  A 1.0
+  B 1.5
+end parameters
+begin molecule types
+  X()
+  Y()
+end molecule types
+begin seed species
+  X() 1.0
+  Y() 1.5
+end seed species
+begin observables
+  Molecules X X()
+  Molecules Y Y()
+end observables
+begin reaction rules
+  0 -> X() A
+  X() + X() + Y() -> X() + X() + X() 2
+  X() -> Y() B
+  X() -> 0 1
+end reaction rules
+end model`;
+    const bifBruss = (await analyzeWithBng3<{ hasHopf: boolean; bifurcations: Array<{ type: string; paramValue: number; frequency?: number }> }>({
+      bnglSource: brusselator, analysis: 'bifurcation_stability',
+      options: { parameter_name: 'B', param_min: 1.0, param_max: 3.0, num_steps: 40, bidirectional: false },
+    })).result;
+    expect(bifBruss.hasHopf).toBe(true);
+    const hopf = bifBruss.bifurcations.find(b => b.type.toLowerCase() === 'hopf');
+    expect(hopf).toBeDefined();
+    expect(hopf!.paramValue).toBeCloseTo(2.0, 3);
+    expect(hopf!.frequency).toBeCloseTo(1.0, 2);
+
+    const toggle = `begin model
+begin parameters
+  alpha 4.0
+end parameters
+begin molecule types
+  U()
+  V()
+end molecule types
+begin seed species
+  U() 4.0
+  V() 0.1
+end seed species
+begin observables
+  Molecules U U()
+  Molecules V V()
+end observables
+begin functions
+  prodU() = alpha / (1 + V*V)
+  prodV() = alpha / (1 + U*U)
+end functions
+begin reaction rules
+  0 -> U() prodU()
+  U() -> 0 1
+  0 -> V() prodV()
+  V() -> 0 1
+end reaction rules
+end model`;
+    const bifToggle = (await analyzeWithBng3<{ hasBistability: boolean; hasSaddleNode: boolean; bifurcations: Array<{ type: string; paramValue: number }> }>({
+      bnglSource: toggle, analysis: 'bifurcation_stability',
+      options: { parameter_name: 'alpha', param_min: 1.0, param_max: 4.0, num_steps: 40, bidirectional: true },
+    })).result;
+    expect(bifToggle.hasBistability).toBe(true);
+    expect(bifToggle.hasSaddleNode).toBe(true);
+    const sn = bifToggle.bifurcations.find(b => b.type.toLowerCase() === 'saddle_node');
+    expect(sn).toBeDefined();
+    expect(sn!.paramValue).toBeCloseTo(2.0, 2);
+  });
+
+  it('matches Catalyst.jl / MomentClosure.jl on conservation laws, CRNT deficiency, LNA Poisson variance, and integrated flux', async () => {
+    const binding = `begin model
+begin parameters
+  kf 0.1
+  kr 0.05
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+end molecule types
+begin seed species
+  A(b) 100
+  B(a) 80
+end seed species
+begin observables
+  Molecules C A(b!1).B(a!1)
+end observables
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1) kf, kr
+end reaction rules
+end model`;
+    const cons = (await analyzeWithBng3<{ numLaws: number }>({ bnglSource: binding, analysis: 'conservation_laws', options: {} })).result;
+    expect(cons.numLaws).toBe(2);
+    const crnt = (await analyzeWithBng3<{ deficiency: number; isWeaklyReversible: boolean }>({ bnglSource: binding, analysis: 'crnt', options: {} })).result;
+    expect(crnt.deficiency).toBe(0);
+    expect(crnt.isWeaklyReversible).toBe(true);
+
+    const birthDeath = `begin model
+begin parameters
+  ksyn 10
+  kdeg 0.5
+end parameters
+begin molecule types
+  X()
+end molecule types
+begin seed species
+  X() 0
+end seed species
+begin observables
+  Molecules X X()
+end observables
+begin reaction rules
+  0 -> X() ksyn
+  X() -> 0 kdeg
+end reaction rules
+end model`;
+    const lna = (await analyzeWithBng3<{ means: number[][]; variances: number[][]; fano: number[][] }>({
+      bnglSource: birthDeath, analysis: 'lna', options: { t_end: 50, n_steps: 50 },
+    })).result;
+    expect(lna.means.at(-1)![0]).toBeCloseTo(20, 4);
+    expect(lna.variances.at(-1)![0]).toBeCloseTo(20, 4);
+    expect(lna.fano.at(-1)![0]).toBeCloseTo(1, 4);
+
+    const flux = (await analyzeWithBng3<{ integratedReactionFlux: number[] }>({
+      bnglSource: birthDeath, analysis: 'flux', options: { t_end: 200, n_steps: 100 },
+    })).result;
+    expect(flux.integratedReactionFlux[0]).toBeCloseTo(2000, 1);
+  });
+});

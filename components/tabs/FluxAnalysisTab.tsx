@@ -46,19 +46,51 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
   } | null>(null);
   const [bng3IntegratedFlux, setBng3IntegratedFlux] = useState<number[] | null>(null);
   const [fetchedReactions, setFetchedReactions] = useState<NonNullable<BNGLModel['reactions']> | null>(null);
+  const [prevResults, setPrevResults] = useState(results);
+  const [prevModel, setPrevModel] = useState(model);
+
+  if (results !== prevResults) {
+    setPrevResults(results);
+    setSelectedTimeIndex(Math.max(0, (results?.data.length ?? 1) - 1));
+  }
+  if (model !== prevModel) {
+    setPrevModel(model);
+    setBng3Crnt(null);
+    setBng3IntegratedFlux(null);
+    setFetchedReactions(null);
+  }
+
+  const selectedTime = useMemo(() => {
+    if (!results?.data || results.data.length === 0) return model?.simulationOptions?.t_end ?? 100;
+    const idx = Math.min(selectedTimeIndex, Math.max(0, results.data.length - 1));
+    const raw = results.data[idx]?.time;
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : (model?.simulationOptions?.t_end ?? 100);
+  }, [model?.simulationOptions?.t_end, results?.data, selectedTimeIndex]);
 
   useEffect(() => {
     const source = modelSource || (model ? getRegisteredModelSource(model) : undefined);
     if (!model || !source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
-      setBng3Crnt(null);
-      setBng3IntegratedFlux(null);
-      setFetchedReactions(null);
       return;
     }
     let cancelled = false;
+    const parameterOverrides = bnglService.getParameterOverridesForSource?.(source);
+    const fluxSteps = Math.max(10, Math.min(selectedTimeIndex, 500));
+    const fluxPromise = selectedTime > 0
+      ? bnglService.analyze('flux', {
+          bnglSource: source,
+          ...(parameterOverrides ? { parameterOverrides } : {}),
+          analysisOptions: { t_end: selectedTime, n_steps: fluxSteps },
+        })
+      : Promise.resolve({
+          result: {
+            integratedReactionFlux: new Array(
+              results?.expandedReactions?.length ?? model.reactions?.length ?? 0,
+            ).fill(0),
+          },
+        });
     void Promise.all([
       bnglService.analyze('crnt', { bnglSource: source }),
-      bnglService.analyze('flux', { bnglSource: source }),
+      fluxPromise,
     ]).then(async ([crntRes, fluxRes]) => {
       if (cancelled) return;
       setBng3Crnt(crntRes.result as unknown as typeof bng3Crnt);
@@ -89,11 +121,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
     return () => {
       cancelled = true;
     };
-  }, [model, modelSource, results?.expandedReactions?.length]);
-
-  useEffect(() => {
-    setSelectedTimeIndex(Math.max(0, (results?.data.length ?? 1) - 1));
-  }, [results]);
+  }, [model, modelSource, results?.expandedReactions?.length, selectedTime, selectedTimeIndex]);
 
   const timePoints = useMemo(() => {
     if (!results?.data) return [];
@@ -177,8 +205,8 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
         fluxes: fluxData,
       },
       resultFileName: 'flux-result',
-      resultLabel: 'Reaction flux values',
-      resultDescription: 'Computed reaction rates and directional fluxes at the selected simulation time.',
+      resultLabel: 'Integrated reaction flux values',
+      resultDescription: `Time-integrated reaction fluxes over [0, ${selectedTime}] computed by BNG3.`,
       modelSource,
       settings: {
         timePointIndex: currentTimeIndex,
@@ -200,7 +228,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
         headers,
       },
     });
-  }, [fluxData, modelSource, results, selectedSpecies, selectedTimeIndex, topFluxes, topN]);
+  }, [fluxData, modelSource, results, selectedSpecies, selectedTime, selectedTimeIndex, topFluxes, topN]);
 
   if (!model || !results || !results.data || results.data.length === 0) {
     return (
@@ -271,7 +299,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
           {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
         </div>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Analyze which reactions contribute most to species dynamics at the selected time point. The initial view uses the last simulated time point; equal flux values are ties. Flux = rate constant × reactant concentrations.
+          Analyze which reactions carry the largest time-integrated flux (∫ v(t) dt) from t = 0 up to the selected horizon. Equal flux values are ties.
         </p>
 
         <div className="flex flex-wrap gap-4 items-end">
@@ -334,7 +362,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
       {chartData.length > 0 && (
         <Card className="space-y-4">
           <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
-            Top Reaction Fluxes at t = {typeof results.data[selectedTimeIndex]?.time === 'number' ? results.data[selectedTimeIndex].time.toPrecision(4) : results.data[selectedTimeIndex]?.time}
+            Top Integrated Reaction Fluxes over [0, {typeof results.data[selectedTimeIndex]?.time === 'number' ? results.data[selectedTimeIndex].time.toPrecision(4) : results.data[selectedTimeIndex]?.time}]
           </h3>
 
           {selectedSpecies && (

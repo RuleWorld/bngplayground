@@ -36,20 +36,20 @@ interface ContinuationPointUI {
 
 interface BifurcationPointUI {
   parameterValue: number;
-  type: 'saddle-node' | 'hopf' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork';
+  type: 'saddle-node' | 'hopf' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork' | 'hysteresis';
   frequency?: number;
   ruleContributions?: Array<{ ruleName: string; contribution: number; mechanism: string }>;
 }
 
-interface NullclinePointUI {
-  x: number;
-  y: number;
-}
-
-interface FixedPointUI {
-  x: number;
-  y: number;
-  type: string;
+function normalizeBifurcationType(raw?: string): BifurcationPointUI['type'] {
+  const key = String(raw ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (key === 'hopf') return 'hopf';
+  if (key === 'hopf-supercritical') return 'hopf-supercritical';
+  if (key === 'hopf-subcritical') return 'hopf-subcritical';
+  if (key === 'saddle-node' || key === 'fold') return 'saddle-node';
+  if (key === 'pitchfork') return 'pitchfork';
+  if (key === 'hysteresis') return 'hysteresis';
+  return 'transcritical';
 }
 
 interface ContinuationResultUI {
@@ -58,17 +58,23 @@ interface ContinuationResultUI {
   branches: number;
   parameterName: string;
   observableName: string;
+  hasHopf: boolean;
+  hasBistability: boolean;
+  conservationLawsCount: number;
 }
 
-interface NullclineResultUI {
-  xNullclines: Array<{ points: NullclinePointUI[] }>;
-  yNullclines: Array<{ points: NullclinePointUI[] }>;
-  vectorField: Array<{ x: number; y: number; dx: number; dy: number }>;
-  fixedPoints: FixedPointUI[];
-  xRange?: [number, number];
-  yRange?: [number, number];
-  /** True when model has >2 species: phase plane is a 2D slice at ss values */
-  isSlice?: boolean;
+function deduplicateBifurcations(points: BifurcationPointUI[]): BifurcationPointUI[] {
+  const deduped: BifurcationPointUI[] = [];
+  for (const pt of points) {
+    const tol = 1e-3 * Math.max(1, Math.abs(pt.parameterValue));
+    const exists = deduped.some(
+      (existing) =>
+        existing.type === pt.type &&
+        Math.abs(existing.parameterValue - pt.parameterValue) <= tol,
+    );
+    if (!exists) deduped.push(pt);
+  }
+  return deduped;
 }
 
 export const BifurcationTab: React.FC<BifurcationTabProps> = ({
@@ -80,13 +86,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
   const [selectedSpecies1, setSelectedSpecies1] = useState<string>(() =>
     model ? model.observables?.[0]?.name || model.species?.[0]?.name || '' : '',
   );
-  const [selectedSpecies2, setSelectedSpecies2] = useState<string>('');
   const [startValue, setStartValue] = useState<number>(0.001);
   const [endValue, setEndValue] = useState<number>(10);
   const [maxSteps, setMaxSteps] = useState<number>(500);
   const [isRunning, setIsRunning] = useState(false);
   const [continuationResult, setContinuationResult] = useState<ContinuationResultUI | null>(null);
-  const [nullclineResult, setNullclineResult] = useState<NullclineResultUI | null>(null);
   const [selectedBifurcation, setSelectedBifurcation] = useState<BifurcationPointUI | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
@@ -104,14 +108,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
       const speciesList = model.species || [];
       setSelectedParam(params[0] || '');
       setSelectedSpecies1(observablesList[0]?.name || speciesList[0]?.name || '');
-      setSelectedSpecies2('');
     } else {
       setSelectedParam('');
       setSelectedSpecies1('');
-      setSelectedSpecies2('');
     }
     setContinuationResult(null);
-    setNullclineResult(null);
     setSelectedBifurcation(null);
     setCompletedModelSource(null);
     setError(null);
@@ -138,11 +139,6 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     return (model.species || []).map(s => ({ value: s.name, label: s.name }));
   }, [model]);
 
-  const speciesOptions = useMemo(() => {
-    if (!model || !model.species) return [];
-    return model.species.map(s => ({ value: s.name, label: s.name }));
-  }, [model]);
-
   const handleCancelContinuation = useCallback(() => {
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
@@ -165,13 +161,17 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     setIsRunning(true);
     setError(null);
     setContinuationResult(null);
-    setNullclineResult(null);
     setSelectedBifurcation(null);
 
     try {
       const source = bnglText || getRegisteredModelSource(model);
       if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
-        const [{ result: bif }, scanRes] = await Promise.all([
+        const parameterOverrides = bnglService.getParameterOverridesForSource?.(source);
+        const count = Math.max(2, Math.min(maxSteps, 60));
+        const forwardValues = Array.from({ length: count }, (_, i) =>
+          startValue + ((endValue - startValue) * i) / (count - 1),
+        );
+        const [{ result: bif }, scanRes, consRes] = await Promise.all([
           bnglService.analyze<{
             parameterName: string;
             hasBistability: boolean;
@@ -182,6 +182,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             'bifurcation_stability',
             {
               bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
               analysisOptions: {
                 parameter_name: selectedParam,
                 param_min: startValue,
@@ -195,14 +196,10 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           bnglService.parameterScan(
             {
               bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
               parameters: [{
                 name: selectedParam,
-                values: (() => {
-                  const count = Math.max(2, Math.min(maxSteps, 60));
-                  return Array.from({ length: count }, (_, i) =>
-                    startValue + ((endValue - startValue) * i) / (count - 1),
-                  );
-                })(),
+                values: forwardValues,
               }],
               mode: 'one_phase',
               phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
@@ -211,6 +208,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             },
             { signal: controller.signal, description: 'Bifurcation continuation scan' },
           ),
+          bnglService.analyze<{ numLaws?: number }>(
+            'conservation_laws',
+            { bnglSource: source },
+            { signal: controller.signal, description: 'Conservation law check' },
+          ).catch(() => ({ result: { numLaws: 0 } })),
         ]);
 
         if (controller.signal.aborted || runGenerationRef.current !== runId) {
@@ -221,25 +223,66 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           (selectedSpecies1 && scanRes.observableNames.includes(selectedSpecies1)
             ? selectedSpecies1
             : scanRes.observableNames[0]) || '';
+
+        const bifurcations: BifurcationPointUI[] = deduplicateBifurcations(
+          (bif.bifurcations ?? []).map((b) => ({
+            parameterValue: Number(b.paramValue ?? 0),
+            type: normalizeBifurcationType(b.type),
+            frequency: b.frequency,
+          })),
+        );
+
+        const hopfParams = bifurcations
+          .filter((b) => b.type === 'hopf' || b.type === 'hopf-supercritical' || b.type === 'hopf-subcritical')
+          .map((b) => b.parameterValue)
+          .sort((a, b) => a - b);
+        const isUnstableHopf = (paramVal: number): boolean => {
+          if (hopfParams.length === 1) {
+            return startValue < endValue ? paramVal > hopfParams[0] : paramVal < hopfParams[0];
+          }
+          if (hopfParams.length >= 2) {
+            return paramVal > hopfParams[0] && paramVal < hopfParams[hopfParams.length - 1];
+          }
+          return false;
+        };
+
         const oneDValues = scanRes.oneD?.values ?? [];
         const points: ContinuationPointUI[] = oneDValues.map((pt) => ({
           parameterValue: pt.parameterValue,
           steadyState: Number(pt.observables[targetObs] ?? 0),
-          stable: true,
+          stable: !isUnstableHopf(pt.parameterValue),
           branchId: 0,
         }));
-        const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
-          parameterValue: Number(b.paramValue ?? 0),
-          type:
-            b.type === 'hopf'
-              ? 'hopf'
-              : b.type === 'hopf-supercritical' || b.type === 'hopf-subcritical' || b.type === 'pitchfork'
-                ? b.type
-                : b.type === 'saddle_node' || b.type === 'saddle-node'
-                  ? 'saddle-node'
-                  : 'transcritical',
-          frequency: b.frequency,
-        }));
+
+        if (bif.hasBistability) {
+          const reverseScanRes = await bnglService.parameterScan(
+            {
+              bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
+              parameters: [{
+                name: selectedParam,
+                values: [...forwardValues].reverse(),
+              }],
+              mode: 'one_phase',
+              phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
+              resetState: false,
+              steadyState: true,
+            },
+            { signal: controller.signal, description: 'Bifurcation reverse hysteresis scan' },
+          );
+          if (controller.signal.aborted || runGenerationRef.current !== runId) {
+            return;
+          }
+          for (const pt of reverseScanRes.oneD?.values ?? []) {
+            points.push({
+              parameterValue: pt.parameterValue,
+              steadyState: Number(pt.observables[targetObs] ?? 0),
+              stable: !isUnstableHopf(pt.parameterValue),
+              branchId: 1,
+            });
+          }
+        }
+
         const foldCount = bifurcations.filter((b) => b.type === 'saddle-node' || b.type === 'transcritical').length;
         setContinuationResult({
           points,
@@ -247,6 +290,9 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           branches: bif.hasBistability ? Math.max(2, foldCount + 1) : foldCount + 1,
           parameterName: selectedParam,
           observableName: targetObs,
+          hasHopf: Boolean(bif.hasHopf),
+          hasBistability: Boolean(bif.hasBistability),
+          conservationLawsCount: Number(consRes?.result?.numLaws ?? 0),
         });
         setCompletedModelSource(bnglText || source);
         return;
@@ -272,21 +318,24 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     }
   }, [bnglText, model, selectedParam, selectedSpecies1, startValue, endValue, maxSteps]);
 
-  const stablePoints = useMemo(() =>
-    continuationResult?.points.filter(p => p.stable) ?? [], [continuationResult]);
+  const forwardStablePoints = useMemo(() =>
+    continuationResult?.points.filter(p => p.stable && p.branchId === 0) ?? [], [continuationResult]);
+  const reverseStablePoints = useMemo(() =>
+    continuationResult?.points.filter(p => p.stable && p.branchId === 1) ?? [], [continuationResult]);
   const unstablePoints = useMemo(() =>
     continuationResult?.points.filter(p => !p.stable) ?? [], [continuationResult]);
+  const allPoints = useMemo(() => continuationResult?.points ?? [], [continuationResult]);
   const bifurcationMarkers = useMemo(() =>
     continuationResult?.bifurcations.map(b => ({
       parameterValue: b.parameterValue,
-      steadyState: stablePoints.length > 0
-        ? stablePoints.reduce((closest, p) =>
+      steadyState: allPoints.length > 0
+        ? allPoints.reduce((closest, p) =>
             Math.abs(p.parameterValue - b.parameterValue) < Math.abs(closest.parameterValue - b.parameterValue)
               ? p : closest
           ).steadyState
         : 0,
       type: b.type,
-    })) ?? [], [continuationResult, stablePoints]);
+    })) ?? [], [continuationResult, allPoints]);
 
   const exportDescriptor = useMemo(() => {
     if (!continuationResult) return null;
@@ -320,15 +369,14 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     return createStructuredAnalysisResultsExportDescriptor({
       analysisType: 'Bifurcation analysis',
       filenamePrefix: 'bifurcation',
-      result: { continuation: continuationResult, nullclines: nullclineResult },
+      result: { continuation: continuationResult },
       resultFileName: 'bifurcation-result',
-      resultLabel: 'Continuation and phase-plane result',
-      resultDescription: 'Numerical continuation branch values, detected special points, and optional nullcline data.',
+      resultLabel: 'Continuation result',
+      resultDescription: 'Numerical continuation branch values and detected special points.',
       modelSource: completedModelSource,
       settings: {
         continuationParameter: selectedParam,
-        species1: selectedSpecies1,
-        species2: selectedSpecies2 || undefined,
+        observable: selectedSpecies1,
         startValue,
         endValue,
         maxSteps,
@@ -349,7 +397,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
         headers,
       },
     });
-  }, [completedModelSource, continuationResult, endValue, maxSteps, nullclineResult, selectedParam, selectedSpecies1, selectedSpecies2, startValue]);
+  }, [completedModelSource, continuationResult, endValue, maxSteps, selectedParam, selectedSpecies1, startValue]);
 
   if (!model) {
     return (
@@ -426,20 +474,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             />
           </div>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
-          <div>
-            <label htmlFor="bif-species-2" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">
-              Phase Portrait Species 2
-            </label>
-            <Select
-              id="bif-species-2"
-              value={selectedSpecies2}
-              onChange={(e) => setSelectedSpecies2(e.target.value)}
-            >
-              <option value="">(None - 1D only)</option>
-              {speciesOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-          </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-3">
           <div>
             <label htmlFor="bif-max-steps" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">
               Max Steps
@@ -486,6 +521,43 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             </h3>
             {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
+          {continuationResult.bifurcations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2 shrink-0">
+              {continuationResult.bifurcations.map((bp, idx) => (
+                <button
+                  key={`${bp.type}-${bp.parameterValue}-${idx}`}
+                  type="button"
+                  onClick={() => setSelectedBifurcation(bp)}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                >
+                  <span>{bp.type}</span>
+                  <span className="font-mono">@ {formatValue(bp.parameterValue)}</span>
+                  {typeof bp.frequency === 'number' && bp.frequency > 0 && (
+                    <span className="font-mono opacity-80">(ω={formatValue(bp.frequency)})</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {continuationResult.conservationLawsCount > 0 &&
+            !continuationResult.hasBistability &&
+            continuationResult.bifurcations.some((b) => b.type === 'saddle-node') && (
+              <div
+                role="status"
+                className="mb-2 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 shrink-0"
+              >
+                Caution: This model has {continuationResult.conservationLawsCount} conservation law(s) and no detected hysteresis.
+                Zero eigenvalues from conserved moieties can trigger spurious saddle-node flags in the unreduced Jacobian.
+              </div>
+            )}
+          {continuationResult.hasHopf && (
+            <div
+              role="status"
+              className="mb-2 rounded-md border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 px-3 py-2 text-xs text-sky-800 dark:text-sky-300 shrink-0"
+            >
+              Hopf bifurcation detected: dashed points beyond the Hopf threshold reflect oscillatory ODE endpoints rather than stable equilibria.
+            </div>
+          )}
           <div className="w-full" style={{ height: 300 }}>
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 5, right: 20, bottom: 30, left: 20 }}>
@@ -518,19 +590,31 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
                     return `${continuationResult.parameterName} = ${formattedLabel}`;
                   }}
                 />
-                {/* Stable branch - solid */}
+                {/* Forward stable branch */}
                 <Scatter
-                  name="Stable"
-                  data={stablePoints}
+                  name="Forward Branch"
+                  data={forwardStablePoints}
                   fill={CHART_COLORS[0]}
                   line={{ stroke: CHART_COLORS[0], strokeWidth: CHART_LINE_WIDTH }}
                   lineType="joint"
                   shape="circle"
                   legendType="circle"
                 />
-                {/* Unstable branch - dashed */}
+                {/* Reverse hysteresis branch (when bistable) */}
+                {reverseStablePoints.length > 0 && (
+                  <Scatter
+                    name="Reverse Branch"
+                    data={reverseStablePoints}
+                    fill={CHART_COLORS[2]}
+                    line={{ stroke: CHART_COLORS[2], strokeWidth: CHART_LINE_WIDTH }}
+                    lineType="joint"
+                    shape="circle"
+                    legendType="circle"
+                  />
+                )}
+                {/* Unstable / oscillatory regime - dashed */}
                 <Scatter
-                  name="Unstable"
+                  name="Unstable / Oscillatory"
                   data={unstablePoints}
                   fill="none"
                   stroke={CHART_COLORS[1]}
@@ -559,10 +643,15 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           {/* Legend */}
           <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-1 pt-2 pb-1 border-t border-slate-100 dark:border-slate-800/20 shrink-0">
             <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <span className="inline-block w-4 h-0.5" style={{ backgroundColor: CHART_COLORS[0] }} /> Stable
+              <span className="inline-block w-4 h-0.5" style={{ backgroundColor: CHART_COLORS[0] }} /> Forward
             </span>
+            {reverseStablePoints.length > 0 && (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
+                <span className="inline-block w-4 h-0.5" style={{ backgroundColor: CHART_COLORS[2] }} /> Reverse (Hysteresis)
+              </span>
+            )}
             <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <span className="inline-block w-4 h-0.5 border-t-2 border-dashed" style={{ borderColor: CHART_COLORS[1], borderTopWidth: 2 }} /> Unstable
+              <span className="inline-block w-4 h-0.5 border-t-2 border-dashed" style={{ borderColor: CHART_COLORS[1], borderTopWidth: 2 }} /> Unstable / Oscillatory
             </span>
             <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
               <span className="inline-block w-3 h-3" style={{ backgroundColor: CHART_COLORS[5], clipPath: 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)' }} /> Bifurcation
@@ -570,123 +659,6 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           </div>
         </Card>
       )}
-
-      {/* Phase Portrait (Nullclines) */}
-      {nullclineResult && selectedSpecies2 && (() => {
-        // Each NullclineCurve is a connected segment from marching squares — keep them separate
-        const xSegments = nullclineResult.xNullclines.map(c =>
-          c.points.filter(p => isFinite(p.x) && isFinite(p.y))
-        ).filter(pts => pts.length >= 2);
-        const ySegments = nullclineResult.yNullclines.map(c =>
-          c.points.filter(p => isFinite(p.x) && isFinite(p.y))
-        ).filter(pts => pts.length >= 2);
-        const fixedPts = (nullclineResult.fixedPoints ?? []).filter(
-          p => isFinite(p.x) && isFinite(p.y)
-        );
-
-        const xDomain = nullclineResult.xRange ?? [0, 1] as [number, number];
-        const yDomain = nullclineResult.yRange ?? [0, 1] as [number, number];
-
-        // Custom SVG layer that draws polylines for each nullcline segment
-        // viewBox coordinates: data → pixel via linear scale using chart dimensions
-        const NullclineOverlay = (props: any) => {
-          const { xAxisMap, yAxisMap } = props;
-          const xAxis = xAxisMap && Object.values(xAxisMap as Record<string, any>)[0];
-          const yAxis = yAxisMap && Object.values(yAxisMap as Record<string, any>)[0];
-          if (!xAxis || !yAxis) return null;
-          const toPixel = (x: number, y: number) => ({
-            px: xAxis.scale(x),
-            py: yAxis.scale(y),
-          });
-          return (
-            <g>
-              {xSegments.map((pts, si) => (
-                <polyline
-                  key={`xnc-${si}`}
-                  fill="none"
-                  stroke={CHART_COLORS[0]}
-                  strokeWidth={CHART_LINE_WIDTH}
-                  strokeLinejoin="round"
-                  points={pts.map(p => { const { px, py } = toPixel(p.x, p.y); return `${px},${py}`; }).join(' ')}
-                />
-              ))}
-              {ySegments.map((pts, si) => (
-                <polyline
-                  key={`ync-${si}`}
-                  fill="none"
-                  stroke={CHART_COLORS[1]}
-                  strokeWidth={CHART_LINE_WIDTH}
-                  strokeLinejoin="round"
-                  points={pts.map(p => { const { px, py } = toPixel(p.x, p.y); return `${px},${py}`; }).join(' ')}
-                />
-              ))}
-            </g>
-          );
-        };
-
-        return (
-          <Card className="p-4 flex flex-col overflow-hidden">
-            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2 shrink-0">
-              Phase Portrait — {selectedSpecies1} vs {selectedSpecies2}
-            </h3>
-            {nullclineResult.isSlice && (
-              <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 rounded px-2 py-1 mb-2 shrink-0">
-                2D slice — other species fixed at converged steady-state values.
-                Fixed-point markers may not correspond to exact system equilibria.
-              </p>
-            )}
-            <div className="w-full" style={{ height: 300 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart margin={{ top: 5, right: 20, bottom: 30, left: 20 }}>
-                  <CartesianGrid {...CHART_GRID} />
-                  <XAxis
-                    dataKey="x" type="number" name={selectedSpecies1}
-                    axisLine={CHART_AXIS_LINE} tickLine={CHART_TICK_LINE} tick={CHART_TICK}
-                    domain={xDomain}
-                    label={{ value: selectedSpecies1, position: 'insideBottom', offset: -10, ...CHART_AXIS_LABEL_STYLE }}
-                    tickFormatter={(v: number) => formatValue(v)}
-                    allowDataOverflow
-                  />
-                  <YAxis
-                    dataKey="y" type="number" name={selectedSpecies2}
-                    axisLine={CHART_AXIS_LINE} tickLine={CHART_TICK_LINE} tick={CHART_TICK}
-                    domain={yDomain}
-                    label={{ value: selectedSpecies2, angle: -90, position: 'insideLeft', offset: 10, ...CHART_AXIS_LABEL_STYLE, style: { textAnchor: 'middle' } }}
-                    tickFormatter={(v: number) => formatValue(v)}
-                    allowDataOverflow
-                  />
-                  <Tooltip cursor={CHART_TOOLTIP_CURSOR} formatter={(v: any) => [typeof v === 'number' ? formatValue(v) : v]} />
-                  {/* SVG polyline overlay for nullclines */}
-                  <NullclineOverlay />
-                  {/* Fixed points */}
-                  <Scatter
-                    data={fixedPts}
-                    fill={CHART_COLORS[5]}
-                    shape="diamond"
-                    name="Fixed Points"
-                    legendType="diamond"
-                  />
-                </ScatterChart>
-              </ResponsiveContainer>
-            </div>
-            {/* Legend */}
-            <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-1 pt-2 pb-1 border-t border-slate-100 dark:border-slate-800/20 shrink-0">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
-                <span className="inline-block w-4 h-0.5" style={{ backgroundColor: CHART_COLORS[0] }} />
-                d[{selectedSpecies1}]/dt = 0
-              </span>
-              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
-                <span className="inline-block w-4 h-0.5" style={{ backgroundColor: CHART_COLORS[1] }} />
-                d[{selectedSpecies2}]/dt = 0
-              </span>
-              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
-                <span className="inline-block w-3 h-3" style={{ backgroundColor: CHART_COLORS[5], clipPath: 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)' }} />
-                Fixed Points
-              </span>
-            </div>
-          </Card>
-        );
-      })()}
 
       {/* Bifurcation Attribution Panel */}
       {selectedBifurcation && (
