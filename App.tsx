@@ -18,6 +18,7 @@ import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type 
 
 import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
+import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
 import { importSbmlFile } from './src/utils/sbmlImport';
@@ -335,9 +336,10 @@ function App() {
         return null;
       }
       setModel(null);
-      setValidationWarnings([]);
-      setEditorMarkers([]);
       const message = error instanceof Error ? error.message : 'An unknown error occurred.';
+      const { markers: parseMarkers, warnings: parseWarnings } = extractParseErrorDiagnostics(message, source);
+      setValidationWarnings(parseWarnings);
+      setEditorMarkers(parseMarkers);
       setStatus({ type: 'error', message: `Parsing failed: ${message}` });
       return null;
     } finally {

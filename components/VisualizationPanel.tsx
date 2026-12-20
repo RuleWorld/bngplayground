@@ -797,7 +797,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             />
             <ErrorBoundary label="tab:comparison">
               <div className="flex-1 min-h-0">
-                <ComparisonPanel model={model} baseResults={results} bnglText={bnglCode} />
+                <ComparisonPanel model={model} baseResults={results} bnglText={bnglCode} simulationOptions={simulationOptions} />
               </div>
             </ErrorBoundary>
           </div>

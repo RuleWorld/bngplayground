@@ -373,15 +373,58 @@ function assertHelloMatchesManifest(
   }
 }
 
+const ANTLR_STDERR_LINE_RE = /^line\s+(\d+):(\d+)\s+(.+)$/i;
+const VERBOSE_EXPECTING_RE = /\bexpecting\s+\{[^}]{100,}\}/;
+
+function formatAntlrDiagnosticMessage(rawMessage: string): string {
+  return rawMessage.trim().replace(VERBOSE_EXPECTING_RE, 'expecting valid BNGL syntax');
+}
+
+export function parseBng3StderrDiagnostics(stderrLines: readonly string[]): Bng3Diagnostic[] {
+  const diagnostics: Bng3Diagnostic[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of stderrLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(ANTLR_STDERR_LINE_RE);
+    if (!match) continue;
+
+    const line = Number(match[1]);
+    const column = Number(match[2]);
+    const message = formatAntlrDiagnosticMessage(match[3]);
+    const key = `${line}:${column}:${message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    diagnostics.push({
+      severity: 'error',
+      stage: 'parse',
+      line,
+      column,
+      message,
+    });
+  }
+
+  return diagnostics;
+}
+
 export class Bng3HostClient {
   private readonly mod: BngHostEmscriptenModule;
   private ctx: number;
   public readonly moduleKind: BngHostModuleKind;
+  private readonly setStderrCapture: (target: string[] | null) => void;
 
-  private constructor(mod: BngHostEmscriptenModule, ctx: number, moduleKind: BngHostModuleKind) {
+  private constructor(
+    mod: BngHostEmscriptenModule,
+    ctx: number,
+    moduleKind: BngHostModuleKind,
+    setStderrCapture: (target: string[] | null) => void,
+  ) {
     this.mod = mod;
     this.ctx = ctx;
     this.moduleKind = moduleKind;
+    this.setStderrCapture = setStderrCapture;
   }
 
   static async create(
@@ -389,7 +432,27 @@ export class Bng3HostClient {
     factory: Bng3WasmFactory,
     moduleOverrides?: Record<string, unknown>,
   ): Promise<Bng3HostClient> {
-    const mod = await factory(moduleOverrides);
+    let activeStderrCapture: string[] | null = null;
+    const existingPrintErr =
+      typeof moduleOverrides?.printErr === 'function'
+        ? (moduleOverrides.printErr as (text: string) => void)
+        : undefined;
+
+    const mergedOverrides: Record<string, unknown> = {
+      ...(moduleOverrides ?? {}),
+      printErr: (text: string) => {
+        if (activeStderrCapture !== null && typeof text === 'string') {
+          activeStderrCapture.push(text);
+        }
+        if (existingPrintErr) {
+          existingPrintErr(text);
+        } else {
+          console.error(text);
+        }
+      },
+    };
+
+    const mod = await factory(mergedOverrides);
     if (!mod || typeof mod._bng_host_abi !== 'function' || typeof mod._bng_host_open !== 'function') {
       throw new Error(`Invalid BNG3 WASM module '${moduleKind}': missing bng_host_* exports`);
     }
@@ -403,7 +466,9 @@ export class Bng3HostClient {
     if (!ctx) {
       throw new Error(`bng_host_open failed (returned 0) for '${moduleKind}'`);
     }
-    return new Bng3HostClient(mod, ctx, moduleKind);
+    return new Bng3HostClient(mod, ctx, moduleKind, (target) => {
+      activeStderrCapture = target;
+    });
   }
 
   private callRaw(req: Bng3HostRequest): number {
@@ -511,10 +576,32 @@ export class Bng3HostClient {
   public call<TResponse extends Bng3HostResponseBase = Bng3HostResponseBase>(
     req: Bng3HostRequest,
   ): Bng3HostCallResult<TResponse> {
-    const respHandle = this.callRaw(req);
+    const capturedStderr: string[] = [];
+    this.setStderrCapture(capturedStderr);
+    let respHandle: number;
+    try {
+      respHandle = this.callRaw(req);
+    } finally {
+      this.setStderrCapture(null);
+    }
     try {
       const metaBytes = this.copyBufferBytes(respHandle, 0);
       const response = JSON.parse(decoder.decode(metaBytes)) as TResponse;
+      if (
+        !response.ok &&
+        (req.op === 'session_open' || req.op === 'session_validate') &&
+        capturedStderr.length > 0
+      ) {
+        const hasLineDiagnostic = (response.diagnostics ?? []).some(
+          (d) => d.severity === 'error' && d.line !== undefined,
+        );
+        if (!hasLineDiagnostic) {
+          const parsedDiags = parseBng3StderrDiagnostics(capturedStderr);
+          if (parsedDiags.length > 0) {
+            response.diagnostics = [...(response.diagnostics ?? []), ...parsedDiags];
+          }
+        }
+      }
       const buffers = new Map<string, Bng3DecodedBuffer>();
       for (const desc of response.buffers ?? []) {
         if (desc.index === 0) continue;
@@ -717,7 +804,13 @@ export function formatBng3HostError(
   const msg = response.error?.message || `BNG3 ${response.op} returned status '${response.status}'`;
   const diagErrors = (response.diagnostics ?? [])
     .filter((d) => d.severity === 'error' && d.message && d.message !== response.error?.message)
-    .map((d) => (d.line !== undefined ? `Line ${d.line}: ${d.message}` : d.message));
+    .map((d) => {
+      if (d.line !== undefined) {
+        const loc = d.column !== undefined ? `Line ${d.line}:${d.column}` : `Line ${d.line}`;
+        return `${loc}: ${d.message}`;
+      }
+      return d.message;
+    });
   return diagErrors.length > 0
     ? `${code}${stage}${msg}\n• ${diagErrors.join('\n• ')}`
     : `${code}${stage}${msg}`;
