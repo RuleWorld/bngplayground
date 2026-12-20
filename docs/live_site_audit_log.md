@@ -47,3 +47,48 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 
 - **[LOW / Upstream RuleHub]** First card in `Published Models` (`Mitra 2019` / `Fcerig (fceri gamma2)`) contains PyBioNetFit placeholder parameters (`kp1__FREE`) that fail parsing; out of scope because RuleHub models are not modified here.
 - **[LOW / Upstream BNG3 WASM]** Upstream BNG3 WASM logs ANTLR stderr (`line 1:0 mismatched input '<EOF>'`) to `console.error` during routine parsing/simulation; `0` uncaught `pageerror`s occurred.
+
+---
+
+## 2026-12-20 — Exploratory Live-Site Audit & Fixes
+
+- **Target:** `https://ruleworld.github.io/bngplayground/` (BNG3 `0995e171`), viewport `1280x800` (Explorer closed and open, verified `0px` horizontal overflow, `0` clipped buttons, `0` overlapping controls).
+- **Open PRs checked for deduplication:** `#1190` (`perf-ux/daily-opt-2026-12-20`), `#1191` (`fix/daily-redteam-2026-12-20`).
+- **Random models & stress inputs tested (seeded `2026-12-20-84c790f5` / `2026-12-20-7488a7ff` / `2026-12-20-p4-88581176`):**
+  - Default `AB` (ODE, plus careless empty/broken-rule/unparsed edits, negative/zero Options inputs, rapid parameter slider drags, full export matrix)
+  - `NFsim Hybrid Particle Field` (Feature Demos & NFsim)
+  - `ABp Approx` (Tutorials)
+  - `E2f Rb Cell Cycle Switch` (Cell Cycle)
+  - `Faeder 2003` (Published Models — 19 rules; Full Result Export ZIP inspected cleanly)
+  - Custom two-stage equilibration + stimulation model (`suffix=>"equil"` + `suffix=>"stim"`, `continue=>1`; Full Result Export ZIP verified `observables_equil.gdat`, `observables_stim.gdat`, `species_equil.csv`, `species_stim.csv`, and `manifest.json`)
+  - Designer Mode clueless plain-English input + `Code <-> Designer Mode` round-trip
+- **Controls & tabs exercised:**
+  - **Header:** Code / Designer Mode, Explorer toggle, inline rename (including blank rename guard), Share modal, BNGL Syntax Guide, About, Help & Resources, Theme toggle.
+  - **Editor toolbar & exports:** Models gallery (categories + search), Load (`BioModels` import modal invalid-ID & Escape check), Export BNGL / SBML / SED-ML / OMEX / NET / ODE, Format, Parse, Run, Options popover, Parameter Sliders, Hide/Expand panel.
+  - **Time Courses:** Legend toggle/isolate, All, Search filter (including no-match check), X/Y Linear/Log scale, Custom Expressions (invalid & valid), Reset View, Results Export Dialog (Current View ZIP + Full Result ZIP inspected with `jszip`).
+  - **Network (all 5 subtabs):** Contact Map, Regulatory, Rules, Influence, Analysis.
+  - **Analysis dropdown (all 18 tabs, pre- and post-simulation + interactive runs & model-switch stale-state checks):** Parameter Scan, Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory, Trajectory Explorer (5-trajectory ensemble + ZIP export verified), Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer (`umap.html` iframe verified), Jupyter Export (`.ipynb` 20-cell JSON verified), Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Created Browser Project (`RoundTrip2026`), created `second.bngl`, customized Simulation Options (`T End = 77`, `Steps = 150`), exported project ZIP (`['second.bngl', 'AB.bngl']`), closed project, reopened from Recent Projects, verified both files and persisted Simulation Options.
+
+### Findings Fixed in This PR
+
+1. **[HIGH] Clicking `Designer Mode` silently overwrites Code Mode's BNGL source with the default `Lck/TCR` template and permanently wipes model name/ID to `Untitled.bngl`**
+   - **Repro:** Load `AB` (or edit/rename any model in Code Mode) -> click `Designer Mode` in the header -> click `Code` without syncing anything.
+   - **Observed:** `DesignerPanelContent` runs an unconditional mount `useEffect` that calls `onCodeChange(lastGeneratedCode)` with `DEFAULT_TEXT`, destroying the user's Code Mode BNGL, while `App.tsx`'s `handleViewModeChange` sets `loadedModelId(null)` and `loadedModelName(null)` and never restores them on return to `Code` (breaking header title, export filenames, share links, and version history keys).
+   - **Fix:** Removed the automatic mount-time `onCodeChange` `useEffect` from `components/DesignerPanelContent.tsx` (explicit `Sync and Visualize` / INDRA actions still push generated code), and preserved/restored Code Mode's `{ name, id }` in `App.tsx` across `Code <-> Designer Mode` switches unless the user explicitly commits a Designer-generated model.
+2. **[HIGH] Obsolete `window.confirm("⚠️ Large Model Detected ... 30-60 seconds")` gate blocks fast BNG3 models (<1s) and silently breaks `▶ Run` in sandboxed Share embeds**
+   - **Repro:** Load `E2f Rb Cell Cycle Switch` (9 rules) or `Faeder 2003` (19 rules) -> click `▶ Run`.
+   - **Observed:** Legacy pre-WASM heuristic (`seedCount * ruleCount^1.5 * molTypeCount > 150`) triggers a blocking browser `window.confirm` popup claiming a 30–60s freeze even though BNG3 WASM completes both models in `0.5s`–`0.9s`; in sandboxed `<iframe src="...">` Share embeds where `window.confirm` is suppressed (`false`), `▶ Run` becomes a silent dead click.
+   - **Fix:** Removed the obsolete blocking `window.confirm` complexity gate in `App.tsx` so BNG3 WASM runs non-blockingly in the Web Worker with live progress and `Cancel`.
+3. **[HIGH] `ProfileLikelihoodTab` accepts invalid/negative `Grid Resolution` and `Range Factor`, shows `[val/-5 to val*-5]`, reports bogus `✅ Analysis Complete` (`PRACTICALLY UNIDENTIFIABLE`), and references nonexistent `'Generate Synthetic Data'` button**
+   - **Repro:** Open `Analysis -> Profile Likelihood`, enter `Grid Resolution = 0` and `Range Factor = -5`, click `Start Analysis` (or click `Clear` on Experimental Data and click `Start Analysis`).
+   - **Observed:** Renders `Scan range: [val/-5 to val*-5]`, runs with `num_grid_points: 0`, and displays `✅ Analysis Complete` declaring all parameters `PRACTICALLY UNIDENTIFIABLE`; empty-data error tells beginners to click `'Generate Synthetic Data'` instead of `'Auto-Generate'`.
+   - **Fix:** Added `validateProfileLikelihoodConfig` (`3 <= nGrid <= 200` integer, `1 < rangeFactor <= 1000` finite) with `min`/`max`/`aria-invalid` and inline `role="alert"` messages in `components/tabs/ProfileLikelihoodTab.tsx`, disabled both `Start Analysis` CTAs when invalid, suppressed nonsensical range previews, and updated the empty-data error to reference `'Auto-Generate'`.
+4. **[HIGH] `ABCSMCTab` selects 0 priors on non-`AB` models and accepts invalid/empty `Particle Count`, `Populations`, or inverted prior bounds (`min >= max`), risking `NaN` worker inputs**
+   - **Repro:** Load `LR` (parameters `L_tot`, `R_tot`, `kp1`, `km1`) -> open `Analysis -> ABC-SMC` -> 0 priors active and `Start Inference` disabled with no sidebar explanation; or on `AB`, enter `Particle Count = 0` / invert `ka` prior `min >= max`.
+   - **Observed:** Parameter activation heuristic only matched `ka`/`kd`/`*0`; invalid numeric inputs coerced to `0`/`NaN` (`Math.max(10, NaN) === NaN`) and `Math.log` posterior marker broke when `spec.min <= 0`.
+   - **Fix:** Added `buildInitialAbcPriors` (falling back to the first 2 model parameters when none match `ka`/`kd`/`*0`) and `validateAbcSmcConfig` (`10 <= nParticles <= 5000`, `1 <= nPopulations <= 50`, finite `min < max` per active prior) with inline `role="alert"` validation, visible disabled-reason guidance under `Start Inference`, and linear fallback for non-positive prior range indicators in `components/tabs/ABCSMCTab.tsx`.
+
+### Live-Only Issues Already Fixed on `origin/main` (Not Re-Fixed)
+
+- `Share` modal ignoring `Escape`, `Export SED-ML`/`Export OMEX` failing on default `Auto` method, and invalid `T End`/`Steps` silently running with green toast were observed on the live GitHub Pages deploy but verified already fixed on `origin/main` preview.
