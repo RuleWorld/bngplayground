@@ -81,26 +81,49 @@ interface ParsedComponent {
   bonds: string[];
 }
 
-function parsePattern(pattern: string): ParsedMolecule[] {
-  const molecules: ParsedMolecule[] = [];
-  let workingPattern = pattern.trim();
-  let globalCompartment: string | undefined;
+function splitTopLevelPatterns(pattern: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
 
-  const prefixMatch = workingPattern.match(/^@([A-Za-z_][A-Za-z0-9_]*):/);
-  if (prefixMatch) {
-    globalCompartment = prefixMatch[1];
-    workingPattern = workingPattern.slice(prefixMatch[0].length);
+  for (const ch of pattern) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if ((ch === ',' || /\s/.test(ch)) && depth === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
   }
 
-  const molStrings = splitByDot(workingPattern);
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
 
-  for (const molStr of molStrings) {
-    const parsed = parseSingleMolecule(molStr.trim());
-    if (parsed) {
-      if (globalCompartment && !parsed.compartment) {
-        parsed.compartment = globalCompartment;
+function parsePattern(pattern: string): ParsedMolecule[] {
+  const molecules: ParsedMolecule[] = [];
+
+  for (const subPattern of splitTopLevelPatterns(pattern.trim())) {
+    let workingPattern = subPattern;
+    let globalCompartment: string | undefined;
+
+    const prefixMatch = workingPattern.match(/^@([A-Za-z_][A-Za-z0-9_]*):/);
+    if (prefixMatch) {
+      globalCompartment = prefixMatch[1];
+      workingPattern = workingPattern.slice(prefixMatch[0].length);
+    }
+
+    const molStrings = splitByDot(workingPattern);
+
+    for (const molStr of molStrings) {
+      const parsed = parseSingleMolecule(molStr.trim());
+      if (parsed) {
+        if (globalCompartment && !parsed.compartment) {
+          parsed.compartment = globalCompartment;
+        }
+        molecules.push(parsed);
       }
-      molecules.push(parsed);
     }
   }
 
@@ -709,14 +732,9 @@ function checkCompartments(model: BNGLModel): LintDiagnostic[] {
   const usedCompartments = new Set<string>();
 
   const collectCompartments = (pattern: string) => {
-    const prefixMatch = pattern.match(/^@([A-Za-z_][A-Za-z0-9_]*):/);
-    if (prefixMatch) usedCompartments.add(prefixMatch[1]);
-
-    const suffixMatches = pattern.matchAll(/@([A-Za-z_][A-Za-z0-9_]*)/g);
-    for (const match of suffixMatches) {
-      if (!pattern.includes(`@${match[1]}:`)) {
-        usedCompartments.add(match[1]);
-      }
+    const matches = pattern.matchAll(/@([A-Za-z_][A-Za-z0-9_]*)/g);
+    for (const match of matches) {
+      usedCompartments.add(match[1]);
     }
   };
 
@@ -823,10 +841,23 @@ function checkReachability(model: BNGLModel): LintDiagnostic[] {
   // With no seed species we cannot infer reachability; skip to avoid noise.
   if (reachable.size === 0) return diagnostics;
 
+  const isExplicitZeroRate = (rate?: string): boolean => {
+    if (!rate) return false;
+    return /^0+(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(rate.trim());
+  };
+
   const reactantMoleculesFor = (rule: BNGLModel['reactionRules'][number]): string[] => {
     const out: string[] = [];
     for (const r of rule.reactants || []) {
       for (const name of extractMoleculeNames(r)) out.push(name);
+    }
+    return out;
+  };
+
+  const productMoleculesFor = (rule: BNGLModel['reactionRules'][number]): string[] => {
+    const out: string[] = [];
+    for (const p of rule.products || []) {
+      for (const name of extractMoleculeNames(p)) out.push(name);
     }
     return out;
   };
@@ -836,15 +867,28 @@ function checkReachability(model: BNGLModel): LintDiagnostic[] {
     changed = false;
     for (const rule of model.reactionRules) {
       const reactantMols = reactantMoleculesFor(rule);
+      const productMols = productMoleculesFor(rule);
+
       const reactantsReachable =
         reactantMols.length === 0 || reactantMols.every((m) => reachable.has(m));
-      if (!reactantsReachable) continue;
-
-      for (const product of rule.products || []) {
-        for (const name of extractMoleculeNames(product)) {
+      if (reactantsReachable) {
+        for (const name of productMols) {
           if (!reachable.has(name)) {
             reachable.add(name);
             changed = true;
+          }
+        }
+      }
+
+      if (rule.isBidirectional && !isExplicitZeroRate(rule.reverseRate)) {
+        const productsReachable =
+          productMols.length === 0 || productMols.every((m) => reachable.has(m));
+        if (productsReachable) {
+          for (const name of reactantMols) {
+            if (!reachable.has(name)) {
+              reachable.add(name);
+              changed = true;
+            }
           }
         }
       }
