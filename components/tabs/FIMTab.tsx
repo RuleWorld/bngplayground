@@ -31,7 +31,8 @@ interface Bng3FimResult {
   regularizedConditionNumber?: number;
   determinant?: number;
   eigenvalues: number[];
-  paramStdErrors: number[];
+  paramStdErrors: (number | null)[];
+  settings: { logarithmicParameters: boolean; simulation: { method: string; t_end: number; n_steps: number } };
   identifiableParams: string[];
   unidentifiableParams: string[];
   nullspaceDim: number;
@@ -160,6 +161,9 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         throw new Error('FIM analysis requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
+      if (useLogParams && selected.some(name => !(model.parameters[name] > 0))) {
+        throw new Error('Log sensitivities require positive nominal parameters. Uncheck log sensitivities to use linear values.');
+      }
       const { result: bng3Fim } = await bnglService.analyze<{
         parameterNames?: string[];
         rank?: number;
@@ -184,24 +188,36 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         },
       }, { signal: c.signal });
 
-      const paramNamesOut = Array.isArray(bng3Fim.parameterNames) && bng3Fim.parameterNames.length > 0
-        ? bng3Fim.parameterNames
-        : selected;
-      const unidentifiableSet = new Set(bng3Fim.unidentifiableParameters ?? []);
-      const identifiableParams = paramNamesOut.filter((p) => !unidentifiableSet.has(p));
+      const paramNamesOut = bng3Fim.parameterNames;
+      const rank = bng3Fim.rank;
+      if (!Array.isArray(paramNamesOut) || paramNamesOut.length !== selected.length ||
+          new Set(paramNamesOut).size !== selected.length || paramNamesOut.some(name => !selected.includes(name)) ||
+          rank === undefined || !Number.isInteger(rank) || rank < 0 || rank > selected.length ||
+          !Array.isArray(bng3Fim.unidentifiableParameters)) {
+        throw new Error('Invalid Fisher matrix dimensions or rank.');
+      }
+      // The host lists zero columns only. It omits the nullspace vectors
+      // needed to localize dependencies among nonzero sensitivity columns.
+      const unidentifiableSet = new Set(bng3Fim.unidentifiableParameters);
+      const independent = rank === paramNamesOut.length - unidentifiableSet.size && (bng3Fim.nullspaceDim ?? 0) <= unidentifiableSet.size;
+      const identifiableParams = independent ? paramNamesOut.filter(p => !unidentifiableSet.has(p)) : [];
 
       setResult({
         paramNames: paramNamesOut,
-        rank: Number(bng3Fim.rank ?? identifiableParams.length),
+        settings: { logarithmicParameters: useLogParams, simulation: config },
+        rank,
         conditionNumber: Number(bng3Fim.conditionNumber ?? Infinity),
         regularizedConditionNumber:
           typeof bng3Fim.regularizedConditionNumber === 'number' ? bng3Fim.regularizedConditionNumber : undefined,
         determinant: typeof bng3Fim.determinant === 'number' ? bng3Fim.determinant : undefined,
         eigenvalues: Array.isArray(bng3Fim.eigenvalues) ? bng3Fim.eigenvalues : [],
-        paramStdErrors: Array.isArray(bng3Fim.paramStdErrors) ? bng3Fim.paramStdErrors : [],
+        paramStdErrors: paramNamesOut.map((name, i) => {
+          const se = bng3Fim.paramStdErrors?.[i];
+          return identifiableParams.includes(name) && Number.isFinite(se) ? se ?? null : null;
+        }),
         identifiableParams,
         unidentifiableParams: Array.from(unidentifiableSet),
-        nullspaceDim: Number(bng3Fim.nullspaceDim ?? unidentifiableSet.size),
+        nullspaceDim: Number(bng3Fim.nullspaceDim ?? (paramNamesOut.length - rank)),
         fisherMatrix: isSquareMatrix(bng3Fim.fisherMatrix, paramNamesOut.length) ? bng3Fim.fisherMatrix : undefined,
         correlationMatrix: isSquareMatrix(bng3Fim.correlationMatrix, paramNamesOut.length) ? bng3Fim.correlationMatrix : undefined,
         covarianceMatrix: isSquareMatrix(bng3Fim.covarianceMatrix, paramNamesOut.length) ? bng3Fim.covarianceMatrix : undefined,
@@ -252,7 +268,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       parameter: name,
       nominal_value: model?.parameters[name] ?? null,
       cramer_rao_std_error: result.paramStdErrors[idx] ?? null,
-      identifiable: result.identifiableParams.includes(name),
+      identifiable: result.unidentifiableParams.includes(name) ? false : result.identifiableParams.includes(name) || null,
     }));
     const headers = ['parameter', 'nominal_value', 'cramer_rao_std_error', 'identifiable'];
     return createStructuredAnalysisResultsExportDescriptor({
@@ -264,9 +280,8 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       resultDescription: 'Fisher Information Matrix eigenvalues, condition numbers, Cramer-Rao standard errors, and identifiability status.',
       modelSource: completedModelSource,
       settings: {
-        selectedParameters: selected,
-        simulation: analysisConfig,
-        logarithmicParameters: useLogParams,
+        selectedParameters: result.paramNames,
+        ...result.settings,
       },
       fullTable: {
         path: 'data/fim-parameters.csv',
@@ -283,7 +298,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
         headers,
       },
     });
-  }, [analysisConfig, completedModelSource, model, result, selected, useLogParams]);
+  }, [completedModelSource, model, result]);
 
   return (
     <div className="space-y-6">
@@ -295,7 +310,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
               <span className="text-xs inline-flex items-center rounded bg-slate-800/50 px-2 py-0.5 text-slate-300">BNG3 WASM</span>
             </div>
             <p className="text-sm text-indigo-100/90">
-              Computes exact sensitivity Fisher Information eigenvalues, condition number, nullspace dimension, and parameter standard errors inside BNG3.
+              Computes local Fisher information eigenvalues, condition number, nullspace dimension, and parameter standard errors inside BNG3.
             </p>
             <div className="grid gap-3 text-sm sm:grid-cols-2">
               <div className="rounded-lg border border-indigo-500/40 bg-indigo-900/40 p-3">
@@ -391,7 +406,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
               <div className="text-2xl font-bold text-red-600 dark:text-red-400">{result.unidentifiableParams.length}</div>
-              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Unidentifiable</div>
+              <div className="text-xs text-gray-600 dark:text-gray-400 uppercase">Zero sensitivity</div>
             </div>
             <div className="bg-slate-50 dark:bg-slate-800 rounded p-3">
               <div className="text-2xl font-bold text-green-600 dark:text-green-400">{result.identifiableParams.length}</div>
@@ -429,13 +444,18 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
             </div>
           )}
 
+          {result.rank < result.paramNames.length && (
+            <p className="text-sm text-amber-700 dark:text-amber-300">
+              Rank deficient. Individual estimates may be confounded. Unresolved entries have no reported standard error.
+            </p>
+          )}
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-700">
                   <th scope="col" className="px-2 py-1 text-left">Parameter</th>
                   <th scope="col" className="px-2 py-1 text-left">Nominal Value</th>
-                  <th scope="col" className="px-2 py-1 text-left">Cramér–Rao Std Error</th>
+                  <th scope="col" className="px-2 py-1 text-left">Std error ({result.settings.logarithmicParameters ? 'ln p' : 'p'})</th>
                   <th scope="col" className="px-2 py-1 text-left">Identifiable</th>
                 </tr>
               </thead>
@@ -450,7 +470,7 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
                       <td className="px-2 py-1 font-mono text-xs">{val.toExponential(3)}</td>
                       <td className="px-2 py-1 font-mono text-xs">{typeof se === 'number' && Number.isFinite(se) ? se.toExponential(3) : '—'}</td>
                       <td className="px-2 py-1 text-xs font-medium">
-                        {isIdent ? <span className="text-green-600">✓ Yes</span> : <span className="text-red-600">✗ No</span>}
+                        {isIdent ? <span className="text-green-600">✓ Yes</span> : result.unidentifiableParams.includes(name) ? <span className="text-red-600">✗ No</span> : <span>Unresolved</span>}
                       </td>
                     </tr>
                   );

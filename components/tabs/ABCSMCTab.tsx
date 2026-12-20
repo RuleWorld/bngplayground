@@ -9,7 +9,8 @@ import { Input } from '../ui/Input';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
-import { parseExperimentalData } from '../../src/services/data/experimentalData';
+import { checkBounds } from '../../services/analysis/fitDiagnostics';
+import { observationMatrix, parseExperimentalData } from '../../src/services/data/experimentalData';
 import {
   BarChart,
   Bar,
@@ -29,6 +30,12 @@ interface ABCSMCTabProps {
   bnglText?: string;
 }
 
+interface PosteriorResult {
+  posteriorSummary: Record<string, { mean: number; priorMin: number; priorMax: number }>;
+  numParticles: number;
+  totalSimulations: number;
+  settings: Record<string, unknown>;
+}
 const DEFAULT_DATA = `time, A, B
 0, 100, 0
 10, 60, 40
@@ -38,7 +45,7 @@ const DEFAULT_DATA = `time, A, B
 
 export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [isRunning, setIsRunning] = useState(false);
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<PosteriorResult | null>(null);
   const [progress, setProgress] = useState<ABCSMCProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
@@ -122,6 +129,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         throw new Error('ABC-SMC inference requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
+      checkBounds(activePriors);
+      if (!Number.isInteger(nParticles) || nParticles < 10 || !Number.isInteger(nPopulations) || nPopulations < 1) {
+        throw new Error('Choose at least 10 particles and one population, both whole numbers.');
+      }
       const { result: bng3Abc } = await bnglService.analyze<{
         numParticles: number;
         totalEvaluations: number;
@@ -134,7 +145,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
           time_points: parsedData.map((d) => d.time),
           lower_bounds: activePriors.map((p) => p.min),
           upper_bounds: activePriors.map((p) => p.max),
-          observed_values: parsedData.map((d) => sharedObsNames.map((o) => Number(d.values[o] ?? 0))),
+          observed_values: observationMatrix(parsedData, sharedObsNames),
           distance: 'rmse',
           num_particles: Math.max(10, nParticles),
           max_populations: Math.max(1, nPopulations),
@@ -142,19 +153,18 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         },
       }, { signal: abortController.signal });
 
-      const posteriorSummary: Record<string, { mean: number; priorMin: number; priorMax: number }> = {};
-      activePriors.forEach((p, idx) => {
-        const mean = Number(bng3Abc.posteriorMean?.[idx]);
-        posteriorSummary[p.name] = {
-          mean: Number.isFinite(mean) ? mean : 0.5 * (p.min + p.max),
-          priorMin: p.min,
-          priorMax: p.max,
-        };
-      });
+      if (!Number.isInteger(bng3Abc.numParticles) || bng3Abc.numParticles < 1 ||
+          !Number.isInteger(bng3Abc.totalEvaluations) || bng3Abc.totalEvaluations < bng3Abc.numParticles ||
+          bng3Abc.posteriorMean?.length !== activePriors.length || !bng3Abc.posteriorMean.every(Number.isFinite)) {
+        throw new Error('BNG3 returned an empty or invalid posterior.');
+      }
       setResult({
-        posteriorSummary,
-        numParticles: Number(bng3Abc.numParticles ?? nParticles),
-        totalSimulations: Number(bng3Abc.totalEvaluations ?? nParticles * nPopulations),
+        posteriorSummary: Object.fromEntries(activePriors.map((p, i) => [p.name, {
+          mean: bng3Abc.posteriorMean[i], priorMin: p.min, priorMax: p.max,
+        }])),
+        numParticles: bng3Abc.numParticles,
+        totalSimulations: bng3Abc.totalEvaluations,
+        settings: { particles: nParticles, maxPopulations: nPopulations, activePriors, observableNames: sharedObsNames },
       });
       setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
@@ -169,7 +179,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
 
   const chartData = useMemo(() => {
     if (!result?.posteriorSummary) return [];
-    return Object.entries(result.posteriorSummary as Record<string, { mean: number; priorMin: number; priorMax: number }>).map(
+    return Object.entries(result.posteriorSummary).map(
       ([name, stats]) => ({
         name,
         mean: stats.mean,
@@ -181,11 +191,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
 
   const exportDescriptor = useMemo(() => {
     if (!result) return null;
-    const posteriorRows = Object.entries(result.posteriorSummary as Record<string, {
-      mean: number;
-      priorMin: number;
-      priorMax: number;
-    }>).map(([parameter, stats]) => ({
+    const posteriorRows = Object.entries(result.posteriorSummary).map(([parameter, stats]) => ({
       parameter,
       posterior_mean: stats.mean,
       prior_min: stats.priorMin,
@@ -214,18 +220,14 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       filenamePrefix: 'abc-smc',
       result,
       resultFileName: 'posterior-result',
-      resultLabel: 'Posterior populations and diagnostics',
-      resultDescription: 'Final particles, all retained SMC populations, posterior summaries, and pairwise correlations.',
+      resultLabel: 'Posterior means and run counts',
+      resultDescription: 'Posterior means, prior bounds, returned particle count and number of evaluations.',
       modelSource: completedModelSource,
-      settings: {
-        particles: nParticles,
-        populations: nPopulations,
-        activePriors,
-      },
+      settings: result.settings,
       fullTable: {
         path: 'data/posterior-summary.csv',
         label: 'Posterior summary table',
-        description: 'Posterior parameter summaries and 95% credible intervals.',
+        description: 'Posterior means and uniform prior bounds.',
         rows: posteriorRows,
         headers: posteriorHeaders,
       },
@@ -238,7 +240,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         headers: posteriorHeaders,
       },
     });
-  }, [activePriors, completedExperimentalData, completedModelSource, nParticles, nPopulations, result]);
+  }, [completedExperimentalData, completedModelSource, result]);
 
   if (!model) return null;
 
@@ -417,8 +419,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                      if (!model) return;
                      try {
                        const simulationOptions = model.simulationOptions ?? {};
-                       const modelId = await bnglService.prepareModel(model);
-                       const res = await bnglService.simulateCached(modelId, {}, {
+                       const res = await bnglService.simulate(model, {
                          method: 'ode',
                         t_end: simulationOptions.t_end || 10,
                         n_steps: simulationOptions.n_steps || 100,
@@ -439,12 +440,13 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                        
                        for (const idx of selectedIndices) {
                          const row = res.data[idx];
-                         const rowVals = [row.time.toFixed(4)];
+                         const rowVals = [String(row.time)];
                          for (const name of obsNames) {
-                            const exact = row[name] ?? 0;
+                            const exact = row[name];
+                            if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
                             // +/- 2.5% random noise
                             const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-                            rowVals.push(noisy.toFixed(4));
+                            rowVals.push(String(noisy));
                          }
                          csv += rowVals.join(', ') + '\n';
                        }
@@ -507,7 +509,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                     <div className="flex items-center justify-between mb-6">
                       <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">Inference Metrics</h3>
                       <div className="px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 rounded-full text-[10px] font-bold ring-1 ring-indigo-200 uppercase">
-                        {result.numParticles} Particles × {nPopulations} Pops
+                        {result.numParticles} returned particles
                       </div>
                     </div>
                     
@@ -530,10 +532,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                       <div className="space-y-3">
                         <h4 className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                          Posterior Trend
+                          Mean within uniform prior
                         </h4>
                         <div className="space-y-2">
-                          {Object.entries(result.posteriorSummary as Record<string, any>).slice(0, 3).map(([name, stats]) => (
+                          {Object.entries(result.posteriorSummary).slice(0, 3).map(([name, stats]) => (
                             <div key={name} className="flex flex-col gap-1">
                               <div className="flex justify-between items-center text-[10px]">
                                 <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{name}</span>
@@ -541,9 +543,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                               </div>
                               <div className="w-full bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 h-1 rounded-full relative overflow-hidden">
                                 {(() => {
-                                  const spec = priors[name];
-                                  if (!spec) return null;
-                                  const pos = (Math.log(stats.mean) - Math.log(spec.min)) / (Math.log(spec.max) - Math.log(spec.min));
+                                  const pos = (stats.mean - stats.priorMin) / (stats.priorMax - stats.priorMin);
                                   return <div 
                                     className="absolute bg-emerald-500 h-full w-4 -ml-2 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]" 
                                     style={{ left: `${Math.min(100, Math.max(0, pos * 100))}%` }} 
@@ -573,7 +573,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
-                    {Object.entries(result.posteriorSummary as Record<string, { mean: number; priorMin: number; priorMax: number }>).map(([name, stats]) => (
+                    {Object.entries(result.posteriorSummary).map(([name, stats]) => (
                       <tr key={name} className="hover:bg-slate-50 dark:bg-slate-900/50/50 dark:hover:bg-slate-800/30 transition-colors">
                         <td className="py-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">{name}</td>
                         <td className="py-4 font-mono">{formatValue(stats.mean)}</td>
@@ -594,7 +594,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                 <LoadingSpinner className="w-12 h-12 text-indigo-600" />
                 <div className="space-y-1">
                     <h3 className="text-lg font-bold">Inference in Progress</h3>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Evaluating particles for population {progress?.population ? progress.population + 1 : 1}...</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">Evaluating particles…</p>
                 </div>
             </Card>
         ) : (

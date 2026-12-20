@@ -21,10 +21,15 @@ import {
   Legend,
   ResponsiveContainer,
   Cell,
-  ErrorBar,
   ReferenceLine
 } from 'recharts';
 
+import { checkBounds } from '../../services/analysis/fitDiagnostics';
+
+type SobolSummary = Pick<SobolResult, 'observable' | 'nSimulations' | 'totalVariance'> & {
+  rows: Array<{ name: string; S1: number; ST: number }>;
+  settings: { baseSamples: number; endTime: number; parameterBounds: Array<{ name: string; min: number; max: number }> };
+};
 interface SobolSensitivityTabProps {
   model: BNGLModel | null;
   bnglText?: string;
@@ -33,14 +38,13 @@ interface SobolSensitivityTabProps {
 export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model, bnglText }) => {
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [results, setResults] = useState<SobolResult[] | null>(null);
+  const [results, setResults] = useState<SobolSummary | null>(null);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
 
   // Configuration
   const [nSamples, setNSamples] = useState(256);
-  const [logScale, setLogScale] = useState(false);
   const [selectedObs, setSelectedObs] = useState<string>('');
 
   // Parameter selection
@@ -98,6 +102,11 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
         throw new Error('Sobol sensitivity requires the loaded BNGL source and BNG3 WASM worker.');
       }
 
+      checkBounds(activeParams);
+      const endTime = model.simulationOptions?.t_end ?? 10;
+      if (!selectedObs || !Number.isFinite(endTime) || endTime <= 0) {
+        throw new Error('Select an observable and use a positive simulation end time.');
+      }
       const { result: sobol } = await bnglService.analyze<{
         totalEvaluations: number;
         outputVariance: number;
@@ -112,24 +121,24 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
           observable: selectedObs,
           metric: 'final',
           base_samples: nSamples,
-          num_bootstrap: 50,
-          confidence_level: 0.95,
+          t_end: endTime,
         },
       }, { signal: abortController.signal });
 
-      const mapped: SobolResult[] = [{
+      if (!Number.isFinite(sobol.outputVariance) || sobol.outputVariance <= 1e-30) {
+        throw new Error('Variance is zero or below the BNG3 threshold. Sobol indices are undefined.');
+      }
+      if (sobol.s1?.length !== activeParams.length || sobol.sT?.length !== activeParams.length ||
+          !sobol.s1.every(Number.isFinite) || !sobol.sT.every(Number.isFinite)) {
+        throw new Error('Incomplete or non-finite Sobol indices.');
+      }
+      setResults({
         observable: selectedObs,
-        firstOrder: activeParams.map((p, idx) => {
-          const v = Number(sobol.s1?.[idx] ?? 0);
-          return { name: p.name, value: v, ci: [v, v] as [number, number] };
-        }),
-        totalOrder: activeParams.map((p, idx) => {
-          const v = Number(sobol.sT?.[idx] ?? 0);
-          return { name: p.name, value: v, ci: [v, v] as [number, number] };
-        }),
-        sampleCount: Number(sobol.totalEvaluations ?? nSamples),
-      } as unknown as SobolResult];
-      setResults(mapped);
+        nSimulations: sobol.totalEvaluations,
+        totalVariance: sobol.outputVariance,
+        rows: activeParams.map(({ name }, i) => ({ name, S1: sobol.s1[i], ST: sobol.sT[i] })),
+        settings: { baseSamples: nSamples, endTime, parameterBounds: activeParams },
+      });
       setCompletedModelSource(bnglText || source);
     } catch (err: any) {
       if (err.name !== 'AbortError') {
@@ -140,61 +149,28 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
     }
   };
 
-  const chartData = useMemo(() => {
-    if (!results || results.length === 0) return [];
-    
-    const res = results[0]; // Currently only analyzing one observable
-    return res.firstOrder.map((s1, i) => {
-      const st = res.totalOrder[i];
-      // Recharts ErrorBar expects [low_offset, high_offset]
-      // where low_offset is subtracted from value and high_offset is added.
-      // Since our engine returns [abs_lower, abs_upper], we convert here.
-      return {
-        name: s1.name,
-        S1: s1.value,
-        S1_CI: [Math.max(0, s1.value - s1.ci[0]), Math.max(0, s1.ci[1] - s1.value)],
-        ST: st.value,
-        ST_CI: [Math.max(0, st.value - st.ci[0]), Math.max(0, st.ci[1] - st.value)]
-      };
-    });
-  }, [results]);
+  const chartData = results?.rows ?? [];
 
   const exportDescriptor = useMemo(() => {
-    if (!results || results.length === 0) return null;
-    const rows = results.flatMap((result) => result.firstOrder.map((s1, index) => {
-      const st = result.totalOrder[index];
-      return {
-        observable: result.observable,
-        parameter: s1.name,
-        S1: s1.value,
-        S1_lower: s1.ci[0],
-        S1_upper: s1.ci[1],
-        ST: st?.value ?? 0,
-        ST_lower: st?.ci?.[0] ?? 0,
-        ST_upper: st?.ci?.[1] ?? 0,
-      };
+    if (!results) return null;
+    const rows = results.rows.map(({ name, S1, ST }) => ({
+      observable: results.observable, parameter: name, S1, ST,
     }));
-    const headers = ['observable', 'parameter', 'S1', 'S1_lower', 'S1_upper', 'ST', 'ST_lower', 'ST_upper'];
-    const currentRows = rows.filter((row) => row.observable === selectedObs);
+    const headers = ['observable', 'parameter', 'S1', 'ST'];
 
     return createStructuredAnalysisResultsExportDescriptor({
       analysisType: 'Sobol sensitivity analysis',
       filenamePrefix: 'sobol-sensitivity',
       result: results,
       resultFileName: 'sobol-indices',
-      resultLabel: 'Sobol indices and confidence intervals',
-      resultDescription: 'Raw first-order and total-order sensitivity indices with their confidence intervals.',
+      resultLabel: 'Sobol indices',
+      resultDescription: 'First-order and total-order point estimates with output variance and evaluation count.',
       modelSource: completedModelSource,
-      settings: {
-        baseSamples: nSamples,
-        logUniformSampling: logScale,
-        focusObservable: selectedObs,
-        parameterBounds: paramBounds,
-      },
+      settings: { ...results.settings, sampling: 'uniform', focusObservable: results.observable },
       fullTable: {
         path: 'data/sobol-indices.csv',
         label: 'Complete Sobol index table',
-        description: 'CSV table preserving parameter labels and confidence-interval bounds.',
+        description: 'CSV table preserving parameter labels and point estimates.',
         rows,
         headers,
       },
@@ -202,11 +178,11 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
         path: 'data/current-view.csv',
         label: 'Current Sobol view',
         description: 'Sobol indices for the currently focused observable.',
-        rows: currentRows,
+        rows,
         headers,
       },
     });
-  }, [completedModelSource, logScale, nSamples, paramBounds, results, selectedObs]);
+  }, [completedModelSource, results]);
 
   if (!model) return null;
 
@@ -239,19 +215,10 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               <p className="text-[10px] text-slate-600 dark:text-slate-400">Total simulations: {formatValue(nSamples * (2 + activeParams.length))}</p>
             </div>
 
-            <label className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 cursor-pointer border border-transparent hover:border-slate-200 dark:border-slate-700 transition-all">
-              <input 
-                type="checkbox" 
-                checked={logScale} 
-                onChange={e => setLogScale(e.target.checked)}
-                disabled={isAnalyzing}
-                className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
-              />
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Log-Uniform</span>
-                <span className="text-[10px] text-slate-600 dark:text-slate-400">Sample across orders of magnitude.</span>
-              </div>
-            </label>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Uniform sampling within each bound. Final value at t = {model.simulationOptions?.t_end ?? 10}.
+              BNG3 returns point estimates only.
+            </p>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="sobol-focus-obs" className="text-xs font-bold text-slate-500 dark:text-slate-400">Focus Observable</label>
@@ -397,11 +364,11 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                   <h3 className="text-xl font-black text-slate-800 dark:text-white uppercase tracking-tight">Sobol Indices</h3>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Observable:</span>
-                    <span className="text-xs font-mono font-black text-amber-600">{results[0].observable}</span>
+                    <span className="text-xs font-mono font-black text-amber-600">{results.observable} at t = {results.settings.endTime}</span>
                   </div>
                 </div>
                 <div className="text-[10px] font-bold bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 px-3 py-1 rounded-full text-slate-500 dark:text-slate-400">
-                  N = {formatValue(nSamples)} Samples
+                  N = {formatValue(results.settings.baseSamples)} · {results.nSimulations} evaluations
                 </div>
                 {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
               </div>
@@ -443,13 +410,11 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       {chartData.map((_entry, index) => (
                         <Cell key={`cell-s1-${index}`} fillOpacity={0.9} />
                       ))}
-                      <ErrorBar dataKey="S1_CI" width={4} strokeWidth={2} stroke="#B45309" />
                     </Bar>
                     <Bar dataKey="ST" name="Total-order (ST)" fill="#94A3B8" radius={[4, 4, 0, 0]}>
                       {chartData.map((_entry, index) => (
                         <Cell key={`cell-st-${index}`} fillOpacity={0.4} />
                       ))}
-                      <ErrorBar dataKey="ST_CI" width={4} strokeWidth={2} stroke="#475569" />
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>

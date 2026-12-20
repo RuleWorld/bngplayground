@@ -125,10 +125,13 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('labels the ParameterEstimationTab regularization select', () => {
+  it('labels the ParameterEstimationTab algorithm select and only offers supported optimizers', () => {
     render(<ParameterEstimationTab model={sampleModel} />);
-    const regSelect = screen.getByLabelText(/Regularization/i);
-    expect(regSelect.tagName).toBe('SELECT');
+    const algorithms = screen.getByRole('combobox', { name: 'Algorithm' });
+    expect(algorithms.tagName).toBe('SELECT');
+    expect(within(algorithms).getAllByRole('option').map(option => option.getAttribute('value')))
+      .toEqual(['nelder-mead', 'de']);
+    expect(screen.queryByLabelText(/Regularization/i)).toBeNull();
   });
 
   it('maintains heading order and AA primary button contrast in JupyterExportTab', () => {

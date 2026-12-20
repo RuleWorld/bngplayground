@@ -1,6 +1,5 @@
 import { secureRandom } from "../../src/utils/secureRandom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ComposedChart, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Bar, Scatter } from 'recharts';
 import { BNGLModel } from '../../types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -10,9 +9,9 @@ import { DataTable } from '../ui/DataTable';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusMessage } from '../ui/StatusMessage';
 import { CHART_COLORS } from '../../src/utils/chartColors';
-import { useTheme } from '../../hooks/useTheme';
 import { TimeSeriesChart, TimeSeriesSeries } from '../charts/TimeSeriesChart';
-import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
+import { checkBounds, fitDiagnostics, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
+import { observationMatrix, parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import type { FitAlgorithm } from '../../services/optimization/paramFitter';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
@@ -33,49 +32,32 @@ interface ParameterEstimationTabProps {
 interface ParameterPrior {
   name: string;
   mean: number;
-  std: number;
   min: number;
   max: number;
 }
 
 interface EstimationResult {
   parameters: string[];
-  /** Best-estimate parameter values from optimizer. */
-  posteriorMean: number[];
-  /** Half-width of 95% confidence interval. */
-  posteriorStd: number[];
-  /** SSE history (one entry per progress report, ~every 5 iters). */
-  elbo: number[];
+  estimates: number[];
   convergence: boolean;
-  iterations: number;
+  evaluations: number;
   rmse: number;
   sse: number;
-  rSquared: number;
-  bestPredictions?: Map<string, number[]>;
-  credibleIntervals: { lower: number; upper: number }[];
-  percentiles: { q1: number; q3: number; median: number }[];
-  priorMeans: number[];
-  algorithm?: string;
-  bpslResults?: {
-    totalPenalty: number;
-    details: Array<{
-      constraint: { source: string };
-      satisfied: boolean;
-      message: string;
-    }>;
-  };
+  rSquared: number | null;
+  bestPredictions: Map<string, number[]>;
+  nominalValues: number[];
+  algorithm: FitAlgorithm;
+  settings: Record<string, unknown>;
 }
 
 // Default data for testing - uses typical BNGL observable names
 const DEFAULT_TEST_DATA = `# Paste experimental data here (CSV format)
 # Columns: time, observable1, observable2, ...
 # Or click "Generate from Simulation" to auto-populate
-# from the current model's time course with 5% noise.
+# from the current model's time course with ±2.5% noise.
 time`;
 
 export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ model, bnglText }) => {
-  const [theme] = useTheme();
-  const isDark = theme === 'dark';
 
   // Parameter selection
   const [selectedParams, setSelectedParams] = useState<string[]>(() => {
@@ -92,9 +74,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       return {
         name,
         mean: value,
-        std: Math.abs(value) * 0.5 || 0.1,
-        min: Number(Math.max(0, value * 0.1).toPrecision(6)),
-        max: Number((value * 10).toPrecision(6))
+        ...parameterRange(value),
       };
     });
   });
@@ -110,14 +90,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   // Estimation settings
   const [nIterations, setNIterations] = useState('500');
   const [algorithm, setAlgorithm] = useState<FitAlgorithm>('nelder-mead');
-  const [bpslText, setBpslText] = useState('');
-  const [regType, setRegType] = useState<'none' | 'l1' | 'l2' | 'elastic-net'>('none');
-  const [regLambda, setRegLambda] = useState('0.01');
 
   // Results
   const [result, setResult] = useState<EstimationResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0, elbo: 0 });
   const [error, setError] = useState<string | null>(null);
   const [visibleFitSeries, setVisibleFitSeries] = useState<Set<string>>(new Set());
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
@@ -129,13 +105,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const parameterNames = useMemo(() => (model ? Object.keys(model.parameters) : []), [model]);
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
 
+  useEffect(() => () => abortControllerRef.current?.abort(), [model]);
+
   // Reset selected parameters and priors synchronously when model prop changes
   if (model !== prevModel) {
     setPrevModel(model);
     setResult(null);
     setCompletedModelSource(null);
     setError(null);
-    setProgress({ current: 0, total: 0, elbo: 0 });
     if (!model) {
       setSelectedParams([]);
       setPriors([]);
@@ -148,9 +125,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           return {
             name,
             mean: value,
-            std: Math.abs(value) * 0.5 || 0.1,
-            min: Number(Math.max(0, value * 0.1).toPrecision(6)),
-            max: Number((value * 10).toPrecision(6))
+            ...parameterRange(value),
           };
         })
       );
@@ -180,9 +155,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         return {
           name,
           mean: value,
-          std: Math.abs(value) * 0.5 || 0.1,
-          min: Math.max(0, value * 0.1),
-          max: value * 10
+          ...parameterRange(value),
         };
       });
     });
@@ -247,7 +220,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
   const hasDataInput = importMode === 'csv' ? parsedData.length > 0 : (hasRequiredPetabFiles || petabText.trim().length > 0);
   const hasObservableOverlap = importMode === 'csv' ? sharedObsNames.length > 0 : true;
-  const canRun = selectedParams.length > 0 && hasDataInput && hasObservableOverlap && !isRunning;
+  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && !isRunning;
 
   const handlePetabFileUpload = async (
     key: PetabFileKey,
@@ -282,7 +255,6 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const handleStartOver = () => {
     setResult(null);
     setError(null);
-    setProgress({ current: 0, total: 0, elbo: 0 });
     setVisibleFitSeries(new Set());
     setFitInputData([]);
     setDataInput(DEFAULT_TEST_DATA);
@@ -295,8 +267,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     const simulationOptions = model.simulationOptions ?? {};
 
     try {
-      const modelId = await bnglService.prepareModel(model);
-      const res = await bnglService.simulateCached(modelId, {}, {
+      const res = await bnglService.simulate(model, {
         method: 'ode',
         t_end: simulationOptions.t_end || 10,
         n_steps: simulationOptions.n_steps || 100,
@@ -317,11 +288,12 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         let csv = `time, ${obsNames.join(', ')}\n`;
         for (const idx of selectedIndices) {
           const row = res.data[idx];
-          const rowVals = [row.time.toFixed(4)];
+          const rowVals = [String(row.time)];
           for (const name of obsNames) {
-            const exact = row[name] ?? 0;
+            const exact = row[name];
+            if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
             const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-            rowVals.push(noisy.toFixed(4));
+            rowVals.push(String(noisy));
           }
           csv += rowVals.join(', ') + '\n';
         }
@@ -338,9 +310,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       for (const idx of selectedIndices) {
         const row = res.data[idx];
         for (const name of obsNames) {
-          const exact = row[name] ?? 0;
+          const exact = row[name];
+          if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
           const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-          measRows.push(`${name}\tdefault\t${row.time.toFixed(4)}\t${noisy.toFixed(6)}`);
+          measRows.push(`${name}\tdefault\t${String(row.time)}\t${String(noisy)}`);
         }
       }
 
@@ -373,17 +346,15 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     setResult(null);
     setCompletedModelSource(null);
     setIsRunning(true);
-    setProgress({ current: 0, total: parseInt(nIterations), elbo: 0 });
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     try {
-      const maxEval = parseInt(nIterations);
-      setProgress({ current: 0, total: maxEval, elbo: 0 });
-
-      // Prepare cached model in worker to avoid re-parsing on every eval.
-      const modelId = await bnglService.prepareModel(model);
+      const maxEval = Number(nIterations);
+      if (!Number.isInteger(maxEval) || maxEval < 50 || maxEval > 5000) {
+        throw new Error('Choose an evaluation budget between 50 and 5000.');
+      }
 
       let effectiveData = parsedData;
       let effectiveParamBounds = priors.map(p => ({
@@ -412,6 +383,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             return;
           }
 
+          if (petab.parameters.some(p => !p.estimate && model.parameters[p.parameterId] !== p.nominalValue)) {
+            throw new Error('Fixed PEtab parameters must match the loaded model.');
+          }
           effectiveData = petab.measurements;
           effectiveParamBounds = petab.paramBounds;
           const petabParamNames = petab.paramBounds.map((p) => p.name);
@@ -424,7 +398,12 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         }
       }
 
-      const priorMeansSnapshot = effectiveParamBounds.map((p) => p.initial);
+      checkBounds(effectiveParamBounds);
+      if (effectiveParamBounds.some(p => !Object.hasOwn(model.parameters, p.name) ||
+          !Number.isFinite(p.initial) || p.initial < p.min || p.initial > p.max)) {
+        throw new Error('Choose model parameters with initial values inside their bounds.');
+      }
+      const nominalValues = effectiveParamBounds.map((p) => p.initial);
 
       const source = bnglText || getRegisteredModelSource(model);
       const bng3ObsNames = Array.from(new Set(effectiveData.flatMap((d) => Object.keys(d.values)))).filter((o) =>
@@ -443,7 +422,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const lb = effectiveParamBounds.map((p) => p.min);
       const ub = effectiveParamBounds.map((p) => p.max);
       const timePoints = effectiveData.map((d) => d.time);
-      const obsMatrix = effectiveData.map((d) => bng3ObsNames.map((o) => Number(d.values[o] ?? 0)));
+      const obsMatrix = observationMatrix(effectiveData, bng3ObsNames);
+      const optimizer = algorithm === 'de'
+        ? { method: 'differential_evolution', population_size: 20, max_generations: Math.floor(maxEval / 20) - 1 }
+        : { method: 'nelder_mead', initial_guess: nominalValues, max_evaluations: maxEval };
+      const parameterOverrides = bnglService.getParameterOverridesForSource(source) ?? {};
       const { result: bng3Fit } = await bnglService.analyze<{
         bestCost: number;
         evaluations: number;
@@ -451,6 +434,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         bestParams: number[];
       }>('fit_parameters', {
         bnglSource: source,
+        parameterOverrides,
         analysisOptions: {
           parameter_names: paramNames,
           observable_names: bng3ObsNames,
@@ -458,66 +442,45 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           lower_bounds: lb,
           upper_bounds: ub,
           observed_values: obsMatrix,
-          method: algorithm === 'de' ? 'differential_evolution' : 'nelder_mead',
-          initial_guess: effectiveParamBounds.map((p) => p.initial),
-          max_evaluations: maxEval,
+          ...optimizer,
         },
       }, { signal: controller.signal });
 
-      const fittedMap = Object.fromEntries(paramNames.map((n, i) => [n, Number(bng3Fit.bestParams?.[i] ?? lb[i])]));
-      const bestSim = await bnglService.simulateCached(modelId, fittedMap, {
-        method: 'ode',
-        t_end: Math.max(...timePoints, 1),
-        n_steps: Math.max(50, timePoints.length * 4),
-        includeSpeciesData: false,
-        includeExpandedNetwork: false,
+      validateFit(bng3Fit, lb, ub);
+      const fittedMap = Object.fromEntries(paramNames.map((n, i) => [n, bng3Fit.bestParams[i]]));
+      // Match the objective's time origin and sample grid. BNG3 requires at
+      // least three sample_times and gives n_steps precedence when both exist.
+      const bestSim = await bnglService.runActions(source, {
+        mode: 'one_phase',
+        parameterOverrides: { ...parameterOverrides, ...fittedMap },
+        phaseOptions: {
+          method: 'ode',
+          t_start: timePoints[0],
+          t_end: timePoints[timePoints.length - 1],
+          ...(timePoints.length === 2 ? { n_steps: 1 } : { sample_times: timePoints }),
+        },
       }, { signal: controller.signal });
-
-      const bestPredictions = new Map<string, number[]>();
-      bng3ObsNames.forEach((obs) => {
-        const vals = timePoints.map((t) => {
-          let bestRow = bestSim.data[0];
-          let bestDiff = Infinity;
-          for (const row of bestSim.data) {
-            const diff = Math.abs(row.time - t);
-            if (diff < bestDiff) {
-              bestDiff = diff;
-              bestRow = row;
-            }
-          }
-          return Number(bestRow?.[obs] ?? 0);
-        });
-        bestPredictions.set(obs, vals);
-      });
-
-      const sse = Number(bng3Fit.bestCost ?? 0);
-      const totalN = Math.max(1, timePoints.length * bng3ObsNames.length);
-      const rmse = Math.sqrt(sse / totalN);
-      const allObsVals = obsMatrix.flat();
-      const meanObs = allObsVals.reduce((a, b) => a + b, 0) / Math.max(1, allObsVals.length);
-      const tss = allObsVals.reduce((s, v) => s + (v - meanObs) ** 2, 0);
-      const rSquared = tss > 0 ? Math.max(0, 1 - sse / tss) : 1;
-
-      if (isMountedRef.current) {
+      if (bestSim.truncated || bestSim.data.length !== timePoints.length ||
+          bestSim.data.some((row, i) => Math.abs(row.time - timePoints[i]) > 1e-12 * Math.max(1, Math.abs(timePoints[i])) ||
+            !Number.isFinite(row.time) || bng3ObsNames.some(name => !Number.isFinite(row[name])))) {
+        throw new Error('Incomplete fitted trajectory or inconsistent measurement times.');
+      }
+      const bestPredictions = new Map(bng3ObsNames.map(name => [name, bestSim.data.map(row => row[name])]));
+      const sse = bng3Fit.bestCost;
+      if (isMountedRef.current && !controller.signal.aborted) {
         setFitInputData(effectiveData);
-        setCompletedModelSource(bnglText || source);
-        const fittedParams = paramNames.map((n) => fittedMap[n]);
+        setCompletedModelSource(source);
         setResult({
           parameters: paramNames,
-          posteriorMean: fittedParams,
-          posteriorStd: fittedParams.map(() => 0),
-          elbo: [sse],
-          convergence: Boolean(bng3Fit.converged),
-          iterations: Number(bng3Fit.evaluations ?? maxEval),
-          rmse,
+          estimates: bng3Fit.bestParams,
+          convergence: bng3Fit.converged,
+          evaluations: bng3Fit.evaluations,
           sse,
-          rSquared,
+          ...fitDiagnostics(obsMatrix, sse),
           bestPredictions,
-          credibleIntervals: fittedParams.map((v) => ({ lower: v, upper: v })),
-          percentiles: fittedParams.map((v) => ({ q1: v, median: v, q3: v })),
-          priorMeans: priorMeansSnapshot,
+          nominalValues,
           algorithm,
-          bpslResults: undefined,
+          settings: { inputFormat: importMode, bounds: effectiveParamBounds, parameterOverrides, optimizer, observableNames: bng3ObsNames },
         });
         const initialVisible = new Set<string>();
         bng3ObsNames.forEach((obs) => {
@@ -526,7 +489,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         });
         setVisibleFitSeries(initialVisible);
       }
-      await bnglService.releaseModel(modelId).catch(() => {});
+
 
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -556,36 +519,6 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     };
   }, []);
 
-  // Format results for chart
-  const posteriorChartData = useMemo(() => {
-    if (!result) return [];
-
-    return result.parameters.map((name, i) => {
-      const mean  = result.posteriorMean[i] ?? 0;
-      const lower = result.credibleIntervals[i]?.lower ?? mean;
-      const upper = result.credibleIntervals[i]?.upper ?? mean;
-      const safeMean = Math.max(mean, 1e-15);
-      const safeLower = Math.max(lower, 1e-15);
-      const safeUpper = Math.max(upper, 1e-15);
-      
-      return {
-        name,
-        mean: safeMean,
-        lower: safeLower,
-        upper: safeUpper,
-        // Range for floating bar [min, max]
-        range: [safeLower, safeUpper],
-        prior: Math.max(result.priorMeans[i] ?? safeMean, 1e-15),
-        ciHalfWidth: result.posteriorStd[i] ?? 0,
-      };
-    });
-  }, [result]);
-
-  const elboChartData = useMemo(() => {
-    if (!result?.elbo) return [];
-    return result.elbo.map((value, i) => ({ iteration: i, elbo: Math.max(value, 1e-15) }));
-  }, [result]);
-
   const fitComparisonData = useMemo(() => {
     if (!result?.bestPredictions) return [];
 
@@ -593,12 +526,12 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     if (sourceData.length === 0) return [];
 
     return sourceData.map((d, i) => {
-      const entry: any = { time: d.time };
+      const entry: Record<string, number> = { time: d.time };
       for (const [obsName, expVal] of Object.entries(d.values)) {
         entry[`${obsName} (Exp)`] = expVal;
       }
-      for (const [obsName, predData] of result.bestPredictions!) {
-        entry[`${obsName} (Fit)`] = predData[i] ?? 0;
+      for (const [obsName, predData] of result.bestPredictions) {
+        entry[`${obsName} (Fit)`] = predData[i];
       }
       return entry;
     });
@@ -663,17 +596,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       result,
       resultFileName: 'fit-result',
       resultLabel: 'Fitted parameters and diagnostics',
-      resultDescription: 'Best-fit parameter values, uncertainty intervals, convergence history, and retained diagnostics.',
+      resultDescription: 'Best-fit parameters, SSE, pooled within-observable R² and optimizer status.',
       modelSource: completedModelSource,
-      settings: {
-        inputFormat: importMode,
-        selectedParameters: selectedParams,
-        priors,
-        iterations: nIterations,
-        algorithm,
-        regularization: { type: regType, lambda: regLambda },
-        bpslConstraints: bpslText,
-      },
+      settings: result.settings,
       fullAdditionalArtifacts,
       currentTable: {
         path: 'data/current-fit-view.csv',
@@ -683,22 +608,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         headers: currentHeaders,
       },
     });
-  }, [
-    algorithm,
-    bpslText,
-    completedModelSource,
-    fitComparisonData,
-    fitComparisonSeries,
-    fitInputData,
-    importMode,
-    nIterations,
-    priors,
-    regLambda,
-    regType,
-    result,
-    selectedParams,
-    visibleFitSeries,
-  ]);
+  }, [completedModelSource, fitComparisonData, fitComparisonSeries, fitInputData, result, visibleFitSeries]);
 
   if (!model) {
     return <EmptyState title="No Model Loaded" description="Parse a model to perform parameter estimation." />;
@@ -738,7 +648,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         {selectedParams.length > 0 && (
           <Card className="p-4 space-y-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-              2. Prior Distributions
+              2. Parameter Bounds
             </h3>
             <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
               {priors.map(prior => (
@@ -748,25 +658,13 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
-                      <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Mean</label>
+                      <label htmlFor={`pe-mean-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Nominal</label>
                       <Input
                         id={`pe-mean-${prior.name}`}
                         type="number"
                         step="any"
                         value={prior.mean}
                         onChange={e => updatePrior(prior.name, 'mean', parseFloat(e.target.value) || 0)}
-                        className="h-7 text-xs px-1.5"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={`pe-std-${prior.name}`} className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Std</label>
-                      <Input
-                        id={`pe-std-${prior.name}`}
-                        type="number"
-                        step="any"
-                        min={0}
-                        value={prior.std}
-                        onChange={e => updatePrior(prior.name, 'std', parseFloat(e.target.value) || 0.1)}
                         className="h-7 text-xs px-1.5"
                       />
                     </div>
@@ -790,7 +688,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                         type="number"
                         step="any"
                         value={prior.max}
-                        onChange={e => updatePrior(prior.name, 'max', parseFloat(e.target.value) || 10)}
+                        onChange={e => updatePrior(prior.name, 'max', Number(e.target.value))}
                         className="h-7 text-xs px-1.5"
                       />
                     </div>
@@ -815,14 +713,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 className="w-full h-8 text-xs bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-md px-2 focus:ring-2 focus:ring-teal-500 outline-none"
               >
                 <option value="nelder-mead">Nelder-Mead (Local)</option>
-                <option value="sbplx">Subplex (Robust Local)</option>
-                <option value="bobyqa">BOBYQA (Derivative-free)</option>
-                <option value="projected-nm">Projected NM (Bounded)</option>
                 <option value="de">Differential Evolution (Global)</option>
               </select>
             </div>
             <div className="space-y-1">
-              <label htmlFor="pe-max-iterations" className="text-xs font-medium text-slate-700 dark:text-slate-300">Max Iterations</label>
+              <label htmlFor="pe-max-iterations" className="text-xs font-medium text-slate-700 dark:text-slate-300">Evaluation budget</label>
               <Input
                 id="pe-max-iterations"
                 type="number"
@@ -833,48 +728,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 className="h-8 text-xs"
               />
             </div>
-            <div className="flex gap-2 items-center mt-2">
-              <label htmlFor="pe-regularization" className="text-xs text-slate-600 dark:text-slate-400">Regularization:</label>
-              <select
-                id="pe-regularization"
-                className="text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1"
-                value={regType}
-                onChange={e => setRegType(e.target.value as 'none' | 'l1' | 'l2' | 'elastic-net')}
-              >
-                <option value="none">None</option>
-                <option value="l1">L1 / Lasso (sparsity)</option>
-                <option value="l2">L2 / Ridge (shrinkage)</option>
-                <option value="elastic-net">Elastic Net (both)</option>
-              </select>
-              {regType !== 'none' && (
-                <Input
-                  aria-label="Regularization lambda"
-                  className="w-20 text-xs"
-                  type="number"
-                  step="0.001"
-                  value={regLambda}
-                  onChange={e => setRegLambda(e.target.value)}
-                  placeholder="lambda"
-                />
-              )}
-            </div>
-              <div className="mt-3">
-              <label htmlFor="pe-bpsl" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Qualitative Constraints (BPSL)
-              </label>
-              <textarea
-                id="pe-bpsl"
-                className="w-full h-20 text-xs font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 p-2"
-                placeholder={`# One constraint per line\nmonotone_increasing B\nsteady_state A 0.01\npeak_before B 50`}
-                value={bpslText}
-                onChange={e => setBpslText(e.target.value)}
-                spellCheck={false}
-              />
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                PyBioNetFit-compatible BPSL constraints. See{' '}
-                <a href="https://pybnf.readthedocs.io" target="_blank" rel="noopener noreferrer" className="underline">docs</a>.
-              </p>
-            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Unweighted least squares starts at the first measurement time. Nelder-Mead starts at the nominal values.
+              Differential evolution uses full generations of 20 candidates. PEtab files supply their own bounds.
+            </p>
           </div>
           
           <Button 
@@ -951,7 +808,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               <div className="space-y-2">
                 <textarea
                   className="w-full h-32 text-xs font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 p-2"
-                  placeholder={`[parameters]\nparameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterScale\nkf\t1e-5\t1e3\t0.1\t1\tlog10\nkr\t1e-5\t1e3\t0.01\t1\tlog10\n\n[measurements]\nobservableId\ttime\tmeasurement\nA\t0\t100\nA\t10\t67\nB\t0\t0\nB\t10\t33`}
+                  placeholder={`[parameters]\nparameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterScale\nkf\t1e-5\t1e3\t0.1\t1\tlin\nkr\t1e-5\t1e3\t0.01\t1\tlin\n\n[measurements]\nobservableId\ttime\tmeasurement\nA\t0\t100\nA\t10\t67\nB\t0\t0\nB\t10\t33`}
                   value={petabText}
                   onChange={e => setPetabText(e.target.value)}
                   spellCheck={false}
@@ -1050,7 +907,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         {!result && !isRunning && !error && (
           <EmptyState 
             title="Ready to Estimate" 
-            description="Select parameters and priors, then upload experimental data to begin the inference process."
+            description="Choose bounds and upload measurements to fit the model."
           />
         )}
 
@@ -1061,21 +918,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               <LoadingSpinner className="mx-auto w-12 h-12 text-teal-600" />
               <div className="space-y-2">
                 <h4 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                  Executing Global Optimization
+                  Fitting parameters
                 </h4>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   Fitting model {model.name || 'current'} to experimental data using {algorithm}...
                 </p>
-                <div className="flex items-center justify-between text-xs font-mono px-4 pt-2">
-                  <span>Eval {progress.current} / {progress.total}</span>
-                  <span>SSE: {formatValue(progress.elbo)}</span>
-                </div>
-                <div className="w-full bg-slate-100 dark:bg-slate-800/50 rounded-full h-3 relative overflow-hidden">
-                  <div 
-                    className="absolute inset-y-0 left-0 bg-teal-500 transition-all duration-300 shadow-[0_0_8px_rgba(20,184,166,0.5)]" 
-                    style={{ width: `${(progress.current / Math.max(1, progress.total)) * 100}%` }}
-                  />
-                </div>
               </div>
             </div>
           </Card>
@@ -1111,21 +958,21 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 <div className="text-2xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
                   {formatValue(result.rmse)}
                 </div>
-                <div className="text-[10px] text-teal-600 font-medium mt-1">Lower is better</div>
+                <div className="text-[10px] text-teal-600 font-medium mt-1">SSE = {formatValue(result.sse)}</div>
               </Card>
               <Card className="p-4 border-l-4 border-sky-500">
-                <h4 className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">Pearson R² Score</h4>
+                <h4 className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">Within-observable R²</h4>
                 <div className="text-2xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
-                  {result.rSquared.toFixed(4)}
+                  {result.rSquared === null ? 'Undefined' : result.rSquared.toFixed(4)}
                 </div>
-                <div className="text-[10px] text-sky-600 font-medium mt-1">Target: high (near 1.0)</div>
+                <div className="text-[10px] text-sky-600 font-medium mt-1">Pooled across measured series</div>
               </Card>
               <Card className="p-4 border-l-4 border-indigo-500">
-                <h4 className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">Total Iterations</h4>
+                <h4 className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">Objective evaluations</h4>
                 <div className="text-2xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
-                  {result.iterations}
+                  {result.evaluations}
                 </div>
-                <div className="text-[10px] text-indigo-600 font-medium mt-1">using {result.algorithm}</div>
+                <div className="text-[10px] text-indigo-600 font-medium mt-1">{result.algorithm} · {result.convergence ? 'Converged' : 'Did not converge'}</div>
               </Card>
             </div>
 
@@ -1137,135 +984,15 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </h3>
               </div>
               <DataTable
-                headers={['Parameter', 'Best Estimate', 'Initial (Prior)']}
+                headers={['Parameter', 'Best Estimate', 'Nominal']}
                 rows={result.parameters.map((p, i) => [
                   <span className="font-mono text-xs font-bold text-teal-700 dark:text-teal-400" key={p}>{p}</span>,
-                  <span className="font-mono text-xs" key={p}>{formatValue(result.posteriorMean[i])}</span>,
-                  <span className="font-mono text-xs text-slate-400" key={p}>{formatValue(result.priorMeans[i])}</span>,
+                  <span className="font-mono text-xs" key={p}>{formatValue(result.estimates[i])}</span>,
+                  <span className="font-mono text-xs text-slate-400" key={p}>{formatValue(result.nominalValues[i])}</span>,
                 ])}
               />
             </Card>
 
-            {result.bpslResults && result.bpslResults.details.length > 0 && (
-              <Card className="p-4 space-y-2">
-                <h4 className="text-xs font-semibold">Qualitative Constraints (BPSL)</h4>
-                <div className="space-y-1">
-                  {result.bpslResults.details.map((d, i) => (
-                    <div
-                      key={i}
-                      className={`text-xs px-2 py-1 rounded ${
-                        d.satisfied
-                          ? 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400'
-                          : 'bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400'
-                      }`}
-                    >
-                      <span className="font-mono">{d.constraint.source}</span>
-                      <span className="ml-2">-&gt; {d.message}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="text-xs mt-2 text-slate-500">
-                  Total BPSL penalty: {result.bpslResults.totalPenalty.toExponential(3)}
-                </div>
-              </Card>
-            )}
-
-            {/* Confidence Intervals Plot */}
-            <Card className="p-4 space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-                Posterior Estimates Map (Hessian-based 95% CI)
-              </h3>
-              <div className="h-[320px] w-full">
-                <ResponsiveContainer>
-                  <ComposedChart 
-                    data={posteriorChartData} 
-                    layout="vertical"
-                    margin={{ top: 20, right: 30, left: 30, bottom: 20 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgba(128,128,128,0.1)" />
-                    <XAxis 
-                      type="number" 
-                      scale="log" 
-                      domain={['auto', 'auto']}
-                      tickFormatter={(v) => formatValue(v)}
-                      tick={{ fontSize: 10 }}
-                      label={{ value: 'Parameter Value (log scale)', position: 'bottom', offset: 15, fontSize: 11, fontWeight: 'bold' }}
-                    />
-                    <YAxis dataKey="name" type="category" width={100} tick={{ fontSize: 10, fontWeight: 'bold' }} />
-                     <Tooltip
-                       formatter={(v: any, name?: string | number) => {
-                         // Filter out 'name' keys and other internal Recharts properties that might leak into tooltip
-                         if (name === 'name' || name === 'Parameter' || name === 'range') return [];
-
-                         if (Array.isArray(v)) {
-                           return [`${formatValue(v[0])} - ${formatValue(v[1])}`, '95% CI'];
-                         }
-                         return [formatValue(v), String(name)];
-                       }}
-                       contentStyle={{
-                         backgroundColor: isDark ? 'rgba(30, 41, 59, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-                         borderRadius: '8px',
-                         border: isDark ? '1px solid #475569' : 'none',
-                         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.1)',
-                         fontSize: '12px',
-                         padding: '10px',
-                         color: isDark ? '#e2e8f0' : '#334155',
-                       }}
-                     />
-                    {/* Legend matches the components below */}
-                    <Legend verticalAlign="top" height={36} />
-                    
-                    {/* The "Region" - floating bar from lower to upper */}
-                    <Bar dataKey="range" fill="#0d9488" fillOpacity={0.15} radius={[2, 2, 2, 2]} name="95% Confidence Region" />
-                    
-                    {/* Prior Mean - placed behind Best Fit, diamond shape */}
-                    <Scatter 
-                      dataKey="prior" 
-                      fill="#94a3b8" 
-                      name="Prior Mean" 
-                      shape={(props: any) => {
-                        const { cx, cy, fill, stroke, strokeWidth } = props;
-                        const size = 6; // Half-width
-                        return (
-                          <path 
-                            d={`M${cx},${cy-size} L${cx+size},${cy} L${cx},${cy+size} L${cx-size},${cy} Z`} 
-                            fill={fill} 
-                            stroke={stroke} 
-                            strokeWidth={strokeWidth} 
-                          />
-                        );
-                      }}
-                      stroke="#fff" 
-                      strokeWidth={1} 
-                    />
-                    
-                    {/* Best Fit Estimate - primary point, circle with white border to pop */}
-                    <Scatter 
-                      dataKey="mean" 
-                      fill="#0d9488" 
-                      name="Best Fit Estimate" 
-                      shape={(props: any) => {
-                        const { cx, cy, fill, stroke, strokeWidth } = props;
-                        return (
-                          <circle 
-                            cx={cx} 
-                            cy={cy} 
-                            r={5} 
-                            fill={fill} 
-                            stroke={stroke} 
-                            strokeWidth={strokeWidth} 
-                          />
-                        );
-                      }}
-                      stroke="#fff" 
-                      strokeWidth={1.5} 
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            </Card>
-
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
               <Card className="p-4 space-y-4">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Time-Course Fit Comparison
@@ -1290,71 +1017,6 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 </div>
               </Card>
 
-              {/* SSE Convergence */}
-              <Card className="p-4 space-y-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-                  Optimization Path (Residual Convergence)
-                </h3>
-                <div className="h-[480px] w-full mb-2 text-slate-700 dark:text-slate-300">
-                  <ResponsiveContainer>
-                    <LineChart
-                      data={elboChartData.map(d => ({ ...d, logElbo: d.elbo > 0 ? Math.log10(d.elbo) : null }))}
-                      margin={{ top: 10, right: 20, left: 10, bottom: 36 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.15} vertical={false} />
-                      <XAxis
-                        dataKey="iteration"
-                        type="number"
-                        domain={[0, 'dataMax']}
-                        label={{ value: 'Iteration', position: 'bottom', offset: 15, fill: 'currentColor', fontSize: 13, fontWeight: 'bold' }}
-                        tickCount={6}
-                        tickMargin={6}
-                        tick={{ fontSize: 11, fill: 'currentColor' }}
-                        tickLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-                        axisLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-                      />
-                      <YAxis
-                        dataKey="logElbo"
-                        label={{ value: 'log₁₀(SSE)', angle: -90, position: 'insideLeft', fill: 'currentColor', fontSize: 13, fontWeight: 'bold', offset: -10, style: { textAnchor: 'middle' } }}
-                        tickCount={5}
-                        tick={{ fontSize: 11, fill: 'currentColor' }}
-                        tickLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-                        axisLine={{ stroke: 'currentColor', strokeOpacity: 0.5 }}
-                        tickFormatter={(v) => {
-                          if (!Number.isFinite(v)) return '';
-                          const exp = Math.round(v);
-                          const mantissa = Math.pow(10, v - exp);
-                          return mantissa >= 1.05 ? `${mantissa.toFixed(1)}e${exp}` : `1e${exp}`;
-                        }}
-                      />
-                       <Tooltip
-                         labelFormatter={(label) => `Iteration: ${label}`}
-                         formatter={(v: any) => [formatValue(Math.pow(10, Number(v))), 'SSE']}
-                         contentStyle={{ backgroundColor: isDark ? 'rgba(30, 41, 59, 0.95)' : 'rgba(255,255,255,0.95)', borderRadius: '8px', border: isDark ? '1px solid #475569' : 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', fontSize: '11px', color: isDark ? '#e2e8f0' : '#334155' }}
-                       />
-                      <Line
-                        type="monotone"
-                        dataKey="logElbo"
-                        stroke="#ef4444"
-                        strokeWidth={1.5}
-                        dot={{ r: 3, fill: '#ef4444', strokeWidth: 0 }}
-                        activeDot={{ r: 5 }}
-                        connectNulls={false}
-                        animationDuration={1500}
-                        animationEasing="ease-out"
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-                {/* Legend */}
-                <div className="border-t border-slate-100 dark:border-slate-800 pt-2 flex justify-center">
-                  <div className="flex items-center gap-1.5">
-                    <div style={{ width: 14, height: 2, backgroundColor: '#ef4444' }} />
-                    <span className="text-[10px] text-slate-600 dark:text-slate-400">SSE (log scale)</span>
-                  </div>
-                </div>
-              </Card>
-            </div>
           </div>
         )}
       </div>

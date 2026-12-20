@@ -15,7 +15,7 @@ export interface ResidualAnalysisResult {
             sse: number;
             mse: number;
             rmse: number;
-            r_squared: number;
+            r_squared: number | null;
         };
     }>;
     overall: {
@@ -35,39 +35,43 @@ export interface ResidualAnalysisResult {
 export function analyzeResiduals(
     simResult: SimulationResults,
     experimentalData: ExperimentalDataPoint[],
-    tEnd: number
+    _tEnd: number
 ): ResidualAnalysisResult {
-    const timePoints = experimentalData.map(d => d.time);
-
-    const residualsByObservable: ResidualAnalysisResult['by_observable'] = {};
-
-    const observableNames = Object.keys(experimentalData[0]?.observables ?? {});
+    const rows = simResult.data;
+    if (!rows.length || rows.some((row, i) => !Number.isFinite(row.time) || (i > 0 && row.time <= rows[i - 1].time))) {
+        throw new Error('Expected a nonempty, strictly increasing simulation time grid.');
+    }
+    const residualsByObservable: ResidualAnalysisResult['by_observable'] = Object.create(null);
+    const observableNames = new Set(experimentalData.flatMap(d => Object.keys(d.observables)));
+    if (!observableNames.size) throw new Error('No measurements to compare.');
 
     for (const obsName of observableNames) {
         const observed: number[] = [];
         const simulated: number[] = [];
         const residuals: number[] = [];
-
-        for (const expPoint of experimentalData) {
-            const obsValue = expPoint.observables[obsName] ?? 0;
-            observed.push(obsValue);
-
-            // Linear interpolation of simulation
-            const simData = simResult.data;
-            let simValue = 0;
-
-            for (let i = 0; i < simData.length - 1; i++) {
-                const t1 = i * (tEnd / (simData.length - 1));
-                const t2 = (i + 1) * (tEnd / (simData.length - 1));
-                if (expPoint.time >= t1 && expPoint.time <= t2) {
-                    const v1 = Number(simData[i][obsName] ?? 0);
-                    const v2 = Number(simData[i + 1][obsName] ?? 0);
-                    const frac = (expPoint.time - t1) / (t2 - t1);
-                    simValue = v1 + frac * (v2 - v1);
-                    break;
-                }
+        const times: number[] = [];
+        for (const { time, observables } of experimentalData) {
+            if (!Object.hasOwn(observables, obsName)) continue;
+            const obsValue = observables[obsName];
+            if (!Number.isFinite(obsValue) || !Number.isFinite(time) || time < rows[0].time || time > rows[rows.length - 1].time) {
+                throw new Error(`Invalid or out-of-range measurement for ${obsName} at ${time}`);
             }
-
+            let lo = 0;
+            let hi = rows.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1;
+                if (rows[mid].time < time) lo = mid + 1;
+                else hi = mid;
+            }
+            const right = rows[hi];
+            const left = right.time === time ? right : rows[hi - 1];
+            if (!Number.isFinite(left[obsName]) || !Number.isFinite(right[obsName])) {
+                throw new Error(`Missing simulation value for ${obsName} at ${time}`);
+            }
+            const fraction = left === right ? 0 : (time - left.time) / (right.time - left.time);
+            const simValue = left[obsName] + fraction * (right[obsName] - left[obsName]);
+            times.push(time);
+            observed.push(obsValue);
             simulated.push(simValue);
             residuals.push(obsValue - simValue);
         }
@@ -79,10 +83,10 @@ export function analyzeResiduals(
         // R-squared calculation
         const meanObs = observed.reduce((a, b) => a + b, 0) / observed.length;
         const ssTot = observed.reduce((sum, v) => sum + Math.pow(v - meanObs, 2), 0);
-        const rSquared = ssTot > 0 ? 1 - sse / ssTot : 0;
+        const rSquared = ssTot > 0 ? 1 - sse / ssTot : null;
 
         residualsByObservable[obsName] = {
-            times: timePoints,
+            times,
             observed,
             simulated,
             residuals,
@@ -107,11 +111,11 @@ export function analyzeResiduals(
         ? allResiduals.reduce((sum, r) => sum + Math.pow((r - mean) / std, 3), 0) / allResiduals.length
         : 0;
 
-    const interpretation = overallRMSE < 0.1 * Math.max(...Object.values(residualsByObservable).flatMap(r => r.observed))
-            ? 'Good fit - model captures experimental data well'
-            : overallRMSE < 0.5 * Math.max(...Object.values(residualsByObservable).flatMap(r => r.observed))
-            ? 'Moderate fit - some model mismatch observed'
-            : 'Poor fit - model may be missing key mechanisms or have structural issues';
+    const peak = Object.values(residualsByObservable).reduce(
+        (max, series) => series.observed.reduce((m, v) => Math.max(m, Math.abs(v)), max), 0);
+    const interpretation = overallRMSE === 0 ? 'All predictions match the observations'
+        : peak > 0 ? `RMSE is ${(100 * overallRMSE / peak).toPrecision(3)}% of the largest absolute observation`
+        : 'All observations are zero. Relative RMSE is undefined.';
 
     return {
         by_observable: residualsByObservable,

@@ -976,7 +976,13 @@ export function mapParameterScanResponse(
   const obsBuf = buffers.get('observables');
   const obsArr = obsBuf instanceof Float64Array ? obsBuf : new Float64Array(0);
   const statusBuf = buffers.get('scan_status');
-  const statusCodes = statusBuf instanceof Uint32Array ? statusBuf : new Uint32Array(pointCount);
+  if (!(statusBuf instanceof Uint32Array) || statusBuf.length !== pointCount ||
+      gridArr.length !== dims * pointCount || obsArr.length !== obsCount * pointCount ||
+      response.scan_parameters.length !== dims ||
+      response.scan_parameters.reduce((n, axis) => n * axis.values.length, 1) !== pointCount) {
+    throw new Error('Incomplete BNG3 parameter scan buffers or dimensions.');
+  }
+  const statusCodes = statusBuf;
 
   const axisNames = response.scan_parameters.map((ax) => ax.name);
   const points: Bng3ParameterScanPoint[] = new Array(pointCount);
@@ -998,7 +1004,7 @@ export function mapParameterScanResponse(
     points[ptIdx] = {
       parameters,
       observables,
-      statusCode: statusCodes[ptIdx] ?? 0,
+      statusCode: statusCodes[ptIdx],
     };
   }
 

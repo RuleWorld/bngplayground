@@ -10,7 +10,8 @@ import { useTheme } from '../../hooks/useTheme';
 import type { ProfileLikelihoodResult } from '../../services/analysis/ProfileLikelihood';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
-import { parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
+import { checkBounds, parameterRange, validateFit } from '../../services/analysis/fitDiagnostics';
+import { observationMatrix, parseExperimentalData, ExperimentalDataPoint } from '../../src/services/data/experimentalData';
 import { formatValue } from '../../src/utils/formatValue';
 import {
   BarChart,
@@ -30,6 +31,16 @@ interface ProfileLikelihoodTabProps {
   bnglText?: string;
 }
 
+type ProfileSummary = Pick<ProfileLikelihoodResult, 'threshold' | 'baselineSSR'> & {
+  profiles: Record<string, {
+    estimate: number;
+    lower: number;
+    upper: number;
+    status: 'bounded' | 'grid limited' | 'flat on grid';
+  }>;
+  settings: Record<string, unknown>;
+};
+
 const DEFAULT_DATA = `time, A, B
 0, 100, 0
 10, 60, 40
@@ -42,14 +53,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const isDark = theme === 'dark';
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [results, setResults] = useState<ProfileLikelihoodResult | null>(null);
-  const [progress, setProgress] = useState({ current: 0, total: 0 });
+  const [results, setResults] = useState<ProfileSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Configuration
   const [nGrid, setNGrid] = useState(15);
   const [rangeFactor, setRangeFactor] = useState(10);
-  const [reoptimize, setReoptimize] = useState(true);
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
@@ -77,7 +86,6 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     setCompletedModelSource(null);
     setCompletedExperimentalData([]);
     setError(null);
-    setProgress({ current: 0, total: 0 });
     setDataInput(DEFAULT_DATA);
   };
 
@@ -102,7 +110,6 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     setResults(null);
     setCompletedModelSource(null);
     setCompletedExperimentalData([]);
-    setProgress({ current: 0, total: 0 });
 
     try {
       const abortController = new AbortController();
@@ -118,57 +125,67 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         throw new Error('Experimental data contains no observables matching the current model.');
       }
 
-      const mle = selectedParams.map((p) => Number(model.parameters[p] ?? 1));
-      const lb = mle.map((v) => Math.max(1e-9, v / Math.max(1.1, rangeFactor)));
-      const ub = mle.map((v) => Math.max(1e-6, v * Math.max(1.1, rangeFactor)));
-      const { result: bng3Pl } = await bnglService.analyze<{
+      if (!Number.isInteger(nGrid) || nGrid < 5 || !Number.isFinite(rangeFactor) || rangeFactor <= 1) {
+        throw new Error('Use at least 5 grid points and a range factor above 1.');
+      }
+      const initial = selectedParams.map(name => model.parameters[name]);
+      const bounds = selectedParams.map((name, i) => ({ name, ...parameterRange(initial[i], rangeFactor) }));
+      checkBounds(bounds);
+      const common = {
+        parameter_names: selectedParams,
+        observable_names: obsNames,
+        time_points: parsedData.map(d => d.time),
+        lower_bounds: bounds.map(p => p.min),
+        upper_bounds: bounds.map(p => p.max),
+        observed_values: observationMatrix(parsedData, obsNames),
+      };
+      // The profile host evaluates the supplied baseline without fitting it.
+      const { result: fit } = await bnglService.analyze<{
+        bestParams: number[]; bestCost: number; converged: boolean;
+      }>('fit_parameters', {
+        bnglSource: source,
+        analysisOptions: { ...common, initial_guess: initial, method: 'nelder_mead', max_evaluations: 1000 },
+      }, { signal: abortController.signal });
+      validateFit(fit, common.lower_bounds, common.upper_bounds);
+      if (!fit.converged) throw new Error('The baseline fit did not converge. Check the bounds and data.');
+
+      const { result: profile } = await bnglService.analyze<{
         bestChi2: number;
         chi2Threshold: number;
         profiles: Array<{ name: string; identifiability: string; ciLow: number; ciHigh: number }>;
       }>('profile_likelihood', {
         bnglSource: source,
         analysisOptions: {
-          parameter_names: selectedParams,
-          observable_names: obsNames,
-          time_points: parsedData.map((d) => d.time),
-          lower_bounds: lb,
-          upper_bounds: ub,
-          observed_values: parsedData.map((d) => obsNames.map((o) => Number(d.values[o] ?? 0))),
-          mle_params: mle,
-          num_grid_points: nGrid,
-          confidence_level: 0.95,
-          max_evaluations: reoptimize ? 40 : 1,
+          ...common, mle_params: fit.bestParams, num_grid_points: nGrid,
+          confidence_level: 0.95, max_evaluations: 200,
         },
       }, { signal: abortController.signal });
 
-      const profilesMap: ProfileLikelihoodResult['profiles'] = {};
-      selectedParams.forEach((paramName, idx) => {
-        const p = bng3Pl.profiles?.find((pr) => pr.name === paramName);
-        const lo = lb[idx];
-        const hi = ub[idx];
-        const bestChi2 = Number(bng3Pl.bestChi2 ?? 0);
-        const ciLow = Number(p?.ciLow ?? lo);
-        const ciHigh = Number(p?.ciHigh ?? hi);
-        const identRaw = String(p?.identifiability ?? 'PRACTICALLY_UNIDENTIFIABLE').toLowerCase();
-        const ident =
-          identRaw === 'identifiable' || identRaw === 'practically_unidentifiable' || identRaw === 'structurally_unidentifiable'
-            ? identRaw
-            : 'practically_unidentifiable';
-        profilesMap[paramName] = {
-          grid: [ciLow, mle[idx], ciHigh],
-          ssr: [bestChi2, bestChi2, bestChi2],
-          minSSR: bestChi2,
-          ci: ident === 'identifiable' ? { lower: ciLow, upper: ciHigh } : null,
-          ciGridRange: { lower: ciLow, upper: ciHigh },
-          ciStatus: ident === 'identifiable' ? 'bounded' : 'both_grid_limited',
-          flat: ident === 'structurally_unidentifiable',
-          identifiability: ident as 'identifiable' | 'practically_unidentifiable' | 'structurally_unidentifiable',
+      if (!Number.isFinite(profile.bestChi2) || !Number.isFinite(profile.chi2Threshold) ||
+          profile.chi2Threshold <= profile.bestChi2 ||
+          Math.abs(profile.bestChi2 - fit.bestCost) > 1e-7 * Math.max(1, fit.bestCost)) {
+        throw new Error('Inconsistent profile baseline or threshold.');
+      }
+      const profiles: ProfileSummary['profiles'] = Object.create(null);
+      bounds.forEach(({ name, min, max }, i) => {
+        const p = profile.profiles?.find(entry => entry.name === name);
+        const estimate = fit.bestParams[i];
+        if (!p || !Number.isFinite(p.ciLow) || !Number.isFinite(p.ciHigh) ||
+            p.ciLow > estimate || estimate > p.ciHigh || p.ciLow < min || p.ciHigh > max) {
+          throw new Error(`Invalid profile summary for ${name}.`);
+        }
+        // A returned scan endpoint may be the host's fallback when the grid
+        // missed a crossing. Only label two interior crossings as bounded.
+        const classification = p.identifiability.toLowerCase();
+        const bounded = classification === 'identifiable' && p.ciLow > min && p.ciHigh < max;
+        profiles[name] = {
+          estimate, lower: p.ciLow, upper: p.ciHigh,
+          status: bounded ? 'bounded' : classification === 'structurally_unidentifiable' ? 'flat on grid' : 'grid limited',
         };
       });
       setResults({
-        profiles: profilesMap,
-        threshold: Number(bng3Pl.chi2Threshold ?? 3.841),
-        baselineSSR: Number(bng3Pl.bestChi2 ?? 0),
+        profiles, threshold: profile.chi2Threshold, baselineSSR: profile.bestChi2,
+        settings: { bounds, observableNames: obsNames, gridPoints: nGrid, rangeFactor, confidenceLevel: 0.95, noiseVariance: 1 },
       });
       setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
@@ -181,59 +198,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     }
   };
 
-  const [_previewData, setPreviewData] = useState<any[] | null>(null);
-
-  const updatePreview = async () => {
-    if (!model) return;
-    try {
-      const sim = await bnglService.simulate(model, {
-        t_end: Math.max(50, ...parseExperimentalData(dataInput).map(d => d.time)),
-        n_steps: 50,
-        method: 'ode'
-      });
-      
-      const expData = parseExperimentalData(dataInput);
-      const expMap = new Map();
-      for (const e of expData) {
-        expMap.set(Math.round(e.time * 100000), e);
-      }
-      const combined = sim.data.map(d => {
-        const exp = expMap.get(Math.round(d.time * 100000));
-        const point: any = { ...d };
-        if (exp) {
-          Object.entries(exp.values).forEach(([k, v]) => {
-            point[`${k}_exp`] = v;
-          });
-        }
-        return point;
-      });
-      setPreviewData(combined);
-    } catch (e) {
-      console.error('Failed to update preview:', e);
-    }
-  };
-
-  React.useEffect(() => {
-    const timer = setTimeout(updatePreview, 500);
-    return () => clearTimeout(timer);
-  }, [dataInput, model]);
-
   const exportDescriptor = React.useMemo(() => {
     if (!results) return null;
-    const rows = Object.entries(results.profiles).flatMap(([parameter, profile]) => profile.grid.map((value, index) => ({
-      parameter,
-      parameter_value: value,
-      ssr: profile.ssr[index],
-      min_ssr: profile.minSSR,
-      ci_lower: profile.ci?.lower ?? '',
-      ci_upper: profile.ci?.upper ?? '',
-      ci_grid_lower: profile.ciGridRange?.lower ?? '',
-      ci_grid_upper: profile.ciGridRange?.upper ?? '',
-      ci_status: profile.ciStatus,
-      flat: profile.flat,
-      identifiability: profile.identifiability,
-    })));
-    const headers = ['parameter', 'parameter_value', 'ssr', 'min_ssr', 'ci_lower', 'ci_upper', 'ci_grid_lower', 'ci_grid_upper', 'ci_status', 'flat', 'identifiability'];
+    const rows = Object.entries(results.profiles).map(([parameter, profile]) => ({
+      parameter, ...profile, baseline_ssr: results.baselineSSR, threshold: results.threshold,
+    }));
+    const headers = ['parameter', 'estimate', 'lower', 'upper', 'status', 'baseline_ssr', 'threshold'];
     const inputHeaders = ['time', ...Array.from(new Set(completedExperimentalData.flatMap((point) => Object.keys(point.values))))];
     const inputRows = completedExperimentalData.map((point) => ({ time: point.time, ...point.values }));
     const fullAdditionalArtifacts = completedExperimentalData.length > 0
@@ -256,19 +226,14 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       filenamePrefix: 'profile-likelihood',
       result: results,
       resultFileName: 'profile-result',
-      resultLabel: 'Profile curves and identifiability results',
-      resultDescription: 'Evaluated profile curves, likelihood values, confidence intervals, and identifiability classifications.',
+      resultLabel: 'Profile summaries',
+      resultDescription: 'Fitted estimates, threshold and grid-limited or bounded ranges. The host omits individual profile samples.',
       modelSource: completedModelSource,
-      settings: {
-        profiledParameters: selectedParams,
-        gridPoints: nGrid,
-        rangeFactor,
-        reoptimize,
-      },
+      settings: results.settings,
       fullTable: {
-        path: 'data/profile-curves.csv',
-        label: 'Profile curve table',
-        description: 'Long-form profile likelihood values for every evaluated parameter point.',
+        path: 'data/profile-summaries.csv',
+        label: 'Profile summary table',
+        description: 'One summary per profiled parameter.',
         rows,
         headers,
       },
@@ -276,12 +241,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       currentTable: {
         path: 'data/current-view.csv',
         label: 'Current profile view',
-        description: 'The profile curves currently shown in the results panel.',
+        description: 'The profile summaries shown in the results panel.',
         rows,
         headers,
       },
     });
-  }, [completedExperimentalData, completedModelSource, nGrid, rangeFactor, reoptimize, results, selectedParams]);
+  }, [completedExperimentalData, completedModelSource, results]);
 
   if (!model) return null;
 
@@ -316,22 +281,13 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 outline-none transition-all"
                 disabled={isAnalyzing}
               />
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Scan range: [val/{rangeFactor} to val*{rangeFactor}]</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Range between val/{rangeFactor} and val×{rangeFactor}. Zero uses [0, 1].</p>
             </div>
 
-            <label className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 cursor-pointer border border-transparent hover:border-slate-200 dark:border-slate-700 transition-all">
-              <input 
-                type="checkbox" 
-                checked={reoptimize} 
-                onChange={e => setReoptimize(e.target.checked)}
-                disabled={isAnalyzing}
-                className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500"
-              />
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Re-optimize</span>
-                <span className="text-[10px] text-slate-600 dark:text-slate-400">Adjust other parameters at each step.</span>
-              </div>
-            </label>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Fits a baseline at the first measurement time and re-optimizes other selected parameters at each grid point.
+              The 95% threshold assumes independent Gaussian errors with unit variance.
+            </p>
 
             <Button 
               onClick={handleRun} 
@@ -341,7 +297,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               {isAnalyzing ? (
                 <div className="flex items-center gap-2">
                   <LoadingSpinner className="w-4 h-4" />
-                  <span>{progress.current}/{progress.total}</span>
+                  <span>Fitting and profiling…</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -410,8 +366,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                     setError(null);
                     try {
                       // Run a quick deterministic simulation to generate synthetic data
-                      const modelId = await bnglService.prepareModel(model);
-                      const res = await bnglService.simulateCached(modelId, {}, {
+                      const res = await bnglService.simulate(model, {
                         method: 'ode',
                         t_end: (model.simulationOptions ?? {}).t_end || 10,
                         n_steps: (model.simulationOptions ?? {}).n_steps || 100,
@@ -434,12 +389,13 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                       
                       for (const idx of selectedIndices) {
                         const row = res.data[idx];
-                        const rowVals = [row.time.toFixed(4)];
+                        const rowVals = [String(row.time)];
                         for (const name of obsNames) {
-                           const exact = row[name] ?? 0;
+                           const exact = row[name];
+                           if (!Number.isFinite(exact)) throw new Error(`Missing simulated value for ${name}.`);
                            // +/- 2.5% random noise
                            const noisy = exact * (1 + (secureRandom() - 0.5) * 0.05);
-                           rowVals.push(noisy.toFixed(4));
+                           rowVals.push(String(noisy));
                         }
                         csv += rowVals.join(', ') + '\n';
                       }
@@ -525,15 +481,15 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                
               <div className="flex flex-wrap gap-3">
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700 text-center min-w-[96px]">
-                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Identifiable</div>
+                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Bounded</div>
                      <div className="text-xl font-black text-teal-600">
-                        {Object.values(results.profiles).filter(p => p.identifiability === 'identifiable').length}
+                        {Object.values(results.profiles).filter(p => p.status === 'bounded').length}
                      </div>
                   </div>
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700 text-center min-w-[96px]">
-                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Unidentifiable</div>
+                     <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Unresolved</div>
                      <div className="text-xl font-black text-rose-500">
-                        {Object.values(results.profiles).filter(p => p.identifiability !== 'identifiable').length}
+                        {Object.values(results.profiles).filter(p => p.status !== 'bounded').length}
                      </div>
                   </div>
                 <Button
@@ -549,7 +505,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {Object.entries(results.profiles).map(([name, profile]) => {
-              const isIdentifiable = profile.identifiability === 'identifiable';
+              const isIdentifiable = profile.status === 'bounded';
 
               return (
                 <Card key={name} className="p-3 flex flex-col gap-2 overflow-hidden border border-slate-200 dark:border-slate-700">
@@ -559,22 +515,18 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                          <span className="font-mono text-base">{name}</span>
                          <span className={`text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest ring-1 ${
                            isIdentifiable ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' :
-                           profile.identifiability === 'practically_unidentifiable' ? 'bg-amber-50 text-amber-700 ring-amber-200' :
+                           profile.status === 'grid limited' ? 'bg-amber-50 text-amber-700 ring-amber-200' :
                            'bg-rose-50 text-rose-700 ring-rose-200'
                          }`}>
-                           {profile.identifiability.replace('_', ' ')}
+                           {profile.status}
                          </span>
                       </h4>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                          {profile.ciStatus === 'bounded' ? '95% Confidence:' : 'Threshold-compatible range:'}
+                          {isIdentifiable ? 'Approximate 95% interval' : 'Grid limits or crossings'}
                         </span>
                         <span className={`text-[10px] font-mono font-bold ${isIdentifiable ? 'text-teal-700 dark:text-teal-400' : 'text-slate-600 dark:text-slate-400 italic'}`}>
-                          {profile.ci
-                            ? `[${formatValue(profile.ci.lower)} — ${formatValue(profile.ci.upper)}]`
-                            : profile.ciGridRange
-                              ? `[${formatValue(profile.ciGridRange.lower)} — ${formatValue(profile.ciGridRange.upper)}] (${profile.ciStatus.replaceAll('_', ' ')})`
-                              : 'No scanned point below threshold'}
+                          [{formatValue(profile.lower)} — {formatValue(profile.upper)}]
                         </span>
                       </div>
                     </div>
@@ -584,9 +536,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={[
-                          { label: 'CI Low', value: profile.ciGridRange?.lower ?? 0 },
-                          { label: 'Nominal', value: Number(model.parameters[name] ?? 0) },
-                          { label: 'CI High', value: profile.ciGridRange?.upper ?? 0 },
+                          { label: 'Lower', value: profile.lower },
+                          { label: 'Fit', value: profile.estimate },
+                          { label: 'Upper', value: profile.upper },
                         ]}
                         margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
                       >
@@ -610,26 +562,11 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
             <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
               Likelihood Profile Guide
             </summary>
-            <div className="px-4 pt-3 pb-4 grid grid-cols-1 md:grid-cols-3 gap-4 border-t border-slate-100 dark:border-slate-800">
-              <div className="space-y-1">
-                <div className="text-teal-600 text-xs font-bold uppercase tracking-wide">Identifiable</div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  The loss increases sharply as the parameter moves away from the optimum, crossing the threshold to define a tight confidence interval.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <div className="text-amber-600 text-xs font-bold uppercase tracking-wide">Practically</div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  The curve is shallow; it fails to cross the threshold within the scanned range. Requires more experimental data points or reduced measurement noise.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <div className="text-rose-600 text-xs font-bold uppercase tracking-wide">Structurally</div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  The curve is perfectly flat. This parameter is redundant in the model's current structure; it cannot be uniquely determined regardless of data quality.
-                </p>
-              </div>
-            </div>
+            <p className="px-4 pb-4 text-xs text-slate-600 dark:text-slate-400">
+              A bounded range has two interior threshold crossings. A grid limit can mean the scan was too narrow
+              or too coarse. Flatness on this grid alone cannot establish structural non-identifiability.
+              Check stability under finer grids and different starting values.
+            </p>
           </details>
         )}
       </div>
