@@ -1,34 +1,36 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { Suspense, lazy, useState, useCallback, useRef, useEffect } from 'react';
 import { EditorPanel } from './components/EditorPanel';
 import { DesignerPanel } from './components/DesignerPanel';
 import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
-import { exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
-import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
 import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
-import { getPinnedBng3Manifest } from './services/bng3Loader';
-import { exportToNetWithBng3 } from './services/exportNet';
-import { exportToSedMLWithBng3, normalizeSedMLMethod } from './services/exportSedML';
-import { exportToOMEXWithBng3 } from './services/exportOMEX';
+import pinnedBng3Manifest from './src/config/bng3-wasm-manifest.json';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
 import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type CatalogExample } from './services/modelCatalog';
 
-import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
 import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
-import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
-import { importSbmlFile } from './src/utils/sbmlImport';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 import { useWorkspace } from './src/hooks/useWorkspace';
-import { FileNavigator } from './components/workspace/FileNavigator';
 import { isBnglFile } from './services/workspace/types';
+
+const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
+const SimulationModal = lazy(() => import('./components/SimulationModal'));
+const FileNavigator = lazy(() => import('./components/workspace/FileNavigator').then((m) => ({ default: m.FileNavigator })));
+
+const hasSharedModelHash = () => typeof window !== 'undefined' && window.location.hash.includes('model=');
+const clearSharedModelHash = () => {
+  if (hasSharedModelHash()) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+};
 
 const normalizeCode = (value: string) => value.replace(/\r\n/g, '\n').trim();
 const SBML_IMPORT_TIMEOUT_MS = 45_000;
@@ -971,7 +973,10 @@ function App() {
         if (cancelled) return;
         setDefaultCatalogModelId(catalog.defaultModelId);
 
-        const shared = getSharedModelFromUrl();
+        const shared = hasSharedModelHash()
+          ? (await import('./src/utils/shareUrl')).getSharedModelFromUrl()
+          : null;
+        if (cancelled) return;
         if (shared?.code) {
           setCode(shared.code);
           codeRef.current = shared.code;
@@ -1056,14 +1061,14 @@ function App() {
   // Auto-run simulation on first visit for immediate value demonstration
   useEffect(() => {
     const hasVisited = localStorage.getItem('bng-has-visited');
-    const urlModel = getSharedModelFromUrl();
+    const hasUrlModel = hasSharedModelHash();
     const params = new URLSearchParams(window.location.search);
     const isBatchMode = params.has('batch');
     const requestedModel = params.get('model');
 
     if (
       !hasVisited &&
-      !urlModel &&
+      !hasUrlModel &&
       !requestedModel &&
       !isBatchMode &&
       defaultCatalogModelId &&
@@ -1137,7 +1142,7 @@ function App() {
       workspace.manager.updateTabContent(activeTab.id, newCode);
     }
 
-    clearModelFromUrl();
+    clearSharedModelHash();
     setCode(newCode);
     codeRef.current = newCode;
     setModel(null);
@@ -1161,6 +1166,7 @@ function App() {
   };
 
   const handleImportSBML = async (file: File) => {
+    const { importSbmlFile } = await import('./src/utils/sbmlImport');
     await importSbmlFile(file, {
       atomize: (sbmlXml, opts) => bnglService.atomize(sbmlXml, opts),
       onCodeLoaded: (bngl) => handleCodeChange(bngl),
@@ -1190,6 +1196,7 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SBML...' });
     try {
+      const { exportToSBMLWithBng3 } = await import('./services/exportSBML');
       const xml = await exportToSBMLWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
@@ -1212,6 +1219,7 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating NET file...' });
     try {
+      const { exportToNetWithBng3 } = await import('./services/exportNet');
       const netString = await exportToNetWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([netString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
@@ -1261,6 +1269,7 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SED-ML...' });
     try {
+      const { exportToSedMLWithBng3, normalizeSedMLMethod } = await import('./services/exportSedML');
       const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
       const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const xml = await exportToSedMLWithBng3(
@@ -1295,6 +1304,10 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating OMEX archive...' });
     try {
+      const [{ normalizeSedMLMethod }, { exportToOMEXWithBng3 }] = await Promise.all([
+        import('./services/exportSedML'),
+        import('./services/exportOMEX'),
+      ]);
       const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
       const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const data = await exportToOMEXWithBng3(
@@ -1331,7 +1344,7 @@ function App() {
       return;
     }
     try {
-      const manifest = getPinnedBng3Manifest();
+      const manifest = pinnedBng3Manifest;
       const bnglHeader = `# BNG3 commit: ${manifest.bng3_commit} (abi_version=${manifest.abi_version})\n`;
       const content = code.includes('BNG3 commit:') ? code : `${bnglHeader}${code}`;
       const blob = new Blob([content], { type: 'text/plain' });
@@ -1392,6 +1405,7 @@ function App() {
                   maxHeight: PANEL_MAX_HEIGHT,
                 }}
               >
+              <Suspense fallback={null}>
                 <FileNavigator
                   snapshot={workspace.snapshot}
                   capabilities={workspace.capabilities}
@@ -1423,6 +1437,7 @@ function App() {
                   onOpenFromUrl={handleOpenFromUrl}
                   onUpdateSettings={(partial) => workspace.manager.updateSettings(partial)}
                 />
+              </Suspense>
               </div>
             )}
 
@@ -1619,23 +1634,31 @@ function App() {
             </div>
           </div>
           </div>
-          <SimulationModal
-            isGenerating={isModalSimulating}
-            progressMessage={generationProgress}
-            onCancel={handleCancelSimulation}
-            speciesCount={progressStats.species}
-            reactionCount={progressStats.reactions}
-            iteration={progressStats.iteration}
-            simulationProgress={simulationProgress}
-            simTime={simulationTime}
-            simTimeLabel={simulationTimeLabel}
-            phase={currentMethod === 'nf' ? 'simulating' : 'generating'}
-            hideNetworkStats={currentMethod === 'nf'}
-            model={model}
-          />
+          {isModalSimulating && (
+            <Suspense fallback={null}>
+              <SimulationModal
+                isGenerating={isModalSimulating}
+                progressMessage={generationProgress}
+                onCancel={handleCancelSimulation}
+                speciesCount={progressStats.species}
+                reactionCount={progressStats.reactions}
+                iteration={progressStats.iteration}
+                simulationProgress={simulationProgress}
+                simTime={simulationTime}
+                simTimeLabel={simulationTimeLabel}
+                phase={currentMethod === 'nf' ? 'simulating' : 'generating'}
+                hideNetworkStats={currentMethod === 'nf'}
+                model={model}
+              />
+            </Suspense>
+          )}
         </div>
       </main>
-      <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} focus={aboutFocus} />
+      {isAboutModalOpen && (
+        <Suspense fallback={null}>
+          <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} focus={aboutFocus} />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,16 +1,17 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { UploadIcon } from './icons/UploadIcon';
 import { XIcon } from './icons/XIcon';
 import { SimulationControls } from './SimulationControls';
-import { ExampleGalleryModal } from './ExampleGalleryModal';
 
 import { ParameterPanel } from './ParameterPanel';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
-import { BioModelsImportModal } from './BioModelsImportModal';
+
+const ExampleGalleryModal = lazy(() => import('./ExampleGalleryModal').then((m) => ({ default: m.ExampleGalleryModal })));
+const BioModelsImportModal = lazy(() => import('./BioModelsImportModal').then((m) => ({ default: m.BioModelsImportModal })));
 
 // Minimal BNGL tidy helper (inlined to avoid module resolution issues)
 function formatBNGLMini(code: string): string {
@@ -520,20 +521,28 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           )}
         </div>
       </div>
-      <ExampleGalleryModal
-        isOpen={isGalleryOpen}
-        onClose={() => setIsGalleryOpen(false)}
-        onSelect={handleLoadExample}
-        onImportSBML={onImportSBML}
-      />
-      <BioModelsImportModal
-        isOpen={isBioModelsOpen}
-        onClose={() => setIsBioModelsOpen(false)}
-        onImportSBML={(file) => {
-          if (onImportSBML) onImportSBML(file);
-          else console.warn('Header requested BioModels import but no onImportSBML handler supplied');
-        }}
-      />
+      {isGalleryOpen && (
+        <Suspense fallback={null}>
+          <ExampleGalleryModal
+            isOpen={isGalleryOpen}
+            onClose={() => setIsGalleryOpen(false)}
+            onSelect={handleLoadExample}
+            onImportSBML={onImportSBML}
+          />
+        </Suspense>
+      )}
+      {isBioModelsOpen && (
+        <Suspense fallback={null}>
+          <BioModelsImportModal
+            isOpen={isBioModelsOpen}
+            onClose={() => setIsBioModelsOpen(false)}
+            onImportSBML={(file) => {
+              if (onImportSBML) onImportSBML(file);
+              else console.warn('Header requested BioModels import but no onImportSBML handler supplied');
+            }}
+          />
+        </Suspense>
+      )}
     </Card>
   );
 };
