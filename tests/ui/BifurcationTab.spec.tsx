@@ -233,4 +233,71 @@ describe('BifurcationTab observable selection, cancellation, and model-switch hy
     expect((screen.getByLabelText(/Continuation Parameter/i) as HTMLSelectElement).value).toBe('k_deg');
     expect((screen.getByLabelText(/Observable \(y-axis\)/i) as HTMLSelectElement).value).toBe('TotalX');
   });
+
+  it('normalizes uppercase BNG3 bifurcation types (HOPF, SADDLE_NODE, HYSTERESIS), runs reverse hysteresis scan, and forwards parameterOverrides', async () => {
+    vi.spyOn(bnglService, 'getParameterOverridesForSource').mockReturnValue({ kr: 0.42 });
+    const analyzeSpy = vi.spyOn(bnglService, 'analyze').mockResolvedValue({
+      analysis: 'bifurcation_stability',
+      result: {
+        parameterName: 'kf',
+        hasBistability: true,
+        hasHopf: true,
+        hasSaddleNode: true,
+        bifurcations: [
+          { type: 'HOPF', branch: 'forward', paramValue: 2.0, frequency: 1.0 },
+          { type: 'SADDLE_NODE', branch: 'forward', paramValue: 3.0 },
+          { type: 'HYSTERESIS', branch: 'bidirectional', paramValue: 3.5 },
+        ],
+      },
+    } as never);
+    const scanSpy = vi.spyOn(bnglService, 'parameterScan')
+      .mockResolvedValueOnce({
+        mode: '1d',
+        observableNames: ['FreeA'],
+        oneD: {
+          parameterName: 'kf',
+          values: [
+            { parameterValue: 1, observables: { FreeA: 10 } },
+            { parameterValue: 5, observables: { FreeA: 50 } },
+          ],
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        mode: '1d',
+        observableNames: ['FreeA'],
+        oneD: {
+          parameterName: 'kf',
+          values: [
+            { parameterValue: 5, observables: { FreeA: 55 } },
+            { parameterValue: 1, observables: { FreeA: 15 } },
+          ],
+        },
+      } as never);
+
+    render(
+      <BifurcationTab
+        model={MODEL_A}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+
+    await waitFor(() => {
+      expect(scanSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('scatter-chart')).toBeTruthy();
+    });
+    expect(analyzeSpy.mock.calls[0][1]).toMatchObject({ parameterOverrides: { kr: 0.42 } });
+    expect(scanSpy.mock.calls[0][0]).toMatchObject({ parameterOverrides: { kr: 0.42 } });
+    expect(scanSpy.mock.calls[1][0]).toMatchObject({ parameterOverrides: { kr: 0.42 } });
+    // Uppercase HOPF / SADDLE_NODE / HYSTERESIS must NOT be mislabeled as transcritical
+    expect(screen.queryByText(/transcritical/i)).toBeNull();
+    expect(screen.getByText(/hopf/i)).toBeTruthy();
+    expect(screen.getByText(/saddle-node/i)).toBeTruthy();
+    expect(screen.getByText(/hysteresis/i)).toBeTruthy();
+  });
 });

@@ -238,12 +238,14 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       if (!Number.isInteger(nParticles) || nParticles < 10 || !Number.isInteger(nPopulations) || nPopulations < 1) {
         throw new Error('Choose at least 10 particles and one population, both whole numbers.');
       }
+      const parameterOverrides = bnglService.getParameterOverridesForSource?.(source);
       const { result: bng3Abc } = await bnglService.analyze<{
         numParticles: number;
         totalEvaluations: number;
         posteriorMean: number[];
       }>('abc_smc', {
         bnglSource: source,
+        ...(parameterOverrides ? { parameterOverrides } : {}),
         analysisOptions: {
           parameter_names: activePriors.map((p) => p.name),
           observable_names: sharedObsNames,

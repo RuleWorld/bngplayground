@@ -36,9 +36,20 @@ interface ContinuationPointUI {
 
 interface BifurcationPointUI {
   parameterValue: number;
-  type: 'saddle-node' | 'hopf' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork';
+  type: 'saddle-node' | 'hopf' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork' | 'hysteresis';
   frequency?: number;
   ruleContributions?: Array<{ ruleName: string; contribution: number; mechanism: string }>;
+}
+
+function normalizeBifurcationType(raw?: string): BifurcationPointUI['type'] {
+  const key = String(raw ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (key === 'hopf') return 'hopf';
+  if (key === 'hopf-supercritical') return 'hopf-supercritical';
+  if (key === 'hopf-subcritical') return 'hopf-subcritical';
+  if (key === 'saddle-node' || key === 'fold') return 'saddle-node';
+  if (key === 'pitchfork') return 'pitchfork';
+  if (key === 'hysteresis') return 'hysteresis';
+  return 'transcritical';
 }
 
 interface NullclinePointUI {
@@ -171,6 +182,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     try {
       const source = bnglText || getRegisteredModelSource(model);
       if (source && typeof Worker !== 'undefined' && typeof bnglService?.analyze === 'function') {
+        const parameterOverrides = bnglService.getParameterOverridesForSource?.(source);
+        const count = Math.max(2, Math.min(maxSteps, 60));
+        const forwardValues = Array.from({ length: count }, (_, i) =>
+          startValue + ((endValue - startValue) * i) / (count - 1),
+        );
         const [{ result: bif }, scanRes] = await Promise.all([
           bnglService.analyze<{
             parameterName: string;
@@ -182,6 +198,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             'bifurcation_stability',
             {
               bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
               analysisOptions: {
                 parameter_name: selectedParam,
                 param_min: startValue,
@@ -195,14 +212,10 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           bnglService.parameterScan(
             {
               bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
               parameters: [{
                 name: selectedParam,
-                values: (() => {
-                  const count = Math.max(2, Math.min(maxSteps, 60));
-                  return Array.from({ length: count }, (_, i) =>
-                    startValue + ((endValue - startValue) * i) / (count - 1),
-                  );
-                })(),
+                values: forwardValues,
               }],
               mode: 'one_phase',
               phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
@@ -221,25 +234,64 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           (selectedSpecies1 && scanRes.observableNames.includes(selectedSpecies1)
             ? selectedSpecies1
             : scanRes.observableNames[0]) || '';
+
+        const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
+          parameterValue: Number(b.paramValue ?? 0),
+          type: normalizeBifurcationType(b.type),
+          frequency: b.frequency,
+        }));
+
+        const hopfParams = bifurcations
+          .filter((b) => b.type === 'hopf' || b.type === 'hopf-supercritical' || b.type === 'hopf-subcritical')
+          .map((b) => b.parameterValue)
+          .sort((a, b) => a - b);
+        const isUnstableHopf = (paramVal: number): boolean => {
+          if (hopfParams.length === 1) {
+            return startValue < endValue ? paramVal > hopfParams[0] : paramVal < hopfParams[0];
+          }
+          if (hopfParams.length >= 2) {
+            return paramVal > hopfParams[0] && paramVal < hopfParams[hopfParams.length - 1];
+          }
+          return false;
+        };
+
         const oneDValues = scanRes.oneD?.values ?? [];
         const points: ContinuationPointUI[] = oneDValues.map((pt) => ({
           parameterValue: pt.parameterValue,
           steadyState: Number(pt.observables[targetObs] ?? 0),
-          stable: true,
+          stable: !isUnstableHopf(pt.parameterValue),
           branchId: 0,
         }));
-        const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
-          parameterValue: Number(b.paramValue ?? 0),
-          type:
-            b.type === 'hopf'
-              ? 'hopf'
-              : b.type === 'hopf-supercritical' || b.type === 'hopf-subcritical' || b.type === 'pitchfork'
-                ? b.type
-                : b.type === 'saddle_node' || b.type === 'saddle-node'
-                  ? 'saddle-node'
-                  : 'transcritical',
-          frequency: b.frequency,
-        }));
+
+        if (bif.hasBistability) {
+          const reverseScanRes = await bnglService.parameterScan(
+            {
+              bnglSource: source,
+              ...(parameterOverrides ? { parameterOverrides } : {}),
+              parameters: [{
+                name: selectedParam,
+                values: [...forwardValues].reverse(),
+              }],
+              mode: 'one_phase',
+              phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
+              resetState: false,
+              steadyState: true,
+            },
+            { signal: controller.signal, description: 'Bifurcation reverse hysteresis scan' },
+          );
+          if (controller.signal.aborted || runGenerationRef.current !== runId) {
+            return;
+          }
+          for (const pt of reverseScanRes.oneD?.values ?? []) {
+            points.push({
+              parameterValue: pt.parameterValue,
+              steadyState: Number(pt.observables[targetObs] ?? 0),
+              stable: !isUnstableHopf(pt.parameterValue),
+              branchId: 1,
+            });
+          }
+        }
+
         const foldCount = bifurcations.filter((b) => b.type === 'saddle-node' || b.type === 'transcritical').length;
         setContinuationResult({
           points,
@@ -486,6 +538,24 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             </h3>
             {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
           </div>
+          {continuationResult.bifurcations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2 shrink-0">
+              {continuationResult.bifurcations.map((bp, idx) => (
+                <button
+                  key={`${bp.type}-${bp.parameterValue}-${idx}`}
+                  type="button"
+                  onClick={() => setSelectedBifurcation(bp)}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                >
+                  <span>{bp.type}</span>
+                  <span className="font-mono">@ {formatValue(bp.parameterValue)}</span>
+                  {typeof bp.frequency === 'number' && bp.frequency > 0 && (
+                    <span className="font-mono opacity-80">(ω={formatValue(bp.frequency)})</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="w-full" style={{ height: 300 }}>
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 5, right: 20, bottom: 30, left: 20 }}>

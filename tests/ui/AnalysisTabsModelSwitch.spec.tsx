@@ -288,6 +288,7 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     const [kind, opts] = analyzeMock.mock.calls[0];
     expect(kind).toBe('abc_smc');
     expect(opts.bnglSource).toBe('model B');
+    expect(opts.parameterOverrides).toEqual({ fixed: 2 });
     expect(opts.analysisOptions.parameter_names).toEqual(['k0', 'zero0', 'neg0']);
     const lb = opts.analysisOptions.lower_bounds as number[];
     const ub = opts.analysisOptions.upper_bounds as number[];
