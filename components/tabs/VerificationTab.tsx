@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import type { BNGLModel, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -41,6 +41,7 @@ const OPERATORS: { value: ConstraintOperator; label: string }[] = [
 
 export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results, modelSource }) => {
     const [constraints, setConstraints] = useState<Constraint[]>([]);
+    const nextConstraintIdRef = useRef(1);
     const [manualVerifiedResults, setManualVerifiedResults] = useState<{
         resultsRef: SimulationResults | null | undefined;
         items: ConstraintResult[];
@@ -67,7 +68,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
     // Add a new constraint
     const addConstraint = useCallback(() => {
         const newConstraint: Constraint = {
-            id: `constraint_${Date.now()}`,
+            id: `constraint_${Date.now()}_${nextConstraintIdRef.current++}`,
             observable: observableNames[0] || '',
             operator: '<',
             value: '100',
@@ -84,7 +85,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
     }, []);
 
     // Update a constraint
-    const updateConstraint = useCallback((id: string, field: keyof Constraint, value: string | number) => {
+    const updateConstraint = useCallback((id: string, field: keyof Constraint, value: string | number | undefined) => {
         setConstraints(prev => prev.map(c =>
             c.id === id ? { ...c, [field]: value } : c
         ));
@@ -115,28 +116,80 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         const values = results.data.map(row => row[obsName]);
         const timeValues = results.data.map(row => row['time'] ?? row['Time'] ?? 0);
 
-        // Parse the constraint value
-        let targetValue: number;
-        if (constraint.value.startsWith('Initial(')) {
-            // Reference to initial value: Initial(X)
-            targetValue = values[0];
-        } else {
-            targetValue = parseFloat(constraint.value);
-            if (isNaN(targetValue)) {
-                return {
-                    constraintId: constraint.id,
-                    passed: false,
-                    message: `Invalid value: "${constraint.value}"`,
-                };
+        const initialOwnValue = values[0];
+        if (typeof initialOwnValue !== 'number' || !Number.isFinite(initialOwnValue)) {
+            return {
+                constraintId: constraint.id,
+                passed: false,
+                message: `Initial value for "${obsName}" is unavailable`,
+            };
+        }
+
+        // Parse the constraint target value (unused for 'constant' operator)
+        let targetValue = initialOwnValue;
+        if (constraint.operator !== 'constant') {
+            const trimmedValue = constraint.value.trim();
+            if (/^initial\(/i.test(trimmedValue)) {
+                const refMatch = trimmedValue.match(/^initial\(\s*([^)]+?)\s*\)$/i);
+                const refObs = refMatch?.[1]?.trim();
+                if (!refObs) {
+                    return {
+                        constraintId: constraint.id,
+                        passed: false,
+                        message: `Invalid initial reference: "${constraint.value}"`,
+                    };
+                }
+                if (!results.headers.includes(refObs)) {
+                    return {
+                        constraintId: constraint.id,
+                        passed: false,
+                        message: `Observable "${refObs}" referenced by ${trimmedValue} not found in results`,
+                    };
+                }
+                const refInitial = results.data[0]?.[refObs];
+                if (typeof refInitial !== 'number' || !Number.isFinite(refInitial)) {
+                    return {
+                        constraintId: constraint.id,
+                        passed: false,
+                        message: `Initial value for "${refObs}" is unavailable`,
+                    };
+                }
+                targetValue = refInitial;
+            } else {
+                targetValue = trimmedValue === '' ? NaN : Number(trimmedValue);
+                if (!Number.isFinite(targetValue)) {
+                    return {
+                        constraintId: constraint.id,
+                        passed: false,
+                        message: `Invalid value: "${constraint.value}"`,
+                    };
+                }
             }
         }
 
-        const tolerance = constraint.tolerance ?? 0.01;
+        const rawTolerance = constraint.tolerance;
+        const tolerance =
+            rawTolerance === undefined || Number.isNaN(rawTolerance) ? 0.01 : rawTolerance;
+        if (!Number.isFinite(tolerance) || tolerance < 0) {
+            return {
+                constraintId: constraint.id,
+                passed: false,
+                message: `Invalid tolerance: "${rawTolerance}" (must be non-negative)`,
+            };
+        }
 
         // Check constraint at each time point
         for (let i = 0; i < values.length; i++) {
             const currentValue = values[i];
             const timePoint = timeValues[i];
+            if (typeof currentValue !== 'number' || !Number.isFinite(currentValue)) {
+                return {
+                    constraintId: constraint.id,
+                    passed: false,
+                    failedAt: timePoint,
+                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} is non-finite`,
+                };
+            }
             let passes = false;
 
             switch (constraint.operator) {
@@ -157,21 +210,20 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                     break;
                 case 'constant': {
                     // For constant, compare to initial value with tolerance
-                    const initialValue = values[0];
-                    passes = Math.abs(currentValue - initialValue) <= tolerance * Math.max(1, Math.abs(initialValue));
+                    passes = Math.abs(currentValue - initialOwnValue) <= tolerance * Math.max(1, Math.abs(initialOwnValue));
                     break;
                 }
             }
 
             if (!passes) {
                 const expectedStr = constraint.operator === 'constant'
-                    ? `constant (initial = ${values[0].toFixed(4)})`
+                    ? `constant (initial = ${initialOwnValue.toFixed(4)})`
                     : `${constraint.operator} ${targetValue}`;
                 return {
                     constraintId: constraint.id,
                     passed: false,
                     failedAt: timePoint,
-                    message: `Failed at t=${timePoint.toFixed(4)}: ${constraint.observable} = ${currentValue.toFixed(4)}, expected ${expectedStr}`,
+                    message: `Failed at t=${Number(timePoint).toFixed(4)}: ${constraint.observable} = ${currentValue.toFixed(4)}, expected ${expectedStr}`,
                 };
             }
         }
@@ -342,8 +394,16 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                         <td className="p-2">
                                             <Input
                                                 type="number"
-                                                value={constraint.tolerance ?? 0.01}
-                                                onChange={(e) => updateConstraint(constraint.id, 'tolerance', parseFloat(e.target.value))}
+                                                value={constraint.tolerance ?? ''}
+                                                placeholder="0.01"
+                                                onChange={(e) => {
+                                                    const raw = e.target.value.trim();
+                                                    updateConstraint(
+                                                        constraint.id,
+                                                        'tolerance',
+                                                        raw === '' ? undefined : Number(raw),
+                                                    );
+                                                }}
                                                 step="0.001"
                                                 min="0"
                                                 className="w-20"

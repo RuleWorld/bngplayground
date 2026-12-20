@@ -371,6 +371,86 @@ describe('BNGL Linter', () => {
       const issues = findByCode(result.diagnostics, 'UNREACHABLE_RULE');
       expect(issues.length).toBe(0);
     });
+
+    it('should treat bidirectional rules as reachable via their reverse direction', () => {
+      const code = `
+        begin parameters
+          kf 0.1
+          kr 0.2
+        end parameters
+        begin molecule types
+          A()
+          B()
+          C()
+        end molecule types
+        begin seed species
+          B() 100
+        end seed species
+        begin reaction rules
+          R_rev: A() <-> B() kf, kr
+          R_down: A() -> C() kf
+        end reaction rules
+      `;
+      const model = parseBNGL(code);
+      const result = lintBNGL(model);
+      const issues = findByCode(result.diagnostics, 'UNREACHABLE_RULE');
+      expect(issues).toEqual([]);
+    });
+
+    it('should still flag bidirectional rules whose reverse rate is explicitly zero when only products are seeded', () => {
+      const code = `
+        begin parameters
+          kf 0.1
+        end parameters
+        begin molecule types
+          A()
+          B()
+        end molecule types
+        begin seed species
+          B() 100
+        end seed species
+        begin reaction rules
+          R_rev_zero: A() <-> B() kf, 0
+        end reaction rules
+      `;
+      const model = parseBNGL(code);
+      const result = lintBNGL(model);
+      const issues = findByCode(result.diagnostics, 'UNREACHABLE_RULE');
+      expect(issues).toHaveLength(1);
+      expect(issues[0].message).toContain('R_rev_zero');
+    });
+  });
+
+  describe('Multi-pattern Observables', () => {
+    it('should inspect all patterns in whitespace- and comma-separated observables', () => {
+      const code = `
+        begin molecule types
+          A(x~u~p)
+          B(y~0~1)
+        end molecule types
+        begin compartments
+          c1 3 1.0
+        end compartments
+        begin seed species
+          @c1:A(x~u) 10
+          @c1:B(y~0) 10
+        end seed species
+        begin observables
+          Molecules Both @c1:A(x~u) @missing_comp:B(badComp~badState)
+          Molecules CommaList A(x~u), GhostMol(z)
+        end observables
+        begin reaction rules
+          @c1:A(x~u) -> @c1:A(x~p) 0.1
+        end reaction rules
+      `;
+      const model = parseBNGL(code);
+      const result = lintBNGL(model);
+
+      expect(findByCode(result.diagnostics, 'UNDEFINED_COMPONENT').some((d) => d.message.includes("'badComp'"))).toBe(true);
+      expect(findByCode(result.diagnostics, 'UNDEFINED_MOLECULE_TYPE').some((d) => d.message.includes("'GhostMol'"))).toBe(true);
+      expect(findByCode(result.diagnostics, 'UNDEFINED_COMPARTMENT').some((d) => d.message.includes("'missing_comp'"))).toBe(true);
+      expect(findByCode(result.diagnostics, 'UNUSED_MOLECULE_TYPE')).toEqual([]);
+    });
   });
 
   describe('Options', () => {

@@ -76,3 +76,64 @@ describe('VerificationTab model-switch and results-clear hygiene', () => {
     expect(screen.getByText(/No constraints defined/i)).toBeTruthy();
   });
 });
+
+describe('VerificationTab constraint evaluation correctness', () => {
+  it('resolves Initial(X) against the referenced observable X rather than the row observable', () => {
+    render(<VerificationTab model={MODEL_A} results={RESULTS_A} />);
+
+    // Add constraint on PhosA (0 -> 80) <= Initial(FreeA) (= 100): must PASS
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Constraint/i }));
+    fireEvent.change(screen.getByLabelText(/Constraint observable/i), { target: { value: 'PhosA' } });
+    fireEvent.change(screen.getByLabelText(/Constraint operator/i), { target: { value: '<=' } });
+    fireEvent.change(screen.getByLabelText(/Constraint value/i), { target: { value: 'Initial(FreeA)' } });
+
+    expect(screen.getByText(/1 passed/i)).toBeTruthy();
+    expect(screen.getByText(/0 failed/i)).toBeTruthy();
+
+    // Unknown observable inside Initial(...) must fail with a clear diagnostic
+    fireEvent.change(screen.getByLabelText(/Constraint value/i), { target: { value: 'Initial(NoSuchObs)' } });
+    expect(screen.getByText(/1 failed/i)).toBeTruthy();
+    expect(screen.getByText(/Observable "NoSuchObs" referenced by Initial\(NoSuchObs\) not found/i)).toBeTruthy();
+  });
+
+  it('handles cleared tolerance input without turning tolerance into NaN and ignores value when operator is constant', () => {
+    const constantResults: SimulationResults = {
+      headers: ['time', 'FreeA', 'PhosA'],
+      data: [
+        { time: 0, FreeA: 100, PhosA: 0 },
+        { time: 10, FreeA: 100.2, PhosA: 0 },
+      ],
+    };
+    render(<VerificationTab model={MODEL_A} results={constantResults} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Constraint/i }));
+    // Enter invalid value text first, then switch operator to 'constant' (which disables Value input)
+    fireEvent.change(screen.getByLabelText(/Constraint value/i), { target: { value: 'not-a-number' } });
+    fireEvent.change(screen.getByLabelText(/Constraint operator/i), { target: { value: 'constant' } });
+    // Clear tolerance input: must fall back cleanly to default 0.01 (1% of 100 = 1.0 >= 0.2)
+    fireEvent.change(screen.getByLabelText(/Constraint tolerance/i), { target: { value: '' } });
+
+    expect(screen.getByText(/1 passed/i)).toBeTruthy();
+    expect(screen.getByText(/0 failed/i)).toBeTruthy();
+  });
+
+  it('rejects trailing garbage in numeric values and assigns unique IDs to rapid constraints', () => {
+    render(<VerificationTab model={MODEL_A} results={RESULTS_A} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Constraint/i }));
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Constraint/i }));
+
+    const valueInputs = screen.getAllByLabelText(/Constraint value/i);
+    expect(valueInputs).toHaveLength(2);
+
+    // Edit only the first constraint to invalid trailing garbage ("200abc")
+    fireEvent.change(valueInputs[0], { target: { value: '200abc' } });
+    expect((valueInputs[1] as HTMLInputElement).value).toBe('100');
+    expect(screen.getByText(/Invalid value: "200abc"/i)).toBeTruthy();
+
+    // Removing the first constraint must leave the second intact (proves unique IDs)
+    const removeButtons = screen.getAllByRole('button', { name: /Remove constraint/i });
+    fireEvent.click(removeButtons[0]);
+    expect(screen.getAllByLabelText(/Constraint value/i)).toHaveLength(1);
+  });
+});

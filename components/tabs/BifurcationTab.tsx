@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -36,7 +36,7 @@ interface ContinuationPointUI {
 
 interface BifurcationPointUI {
   parameterValue: number;
-  type: 'saddle-node' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork';
+  type: 'saddle-node' | 'hopf' | 'hopf-supercritical' | 'hopf-subcritical' | 'transcritical' | 'pitchfork';
   frequency?: number;
   ruleContributions?: Array<{ ruleName: string; contribution: number; mechanism: string }>;
 }
@@ -57,6 +57,7 @@ interface ContinuationResultUI {
   bifurcations: BifurcationPointUI[];
   branches: number;
   parameterName: string;
+  observableName: string;
 }
 
 interface NullclineResultUI {
@@ -71,10 +72,14 @@ interface NullclineResultUI {
 }
 
 export const BifurcationTab: React.FC<BifurcationTabProps> = ({
-  model, results: _results, onSimulate, onCancelSimulation, isSimulating: _isSimulating, bnglText,
+  model, results: _results, onSimulate: _onSimulate, onCancelSimulation: _onCancelSimulation, isSimulating: _isSimulating, bnglText,
 }) => {
-  const [selectedParam, setSelectedParam] = useState<string>('');
-  const [selectedSpecies1, setSelectedSpecies1] = useState<string>('');
+  const [selectedParam, setSelectedParam] = useState<string>(() =>
+    model ? Object.keys(model.parameters)[0] || '' : '',
+  );
+  const [selectedSpecies1, setSelectedSpecies1] = useState<string>(() =>
+    model ? model.observables?.[0]?.name || model.species?.[0]?.name || '' : '',
+  );
   const [selectedSpecies2, setSelectedSpecies2] = useState<string>('');
   const [startValue, setStartValue] = useState<number>(0.001);
   const [endValue, setEndValue] = useState<number>(10);
@@ -85,14 +90,20 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
   const [selectedBifurcation, setSelectedBifurcation] = useState<BifurcationPointUI | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
 
-  // Reset state when model changes to prevent stale selection/pollution and crashes
-  useEffect(() => {
+  // Reset UI state synchronously when model prop changes (React 19 render-phase adjustment)
+  if (prevModel !== model) {
+    setPrevModel(model);
+    setIsRunning(false);
     if (model) {
       const params = Object.keys(model.parameters);
+      const observablesList = model.observables || [];
       const speciesList = model.species || [];
       setSelectedParam(params[0] || '');
-      setSelectedSpecies1(speciesList[0]?.name || '');
+      setSelectedSpecies1(observablesList[0]?.name || speciesList[0]?.name || '');
       setSelectedSpecies2('');
     } else {
       setSelectedParam('');
@@ -104,10 +115,27 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     setSelectedBifurcation(null);
     setCompletedModelSource(null);
     setError(null);
+  }
+
+  // Abort any in-flight worker continuation when model changes or component unmounts
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
   }, [model]);
   const parameterOptions = useMemo(() => {
     if (!model) return [];
     return Object.keys(model.parameters).map(p => ({ value: p, label: `${p} = ${model.parameters[p]}` }));
+  }, [model]);
+
+  const observableOptions = useMemo(() => {
+    if (!model) return [];
+    if (model.observables && model.observables.length > 0) {
+      return model.observables.map(o => ({ value: o.name, label: o.name }));
+    }
+    return (model.species || []).map(s => ({ value: s.name, label: s.name }));
   }, [model]);
 
   const speciesOptions = useMemo(() => {
@@ -115,8 +143,25 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     return model.species.map(s => ({ value: s.name, label: s.name }));
   }, [model]);
 
+  const handleCancelContinuation = useCallback(() => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsRunning(false);
+  }, []);
+
   const handleRunContinuation = useCallback(async () => {
     if (!model || !selectedParam) return;
+    if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || startValue === endValue) {
+      setError('Start and end parameter values must be distinct finite numbers.');
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const runId = ++runGenerationRef.current;
+
     setIsRunning(true);
     setError(null);
     setContinuationResult(null);
@@ -133,33 +178,44 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             hasHopf: boolean;
             hasSaddleNode: boolean;
             bifurcations?: Array<{ type: string; branch?: string; paramValue: number; frequency?: number }>;
-          }>('bifurcation_stability', {
-            bnglSource: source,
-            analysisOptions: {
-              parameter_name: selectedParam,
-              param_min: startValue,
-              param_max: endValue,
-              num_steps: maxSteps,
-              bidirectional: true,
+          }>(
+            'bifurcation_stability',
+            {
+              bnglSource: source,
+              analysisOptions: {
+                parameter_name: selectedParam,
+                param_min: startValue,
+                param_max: endValue,
+                num_steps: maxSteps,
+                bidirectional: true,
+              },
             },
-          }),
-          bnglService.parameterScan({
-            bnglSource: source,
-            parameters: [{
-              name: selectedParam,
-              values: (() => {
-                const count = Math.max(2, Math.min(maxSteps, 60));
-                return Array.from({ length: count }, (_, i) =>
-                  startValue + ((endValue - startValue) * i) / (count - 1),
-                );
-              })(),
-            }],
-            mode: 'one_phase',
-            phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
-            resetState: false,
-            steadyState: true,
-          }),
+            { signal: controller.signal, description: 'Bifurcation stability analysis' },
+          ),
+          bnglService.parameterScan(
+            {
+              bnglSource: source,
+              parameters: [{
+                name: selectedParam,
+                values: (() => {
+                  const count = Math.max(2, Math.min(maxSteps, 60));
+                  return Array.from({ length: count }, (_, i) =>
+                    startValue + ((endValue - startValue) * i) / (count - 1),
+                  );
+                })(),
+              }],
+              mode: 'one_phase',
+              phaseOptions: { method: 'ode', t_end: 500, n_steps: 20 },
+              resetState: false,
+              steadyState: true,
+            },
+            { signal: controller.signal, description: 'Bifurcation continuation scan' },
+          ),
         ]);
+
+        if (controller.signal.aborted || runGenerationRef.current !== runId) {
+          return;
+        }
 
         const targetObs =
           (selectedSpecies1 && scanRes.observableNames.includes(selectedSpecies1)
@@ -174,7 +230,14 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
         }));
         const bifurcations: BifurcationPointUI[] = (bif.bifurcations ?? []).map((b) => ({
           parameterValue: Number(b.paramValue ?? 0),
-          type: (b.type === 'hopf' ? 'hopf' : b.type === 'saddle_node' || b.type === 'saddle-node' ? 'saddle-node' : 'transcritical') as BifurcationPointUI['type'],
+          type:
+            b.type === 'hopf'
+              ? 'hopf'
+              : b.type === 'hopf-supercritical' || b.type === 'hopf-subcritical' || b.type === 'pitchfork'
+                ? b.type
+                : b.type === 'saddle_node' || b.type === 'saddle-node'
+                  ? 'saddle-node'
+                  : 'transcritical',
           frequency: b.frequency,
         }));
         const foldCount = bifurcations.filter((b) => b.type === 'saddle-node' || b.type === 'transcritical').length;
@@ -183,6 +246,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           bifurcations,
           branches: bif.hasBistability ? Math.max(2, foldCount + 1) : foldCount + 1,
           parameterName: selectedParam,
+          observableName: targetObs,
         });
         setCompletedModelSource(bnglText || source);
         return;
@@ -190,11 +254,23 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
 
       throw new Error('Bifurcation analysis requires BNG3 WASM worker execution and original BNGL source.');
     } catch (err: any) {
+      if (
+        controller.signal.aborted ||
+        runGenerationRef.current !== runId ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setError(err.message || 'Continuation failed');
     } finally {
-      setIsRunning(false);
+      if (runGenerationRef.current === runId) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        setIsRunning(false);
+      }
     }
-  }, [bnglText, model, selectedParam, selectedSpecies1, selectedSpecies2, startValue, endValue, maxSteps]);
+  }, [bnglText, model, selectedParam, selectedSpecies1, startValue, endValue, maxSteps]);
 
   const stablePoints = useMemo(() =>
     continuationResult?.points.filter(p => p.stable) ?? [], [continuationResult]);
@@ -312,15 +388,15 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           </div>
           <div>
             <label htmlFor="bif-species-y" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">
-              Species (y-axis)
+              Observable (y-axis)
             </label>
             <Select
               id="bif-species-y"
               value={selectedSpecies1}
               onChange={(e) => setSelectedSpecies1(e.target.value)}
             >
-              <option value="">Select species...</option>
-              {speciesOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              <option value="">Select observable...</option>
+              {observableOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
           </div>
           <div>
@@ -384,7 +460,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
               {isRunning ? 'Running Continuation...' : 'Run Continuation'}
             </Button>
             {isRunning && (
-              <Button variant="danger" onClick={onCancelSimulation}>Cancel</Button>
+              <Button variant="danger" onClick={handleCancelContinuation}>Cancel</Button>
             )}
           </div>
         </div>
@@ -431,7 +507,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
                   axisLine={CHART_AXIS_LINE}
                   tickLine={CHART_TICK_LINE}
                   tick={CHART_TICK}
-                  label={{ value: selectedSpecies1 || 'Concentration', angle: -90, position: 'insideLeft', offset: 10, ...CHART_AXIS_LABEL_STYLE, style: { textAnchor: 'middle' } }}
+                  label={{ value: continuationResult.observableName || selectedSpecies1 || 'Concentration', angle: -90, position: 'insideLeft', offset: 10, ...CHART_AXIS_LABEL_STYLE, style: { textAnchor: 'middle' } }}
                   tickFormatter={(v: number) => formatValue(v)}
                 />
                 <Tooltip

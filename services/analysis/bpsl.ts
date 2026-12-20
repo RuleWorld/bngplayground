@@ -61,8 +61,9 @@ export function parseBPSL(text: string): BPSLConstraint[] {
   const constraints: BPSLConstraint[] = [];
 
   for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
+    const hashIdx = rawLine.indexOf('#');
+    const line = (hashIdx >= 0 ? rawLine.slice(0, hashIdx) : rawLine).trim();
+    if (!line) continue;
 
     const tokens = line.split(/\s+/);
     const type = tokens[0] as ConstraintType;
@@ -72,7 +73,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'monotone_decreasing':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           args: tokens.slice(2).map(Number),
           source: line,
         });
@@ -82,8 +83,8 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'peak_after':
         constraints.push({
           type,
-          observable: tokens[1],
-          args: [Number(tokens[2])],
+          observable: tokens[1] ?? '',
+          args: tokens.length > 2 ? [Number(tokens[2])] : [],
           source: line,
         });
         break;
@@ -91,8 +92,8 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'peak_between':
         constraints.push({
           type,
-          observable: tokens[1],
-          args: [Number(tokens[2]), Number(tokens[3])],
+          observable: tokens[1] ?? '',
+          args: tokens.slice(2, 4).map(Number),
           source: line,
         });
         break;
@@ -100,7 +101,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'peak_order':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           observable2: tokens[2],
           args: [],
           source: line,
@@ -110,7 +111,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'steady_state':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           args: tokens.slice(2).map(Number),
           source: line,
         });
@@ -119,7 +120,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'bounds':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           args: tokens.slice(2).map(Number),
           source: line,
         });
@@ -128,7 +129,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'ratio':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           observable2: tokens[2],
           args: tokens.slice(3).map(Number),
           source: line,
@@ -138,8 +139,8 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'oscillates':
         constraints.push({
           type,
-          observable: tokens[1],
-          args: [Number(tokens[2])],
+          observable: tokens[1] ?? '',
+          args: tokens.length > 2 ? [Number(tokens[2])] : [],
           source: line,
         });
         break;
@@ -147,7 +148,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'no_oscillation':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           args: [],
           source: line,
         });
@@ -156,8 +157,8 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'final_value':
         constraints.push({
           type,
-          observable: tokens[1],
-          args: [Number(tokens[2]), Number(tokens[3])],
+          observable: tokens[1] ?? '',
+          args: tokens.slice(2, 4).map(Number),
           source: line,
         });
         break;
@@ -165,7 +166,7 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'initial_increase':
         constraints.push({
           type,
-          observable: tokens[1],
+          observable: tokens[1] ?? '',
           args: [],
           source: line,
         });
@@ -174,8 +175,8 @@ export function parseBPSL(text: string): BPSLConstraint[] {
       case 'overshoot':
         constraints.push({
           type,
-          observable: tokens[1],
-          args: [Number(tokens[2])],
+          observable: tokens[1] ?? '',
+          args: tokens.length > 2 ? [Number(tokens[2])] : [],
           source: line,
         });
         break;
@@ -210,11 +211,24 @@ export function evaluateBPSL(
   return { totalPenalty, details };
 }
 
+function invalidConstraint(c: BPSLConstraint, reason: string): BPSLConstraintResult {
+  return {
+    constraint: c,
+    penalty: 100,
+    satisfied: false,
+    message: `Invalid ${c.type} constraint: ${reason}`,
+  };
+}
+
 function evaluateOne(
   c: BPSLConstraint,
   time: number[],
   observables: Map<string, number[]>,
 ): BPSLConstraintResult {
+  if (!c.observable) {
+    return invalidConstraint(c, 'missing observable name');
+  }
+
   const vals = observables.get(c.observable);
   if (!vals) {
     return {
@@ -225,17 +239,33 @@ function evaluateOne(
     };
   }
 
-  const n = time.length;
+  const n = Math.min(time.length, vals.length);
+  if (n === 0) {
+    return {
+      constraint: c,
+      penalty: 100,
+      satisfied: false,
+      message: 'No trajectory data points available',
+    };
+  }
+
+  const hasInvalidArg = c.args.some((arg) => !Number.isFinite(arg));
+  if (hasInvalidArg) {
+    return invalidConstraint(c, 'non-numeric or non-finite argument');
+  }
 
   switch (c.type) {
     case 'monotone_increasing':
     case 'monotone_decreasing': {
       const t0 = c.args[0] ?? time[0];
       const t1 = c.args[1] ?? time[n - 1];
+      if (t0 > t1) {
+        return invalidConstraint(c, `start time (${t0}) exceeds end time (${t1})`);
+      }
       const isIncreasing = c.type === 'monotone_increasing';
       let penalty = 0;
       for (let i = 1; i < n; i++) {
-        if (time[i] < t0 || time[i - 1] > t1) continue;
+        if (time[i - 1] < t0 || time[i] > t1) continue;
         const diff = vals[i] - vals[i - 1];
         if (isIncreasing && diff < 0) penalty += diff * diff;
         if (!isIncreasing && diff > 0) penalty += diff * diff;
@@ -254,7 +284,14 @@ function evaluateOne(
     case 'peak_before':
     case 'peak_after':
     case 'peak_between': {
-      const peakIdx = findPeakIndex(vals);
+      const requiredArgs = c.type === 'peak_between' ? 2 : 1;
+      if (c.args.length < requiredArgs) {
+        return invalidConstraint(c, `expected ${requiredArgs} numeric argument(s)`);
+      }
+      if (c.type === 'peak_between' && c.args[0] > c.args[1]) {
+        return invalidConstraint(c, `lower bound (${c.args[0]}) exceeds upper bound (${c.args[1]})`);
+      }
+      const peakIdx = findPeakIndex(vals, n);
       if (peakIdx < 0) {
         return { constraint: c, penalty: 50, satisfied: false, message: 'No peak found' };
       }
@@ -304,7 +341,10 @@ function evaluateOne(
     }
 
     case 'peak_order': {
-      const vals2 = observables.get(c.observable2!);
+      if (!c.observable2) {
+        return invalidConstraint(c, 'missing second observable name');
+      }
+      const vals2 = observables.get(c.observable2);
       if (!vals2) {
         return {
           constraint: c,
@@ -313,8 +353,12 @@ function evaluateOne(
           message: `Observable "${c.observable2}" not found`,
         };
       }
-      const peak1 = findPeakIndex(vals);
-      const peak2 = findPeakIndex(vals2);
+      const n2 = Math.min(n, vals2.length);
+      if (n2 === 0) {
+        return { constraint: c, penalty: 100, satisfied: false, message: 'No trajectory data points available' };
+      }
+      const peak1 = findPeakIndex(vals, n2);
+      const peak2 = findPeakIndex(vals2, n2);
       if (peak1 < 0 || peak2 < 0) {
         return { constraint: c, penalty: 50, satisfied: false, message: 'Cannot find peaks for ordering' };
       }
@@ -334,10 +378,13 @@ function evaluateOne(
 
     case 'steady_state': {
       const tol = c.args[0] ?? 0.01;
+      if (tol < 0) {
+        return invalidConstraint(c, `tolerance (${tol}) must be non-negative`);
+      }
       const tStart = c.args[1] ?? time[Math.floor(n * 0.8)];
       let penalty = 0;
       for (let i = 1; i < n; i++) {
-        if (time[i] < tStart) continue;
+        if (time[i - 1] < tStart) continue;
         const dt = time[i] - time[i - 1];
         if (dt <= 0) continue;
         const deriv = Math.abs((vals[i] - vals[i - 1]) / dt);
@@ -355,10 +402,19 @@ function evaluateOne(
     }
 
     case 'bounds': {
+      if (c.args.length < 2) {
+        return invalidConstraint(c, 'expected min and max bounds');
+      }
       const vmin = c.args[0];
       const vmax = c.args[1];
+      if (vmin > vmax) {
+        return invalidConstraint(c, `lower bound (${vmin}) exceeds upper bound (${vmax})`);
+      }
       const t0 = c.args[2] ?? time[0];
       const t1 = c.args[3] ?? time[n - 1];
+      if (t0 > t1) {
+        return invalidConstraint(c, `start time (${t0}) exceeds end time (${t1})`);
+      }
       let penalty = 0;
       for (let i = 0; i < n; i++) {
         if (time[i] < t0 || time[i] > t1) continue;
@@ -377,7 +433,13 @@ function evaluateOne(
     }
 
     case 'ratio': {
-      const vals2 = observables.get(c.observable2!);
+      if (!c.observable2) {
+        return invalidConstraint(c, 'missing second observable name');
+      }
+      if (c.args.length < 2) {
+        return invalidConstraint(c, 'expected min and max ratio bounds');
+      }
+      const vals2 = observables.get(c.observable2);
       if (!vals2) {
         return {
           constraint: c,
@@ -386,20 +448,28 @@ function evaluateOne(
           message: `Observable "${c.observable2}" not found`,
         };
       }
-      const [minR, maxR] = c.args;
-      const atTime = c.args[2];
-      let penalty = 0;
-
-      if (atTime !== undefined) {
-        const idx = closestIndex(time, atTime);
-        const ratio = vals2[idx] !== 0 ? vals[idx] / vals2[idx] : 1e6;
-        if (ratio < minR) penalty = (minR - ratio) ** 2;
-        if (ratio > maxR) penalty = (ratio - maxR) ** 2;
-      } else {
-        const ratio = vals2[n - 1] !== 0 ? vals[n - 1] / vals2[n - 1] : 1e6;
-        if (ratio < minR) penalty = (minR - ratio) ** 2;
-        if (ratio > maxR) penalty = (ratio - maxR) ** 2;
+      const n2 = Math.min(n, vals2.length);
+      if (n2 === 0) {
+        return { constraint: c, penalty: 100, satisfied: false, message: 'No trajectory data points available' };
       }
+      const [minR, maxR] = c.args;
+      if (minR > maxR) {
+        return invalidConstraint(c, `lower bound (${minR}) exceeds upper bound (${maxR})`);
+      }
+      const atTime = c.args[2];
+      const idx = atTime !== undefined ? closestIndex(time, atTime, n2) : n2 - 1;
+      if (vals2[idx] === 0) {
+        return {
+          constraint: c,
+          penalty: 100,
+          satisfied: false,
+          message: `Ratio undefined: denominator "${c.observable2}" is 0 at t=${time[idx].toPrecision(4)}`,
+        };
+      }
+      const ratio = vals[idx] / vals2[idx];
+      let penalty = 0;
+      if (ratio < minR) penalty = (minR - ratio) ** 2;
+      if (ratio > maxR) penalty = (ratio - maxR) ** 2;
       return {
         constraint: c,
         penalty,
@@ -413,7 +483,10 @@ function evaluateOne(
 
     case 'oscillates': {
       const minPeaks = c.args[0] ?? 2;
-      const nPeaks = countPeaks(vals);
+      if (minPeaks < 1) {
+        return invalidConstraint(c, `minimum peaks (${minPeaks}) must be at least 1`);
+      }
+      const nPeaks = countPeaks(vals, n);
       const penalty = nPeaks < minPeaks ? (minPeaks - nPeaks) * 10 : 0;
       return {
         constraint: c,
@@ -424,7 +497,7 @@ function evaluateOne(
     }
 
     case 'no_oscillation': {
-      const nPeaks = countPeaks(vals);
+      const nPeaks = countPeaks(vals, n);
       const penalty = nPeaks > 1 ? (nPeaks - 1) * 10 : 0;
       return {
         constraint: c,
@@ -435,7 +508,13 @@ function evaluateOne(
     }
 
     case 'final_value': {
+      if (c.args.length < 2) {
+        return invalidConstraint(c, 'expected min and max final value bounds');
+      }
       const [vmin, vmax] = c.args;
+      if (vmin > vmax) {
+        return invalidConstraint(c, `lower bound (${vmin}) exceeds upper bound (${vmax})`);
+      }
       const finalVal = vals[n - 1];
       let penalty = 0;
       if (finalVal < vmin) penalty = (vmin - finalVal) ** 2;
@@ -466,12 +545,18 @@ function evaluateOne(
 
     case 'overshoot': {
       const ssFraction = c.args[0] ?? 1.2;
+      if (ssFraction <= 0) {
+        return invalidConstraint(c, `overshoot ratio (${ssFraction}) must be positive`);
+      }
       const ssStart = Math.floor(n * 0.9);
       let ssSum = 0;
       for (let i = ssStart; i < n; i++) ssSum += vals[i];
       const ssAvg = ssSum / (n - ssStart);
 
-      const peakVal = Math.max(...vals);
+      let peakVal = -Infinity;
+      for (let i = 0; i < n; i++) {
+        if (vals[i] > peakVal) peakVal = vals[i];
+      }
       const hasOvershoot = ssAvg > 0 ? peakVal / ssAvg > ssFraction : peakVal > 0;
       const penalty = hasOvershoot ? 0 : 10;
       return {
@@ -492,29 +577,32 @@ function evaluateOne(
 // --- Helpers ----------------------------------------------------------------
 
 /** Find the index of the global maximum (the "peak"). */
-function findPeakIndex(vals: number[]): number {
-  if (vals.length === 0) return -1;
+function findPeakIndex(vals: number[], len = vals.length): number {
+  const n = Math.min(len, vals.length);
+  if (n === 0) return -1;
   let bestIdx = 0;
-  for (let i = 1; i < vals.length; i++) {
+  for (let i = 1; i < n; i++) {
     if (vals[i] > vals[bestIdx]) bestIdx = i;
   }
   return bestIdx;
 }
 
 /** Count local maxima (peaks) in a time series. */
-function countPeaks(vals: number[]): number {
+function countPeaks(vals: number[], len = vals.length): number {
+  const n = Math.min(len, vals.length);
   let count = 0;
-  for (let i = 1; i < vals.length - 1; i++) {
+  for (let i = 1; i < n - 1; i++) {
     if (vals[i] > vals[i - 1] && vals[i] > vals[i + 1]) count++;
   }
   return count;
 }
 
 /** Find the index of the time point closest to the target. */
-function closestIndex(time: number[], target: number): number {
+function closestIndex(time: number[], target: number, len = time.length): number {
+  const n = Math.min(len, time.length);
   let best = 0;
   let bestDist = Math.abs(time[0] - target);
-  for (let i = 1; i < time.length; i++) {
+  for (let i = 1; i < n; i++) {
     const d = Math.abs(time[i] - target);
     if (d < bestDist) {
       best = i;
