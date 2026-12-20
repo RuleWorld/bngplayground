@@ -80,3 +80,47 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.8s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-CF6xYfgk.js` `671.90 kB` / `204.65 kB` gzip)
 - `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-20
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-20` targeting `main` (`4f5727cf`)
+- **Deduplication**: No non-Dependabot PRs open (`#1186`–`#1189` only touch `package.json`/`package-lock.json`), unblocking previously deferred accessibility and bundle-split work in `App.tsx`, `components/EditorPanel.tsx`, `components/VisualizationPanel.tsx`, `components/ResultsChart.tsx`, `components/SimulationControls.tsx`, and `components/tabs/VersionHistoryTab.tsx`.
+
+### Bundle & Cold-Load Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`origin/main`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Main entry chunk `index-*.js` (raw, Vite build) | 682.34 kB | 519.50 kB | **-162.84 kB (-23.9%)** |
+| Main entry chunk `index-*.js` (gzip, Vite build) | 207.98 kB | 157.42 kB | **-50.56 kB (-24.3%)** |
+| Initial app JS loaded before interactive | 981.9 kB | 819.0 kB | **-162.8 kB (-16.6%)** |
+| Cold-load `DOMContentLoaded` (5-round median) | 22.0 ms | 19.4 ms | **-2.6 ms (-11.8%)** |
+| Cold-load interactive (`Run simulation` visible, median) | 60.4 ms | 55.6 ms | **-4.8 ms (-7.9%)** |
+
+#### Changes
+1. **Decouple BNG3 manifest, `pako` share codec, and lazy-load modals/export handlers (`App.tsx`, `components/EditorPanel.tsx`, `components/ShareButton.tsx`, `components/ShareModal.tsx`)**:
+   - Read `bng3_commit`/`abi_version` in `App.tsx` directly from `src/config/bng3-wasm-manifest.json`, removing `services/bng3Loader.ts` (`64.0 kB` source) and `services/bng3/HostContract.ts` (`22.2 kB` source) from the main-thread entry bundle.
+   - Dynamically import `src/utils/shareUrl.ts` only when `window.location.hash` contains `model=`, and split `ShareButton`'s modal into lazy-loaded `components/ShareModal.tsx`, moving `shareUrl` + `pako` (`44.44 kB` raw / `13.92 kB` gzip) out of `index-*.js`.
+   - Lazy-load closed-by-default panels and modals (`FileNavigator`, `AboutModal`, `SimulationModal`, `ExampleGalleryModal`, `BioModelsImportModal`) and dynamically import async SBML/NET/SED-ML/OMEX export & import helpers on click.
+2. **Lazy-load influence graph, BNGL pattern validation, and on-demand chart export (`components/ResultsExportDialog.tsx`, `components/ResultsExportDialogBody.tsx`, `components/ResultsChart.tsx`, `components/ExpressionInputPanel.tsx`, `components/VisualizationPanel.tsx`)**:
+   - Split `ResultsExportDialog` into a thin button shell plus lazy `ResultsExportDialogBody` supporting an async `getDescriptor` callback; updated `ResultsChart` to build filtered export rows and dynamically import `services/resultsExport.ts` + `FigureExporter.ts` only when the user clicks Export, eliminating per-render `Object.fromEntries` row cloning across chart renders/zooms/toggles.
+   - Dynamically import `buildRuleOverlays`/`computeInfluenceGraph` in `VisualizationPanel` only when viewing Network -> Influence, and `validatePattern` in `ExpressionInputPanel` only when adding a BNGL pattern, removing the `SpeciesGraph`/`SpeciesGraphParser` stack from `index-*.js`.
+
+### Playwright UX, Layout & Accessibility Audit (`1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across 21 scanned views/modals/dropdowns) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| `[critical] aria-required-children` | 21 (every view) | **0** | Scoped `role="tablist"` strictly around `<TabButton role="tab">` elements in `components/VisualizationPanel.tsx`, keeping the Analysis dropdown sibling outside `role="tablist"` inside `<nav aria-label="Visualization views">`. |
+| `[serious] label-content-name-mismatch` | 21 (every view) | **0** | Aligned Hide editor button `aria-label="Hide editor panel"` with visible text `⟨ Hide` in `components/EditorPanel.tsx` (WCAG 2.5.3). |
+| `[moderate] region` | 2 (Analysis menu) | **0** | Added `role="region" aria-label="Dropdown menu"` wrapper around the portaled menu in `components/ui/Dropdown.tsx`. |
+| `[serious] color-contrast` | up to 12/view | **0** | Raised WCAG AA contrast across active tabs & Analysis headers (`components/VisualizationPanel.tsx`), Ready/Warn/Error/model badges (`components/EditorPanel.tsx`), All/Search toggles (`components/ResultsChart.tsx`), method selector & Reset button (`components/SimulationControls.tsx`), URL/Recents headers & empty states (`components/workspace/FileNavigator.tsx`, plus `htmlFor="workspace-open-url"`), `(HEAD)`/timestamps/hints (`components/tabs/VersionHistoryTab.tsx`, also removed cascading `setState` in `useEffect`), and observable code chips (`components/ExpressionInputPanel.tsx`). |
+| Page errors / horizontal overflow / clipped controls | 0 / 0 px / 0 | **0 / 0 px / 0** | All 21 scanned views across `1440x900` and `1280x720` reported `CLEAN` (0 axe violations). |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+- `npm run test:fast`: PASS (`105/105` files, `986/986` tests, including `15/15` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `3.0s`)
+- `npm run build:quick && npm run build:verify`: PASS (`index-POz5lI6g.js` `519.50 kB` / `157.42 kB` gzip)
+- `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
