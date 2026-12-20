@@ -180,7 +180,7 @@ export const RuleCartoon = React.memo<RuleCartoonProps>(({
   };
 
   return (
-    <button type="button" className={containerClasses} onClick={handleSelect} aria-label={`Select rule ${displayName}`}>
+    <button type="button" className={containerClasses} onClick={handleSelect} aria-pressed={isSelected} title={`Select rule ${displayName}`}>
       <div className="mb-3 flex items-center justify-between gap-4">
         <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{displayName}</span>
       </div>

@@ -179,4 +179,47 @@ describe('result export serialization', () => {
     expect(observables.split('\n')[0]).toBe('time,A');
     expect(observables.split('\n')).toHaveLength(3);
   });
+
+  it('exports all staged protocol suffixes with matching GDAT filenames and manifest metadata', async () => {
+    const stagedResults: SimulationResults = {
+      headers: ['time', 'R_bound'],
+      data: [
+        { time: 0, R_bound: 0 },
+        { time: 5, R_bound: 10 },
+      ],
+      dataBySuffix: {
+        p1_5: [{ time: 0, R_bound: 0 }, { time: 5, R_bound: 10 }],
+        p2_5: [{ time: 0, R_bound: 10 }, { time: 5, R_bound: 2 }],
+        p3_5: [{ time: 0, R_bound: 2 }, { time: 5, R_bound: 8 }],
+      },
+    };
+    const descriptor = createSimulationResultsExportDescriptor({
+      results: stagedResults,
+      modelSource: 'begin model\nend model\n',
+      simulationOptions: { method: 'default', t_end: 5, n_steps: 50 },
+    });
+    const fullSelections = descriptor.fullResult!.artifacts.map((artifact) => ({
+      artifact,
+      format: artifact.defaultFormat,
+    }));
+    const full = await buildResultExport(descriptor, 'full', fullSelections);
+    const root = full.filename.replace(/\.zip$/, '');
+
+    expect(await readZipEntry(full.blob, `${root}/data/observables_p1_5.gdat`)).toContain('5\t10');
+    expect(await readZipEntry(full.blob, `${root}/data/observables_p2_5.gdat`)).toContain('5\t2');
+    expect(await readZipEntry(full.blob, `${root}/data/observables_p3_5.gdat`)).toContain('5\t8');
+
+    const manifest = JSON.parse(await readZipEntry(full.blob, `${root}/manifest.json`)) as {
+      artifacts: Array<{ path: string }>;
+      settings: { stages?: Array<{ suffix: string; tEnd: number }> };
+    };
+    expect(manifest.artifacts.map((a) => a.path)).toEqual(
+      expect.arrayContaining([
+        'data/observables_p1_5.gdat',
+        'data/observables_p2_5.gdat',
+        'data/observables_p3_5.gdat',
+      ]),
+    );
+    expect(manifest.settings.stages?.map((s) => s.suffix)).toEqual(['p1_5', 'p2_5', 'p3_5']);
+  });
 });

@@ -19,7 +19,7 @@
  * @throws {Error} If `p` is less than or equal to 0, or greater than or equal to 1.
  */
 export function normInv(p: number): number {
-  if (p <= 0 || p >= 1) throw new Error('p must be in (0,1)');
+  if (!(p > 0 && p < 1)) throw new Error('p must be in (0,1)');
 
   const a1 = -39.6968302866538;
   const a2 = 220.946098424521;
@@ -76,8 +76,8 @@ export function normInv(p: number): number {
  *
  * For 1 degree of freedom (df = 1), it uses the exact relationship with the
  * inverse standard normal distribution: chi2(1) = Z^2, where Z ~ N(0, 1).
- * For degrees of freedom greater than 1, it computes the Wilson-Hilferty
- * approximation.
+ * For df = 2 it uses the exponential quantile. For higher df it uses the Wilson-Hilferty
+ * approximation with a lower-tail series fallback.
  *
  * This is a pure mathematical function. It does not access any browser-specific APIs
  * and must remain browser-API-free.
@@ -88,19 +88,43 @@ export function normInv(p: number): number {
  * @throws {Error} If `p` is outside the (0, 1) range, or if `df` is less than 1.
  */
 export function chi2Quantile(p: number, df = 1): number {
-  if (p <= 0 || p >= 1) throw new Error('p must be in (0,1)');
-  if (df < 1) throw new Error('df must be >= 1');
+  if (!(p > 0 && p < 1)) throw new Error('p must be in (0,1)');
+  if (!Number.isInteger(df) || df < 1) throw new Error('df must be a positive integer');
 
   if (df === 1) {
-    const z = normInv((p + 1) / 2);
+    // Invert the smaller tail to avoid rounding (1 + p) / 2 to 1.
+    if (p < 1e-8) return (Math.PI / 2) * p * p;
+    const z = normInv((1 - p) / 2);
     return z * z;
   }
+
+  if (df === 2) return -2 * Math.log1p(-p);
 
   // Wilson-Hilferty approximation for general df
   const v = 2 / (9 * df);
   const z = normInv(p);
   const cube = 1 - v + z * Math.sqrt(v);
-  return df * cube * cube * cube;
+  if (cube > 0.25) return df * cube * cube * cube;
+
+  // The cube-root approximation can turn negative in the lower tail.
+  // Invert the positive series for P(df / 2, x / 2) there.
+  const a = df / 2;
+  let logGamma = df % 2 ? Math.log(Math.sqrt(Math.PI)) : 0;
+  for (let j = a; j > 0; j--) logGamma += Math.log(j);
+  let lo = 0;
+  let hi = Math.exp((Math.log(p) + logGamma) / a) * 2;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    let term = 1;
+    let sum = 1;
+    for (let k = 1; term > sum * Number.EPSILON; k++) {
+      term *= mid / (a + k);
+      sum += term;
+    }
+    if (a * Math.log(mid) - mid - logGamma + Math.log(sum) < Math.log(p)) lo = mid;
+    else hi = mid;
+  }
+  return lo + hi;
 }
 
 /**
@@ -114,22 +138,27 @@ export function chi2Quantile(p: number, df = 1): number {
  * and must remain browser-API-free.
  *
  * @param A - A real symmetric matrix represented as a 2D array of size N x N.
- * @param maxIter - The maximum number of rotation iterations to perform (defaults to 100).
- * @param tol - The tolerance threshold below which off-diagonal elements are considered zero (defaults to 1e-12).
+ * @param maxIter - The maximum number of rotation iterations to perform (defaults to at least 100).
+ * @param tol - The relative tolerance threshold below which off-diagonal elements are considered zero (defaults to 1e-12).
  * @returns An object containing:
  *   - `eigenvalues`: An array of length N containing the computed eigenvalues.
  *   - `eigenvectors`: A 2D array of size N x N where each column represents an eigenvector.
  */
 export function jacobiEigenDecomposition(
   A: number[][],
-  maxIter = 100,
+  maxIter = Math.max(100, 10 * A.length ** 2),
   tol = 1e-12,
 ): { eigenvalues: number[]; eigenvectors: number[][] } {
   const n = A.length;
   const V: number[][] = Array.from({ length: n }, (_, i) =>
     Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)),
   );
-  const a = A.map((row) => row.slice());
+  let scale = 0;
+  for (const row of A) {
+    if (row.length !== n || !row.every(Number.isFinite)) throw new Error('Expected a finite square matrix');
+    for (const x of row) scale = Math.max(scale, Math.abs(x));
+  }
+  const a = A.map(row => row.map(x => x / (scale || 1)));
 
   const maxOffdiag = (): { max: number; p: number; q: number } => {
     let max = 0;
@@ -150,7 +179,7 @@ export function jacobiEigenDecomposition(
 
   for (let iter = 0; iter < maxIter; iter++) {
     const { max, p, q } = maxOffdiag();
-    if (max < tol) break;
+    if (max <= tol) break;
 
     const app = a[p][p];
     const aqq = a[q][q];
@@ -183,7 +212,8 @@ export function jacobiEigenDecomposition(
     }
   }
 
-  const eigenvalues = a.map((row, i) => row[i]);
+  if (maxOffdiag().max > tol) throw new Error('Jacobi eigensolver did not converge');
+  const eigenvalues = a.map((row, i) => row[i] * scale);
   return { eigenvalues, eigenvectors: V };
 }
 

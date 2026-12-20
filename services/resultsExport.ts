@@ -477,7 +477,12 @@ function getSimulationSlices(results: SimulationResults): SimulationSlice[] {
 }
 
 function suffixFilename(suffix: string): string {
-  return suffix === '__default__' ? '' : `_${sanitizeFilenamePart(suffix)}`;
+  if (suffix === '__default__') return '';
+  const safe = suffix
+    .trim()
+    .replace(/[^a-z0-9_-]+/gi, '_')
+    .replace(/^_+|_+$/g, '');
+  return safe ? `_${safe}` : '';
 }
 
 function speciesRowsWithTime(
@@ -682,6 +687,15 @@ export function createSimulationResultsExportDescriptor(
     });
   }
 
+  const multiStageSummary = slices.length > 1
+    ? slices.map((slice) => ({
+        suffix: slice.suffix,
+        rows: slice.data.length,
+        tStart: slice.data[0]?.time ?? null,
+        tEnd: slice.data[slice.data.length - 1]?.time ?? null,
+      }))
+    : undefined;
+
   return {
     analysisType,
     filenamePrefix: input.filenamePrefix ?? 'simulation-results',
@@ -693,7 +707,10 @@ export function createSimulationResultsExportDescriptor(
       description: 'Export every completed trajectory and retained scientific analysis, independent of chart filters.',
       artifacts,
     },
-    settings: input.simulationOptions ? { simulation: input.simulationOptions as unknown as Record<string, unknown> } : {},
+    settings: {
+      ...(input.simulationOptions ? { simulation: input.simulationOptions as unknown as Record<string, unknown> } : {}),
+      ...(multiStageSummary ? { stages: multiStageSummary } : {}),
+    },
   };
 }
 

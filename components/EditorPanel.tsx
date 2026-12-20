@@ -1,16 +1,17 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { UploadIcon } from './icons/UploadIcon';
 import { XIcon } from './icons/XIcon';
 import { SimulationControls } from './SimulationControls';
-import { ExampleGalleryModal } from './ExampleGalleryModal';
 
 import { ParameterPanel } from './ParameterPanel';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
-import { BioModelsImportModal } from './BioModelsImportModal';
+
+const ExampleGalleryModal = lazy(() => import('./ExampleGalleryModal').then((m) => ({ default: m.ExampleGalleryModal })));
+const BioModelsImportModal = lazy(() => import('./BioModelsImportModal').then((m) => ({ default: m.BioModelsImportModal })));
 
 // Minimal BNGL tidy helper (inlined to avoid module resolution issues)
 function formatBNGLMini(code: string): string {
@@ -67,7 +68,7 @@ function formatBNGLMini(code: string): string {
 import MonacoEditor from './MonacoEditor';
 import { EditorTabBar } from './workspace/EditorTabBar';
 import { ConflictBanner } from './workspace/ConflictBanner';
-import type { OpenTab } from '../services/workspace/types';
+import type { OpenTab, SavedSimulationControls } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 
@@ -97,12 +98,14 @@ interface EditorPanelProps {
   onExportSBML?: () => void;
   onExportSedML?: () => void;
   onExportOMEX?: () => void;
+  onSimulationMethodChange?: (method: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf') => void;
   onExportBNGL?: () => void;
   onExportNET?: () => void;
   onExportODE?: () => void;
   lastResized?: number;
   isCollapsed?: boolean;
   onExpand?: () => void;
+  onCollapse?: () => void;
   onRunQuick?: () => void;
   // Workspace IDE integration
   workspaceTabs?: OpenTab[];
@@ -115,6 +118,10 @@ interface EditorPanelProps {
   onUnlockReadOnlyTab?: (tabId: string) => void;
   onResolveConflictKeepMine?: (tabId: string) => void;
   onResolveConflictReloadFromDisk?: (tabId: string) => void;
+  savedSimulationControls?: SavedSimulationControls | null;
+  simulationControlsScopeKey?: string;
+  onSimulationControlsChange?: (controls: SavedSimulationControls | null) => void;
+  hasProjectControlPersistence?: boolean;
 }
 
 export const EditorPanel: React.FC<EditorPanelProps> = ({
@@ -138,12 +145,14 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   onExportSBML,
   onExportSedML,
   onExportOMEX,
+  onSimulationMethodChange,
   onExportBNGL,
   onExportNET,
   onExportODE,
   lastResized,
   isCollapsed,
   onExpand,
+  onCollapse,
   onRunQuick,
   workspaceTabs,
   activeWorkspaceTab,
@@ -155,6 +164,10 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   onUnlockReadOnlyTab,
   onResolveConflictKeepMine,
   onResolveConflictReloadFromDisk,
+  savedSimulationControls,
+  simulationControlsScopeKey,
+  onSimulationControlsChange,
+  hasProjectControlPersistence,
 }) => {
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   // removed first-time-open example gallery state
@@ -297,25 +310,36 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
             <span className="shrink-0">BNGL Editor</span>
             <div className="flex flex-wrap items-center gap-1.5">
               {modelExists && validationWarnings.length === 0 && (
-                <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-0.5 rounded-full border border-emerald-100 dark:border-emerald-800/30">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-0.5 rounded-full border border-emerald-100 dark:border-emerald-800/30">
                   Ready
                 </span>
               )}
               {validationWarnings.length > 0 && (
                 <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border ${validationWarnings.some(w => w.severity === 'error')
-                  ? 'text-rose-600 bg-rose-50 border-rose-100 dark:text-rose-400 dark:bg-rose-900/20 dark:border-rose-800/30'
-                  : 'text-amber-600 bg-amber-50 border-amber-100 dark:text-amber-400 dark:bg-amber-900/20 dark:border-amber-800/30'
+                  ? 'text-rose-700 bg-rose-50 border-rose-100 dark:text-rose-400 dark:bg-rose-900/20 dark:border-rose-800/30'
+                  : 'text-amber-800 bg-amber-50 border-amber-100 dark:text-amber-400 dark:bg-amber-900/20 dark:border-amber-800/30'
                   }`}>
                   {validationWarnings.some(w => w.severity === 'error') ? 'Error' : `${validationWarnings.length} Warn`}
                 </span>
               )}
               {loadedModelName && !activeWorkspaceTab && (
-                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 truncate max-w-[120px]" title={loadedModelName}>
+                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 truncate max-w-[120px]" title={loadedModelName}>
                   {loadedModelName}
                 </span>
               )}
             </div>
           </h2>
+          {onCollapse && (
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="Hide editor to give more room to visualizations"
+              aria-label="Hide editor panel"
+              className="rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
+            >
+              ⟨ Hide
+            </button>
+          )}
         </div>
 
         {/* Compact intro banner */}
@@ -468,6 +492,11 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               isSimulating={isSimulating}
               modelExists={modelExists}
               model={model}
+              onMethodChange={onSimulationMethodChange}
+              savedControls={savedSimulationControls}
+              controlsScopeKey={simulationControlsScopeKey}
+              onControlsChange={onSimulationControlsChange}
+              hasProjectPersistence={hasProjectControlPersistence}
             />
           </div>
         </div>
@@ -492,20 +521,28 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           )}
         </div>
       </div>
-      <ExampleGalleryModal
-        isOpen={isGalleryOpen}
-        onClose={() => setIsGalleryOpen(false)}
-        onSelect={handleLoadExample}
-        onImportSBML={onImportSBML}
-      />
-      <BioModelsImportModal
-        isOpen={isBioModelsOpen}
-        onClose={() => setIsBioModelsOpen(false)}
-        onImportSBML={(file) => {
-          if (onImportSBML) onImportSBML(file);
-          else console.warn('Header requested BioModels import but no onImportSBML handler supplied');
-        }}
-      />
+      {isGalleryOpen && (
+        <Suspense fallback={null}>
+          <ExampleGalleryModal
+            isOpen={isGalleryOpen}
+            onClose={() => setIsGalleryOpen(false)}
+            onSelect={handleLoadExample}
+            onImportSBML={onImportSBML}
+          />
+        </Suspense>
+      )}
+      {isBioModelsOpen && (
+        <Suspense fallback={null}>
+          <BioModelsImportModal
+            isOpen={isBioModelsOpen}
+            onClose={() => setIsBioModelsOpen(false)}
+            onImportSBML={(file) => {
+              if (onImportSBML) onImportSBML(file);
+              else console.warn('Header requested BioModels import but no onImportSBML handler supplied');
+            }}
+          />
+        </Suspense>
+      )}
     </Card>
   );
 };

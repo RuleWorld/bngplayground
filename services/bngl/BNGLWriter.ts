@@ -12,6 +12,7 @@ import type { BNGLModel } from '../../types';
 export interface BNGLWriterOptions {
   includeComments?: boolean;
   includeActions?: boolean;
+  includeReactions?: boolean;
   overwriteAction?: boolean;
   generatedBy?: string;
 }
@@ -26,6 +27,7 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
   const {
     includeComments = true,
     includeActions = false,
+    includeReactions = false,
     overwriteAction = true,
     generatedBy = 'BioNetGen Web Simulator'
   } = options;
@@ -158,19 +160,15 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
         line += `, ${rule.reverseRate}`;
       }
 
-      // Modifiers
+      // Modifiers (space-separated keywords per BioNetGen RxnRule.pm)
       const modifiers: string[] = [];
+      if (rule.totalRate) modifiers.push('TotalRate');
       if (rule.deleteMolecules) modifiers.push('DeleteMolecules');
       if (rule.moveConnected) modifiers.push('MoveConnected');
       if (rule.matchOnce) modifiers.push('MatchOnce');
-      // `exclude_intramolecular` must be emitted ONLY when the rule explicitly disallows
-      // intramolecular reactions. The field is optional, so `!rule.allowsIntramolecular` is true for
-      // the common case where it is simply unset (undefined) — which would wrongly append the
-      // modifier to nearly every rule and silently change its semantics on export.
-      if (rule.allowsIntramolecular === false) modifiers.push('exclude_intramolecular');
 
       if (modifiers.length > 0) {
-        line += ` ${modifiers.join(', ')}`;
+        line += ` ${modifiers.join(' ')}`;
       }
 
       // Constraints
@@ -214,8 +212,9 @@ export function writeBNGL(model: BNGLModel, options: BNGLWriterOptions = {}): st
     output += 'end population types\n\n';
   }
 
-  // Reactions block (generated reactions from network generation)
-  if (model.reactions && model.reactions.length > 0) {
+  // Reactions block is a .net-file construct (numeric species indices) and is
+  // rejected inside .bngl models by BNG2.pl, so omit it unless explicitly opted in.
+  if (includeReactions && model.reactions && model.reactions.length > 0) {
     output += 'begin reactions\n';
     for (const rxn of model.reactions) {
       let line = '  ';

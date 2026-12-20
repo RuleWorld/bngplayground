@@ -1,33 +1,36 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { Suspense, lazy, useState, useCallback, useRef, useEffect } from 'react';
 import { EditorPanel } from './components/EditorPanel';
 import { DesignerPanel } from './components/DesignerPanel';
 import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
-import { exportToSBMLWithBng3 } from './services/exportSBML';
 import { StatusMessage } from './components/ui/StatusMessage';
-import { AboutModal } from './components/AboutModal';
 import { bnglService } from './services/bnglService';
 import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
-import { getPinnedBng3Manifest } from './services/bng3Loader';
-import { exportToNetWithBng3 } from './services/exportNet';
-import { exportToSedMLWithBng3 } from './services/exportSedML';
-import { exportToOMEXWithBng3 } from './services/exportOMEX';
+import pinnedBng3Manifest from './src/config/bng3-wasm-manifest.json';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
 import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type CatalogExample } from './services/modelCatalog';
 
-import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
+import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
-import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
-import { importSbmlFile } from './src/utils/sbmlImport';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 import { useWorkspace } from './src/hooks/useWorkspace';
-import { FileNavigator } from './components/workspace/FileNavigator';
 import { isBnglFile } from './services/workspace/types';
+
+const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
+const SimulationModal = lazy(() => import('./components/SimulationModal'));
+const FileNavigator = lazy(() => import('./components/workspace/FileNavigator').then((m) => ({ default: m.FileNavigator })));
+
+const hasSharedModelHash = () => typeof window !== 'undefined' && window.location.hash.includes('model=');
+const clearSharedModelHash = () => {
+  if (hasSharedModelHash()) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+};
 
 const normalizeCode = (value: string) => value.replace(/\r\n/g, '\n').trim();
 const SBML_IMPORT_TIMEOUT_MS = 45_000;
@@ -112,6 +115,7 @@ function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [isModalSimulating, setIsModalSimulating] = useState(false);
   const [currentMethod, setCurrentMethod] = useState<'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim'>('ode');
+  const [selectedSimMethod, setSelectedSimMethod] = useState<'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf'>('default');
   const [generationProgress, setGenerationProgress] = useState<string>('');
   const [progressStats, setProgressStats] = useState<{ species: number; reactions: number; iteration: number }>({ species: 0, reactions: 0, iteration: 0 });
   const [simulationProgress, setSimulationProgress] = useState<number | undefined>(0);
@@ -183,6 +187,8 @@ function App() {
   // Store designer text separately so switching modes doesn't lose content
   const [designerText, setDesignerText] = useState<string>('');
   const [designerModelName, setDesignerModelName] = useState<string | null>(null);
+  const codeModelIdentityRef = useRef<{ name: string | null; id: string | null }>({ name: null, id: null });
+  const designerCommittedCodeRef = useRef<boolean>(false);
 
   const parseAbortRef = useRef<AbortController | null>(null);
   const simulateAbortRef = useRef<AbortController | null>(null);
@@ -216,15 +222,24 @@ function App() {
   const handleDesignerModelNameChange = useCallback((name: string | null) => {
     setDesignerModelName(name);
     setLoadedModelName(name);
+    if (designerCommittedCodeRef.current) {
+      codeModelIdentityRef.current = { name, id: null };
+    }
   }, []);
 
   const handleViewModeChange = useCallback((mode: 'code' | 'design') => {
+    if (mode === viewMode) return;
     setViewMode(mode);
     if (mode === 'design') {
+      codeModelIdentityRef.current = { name: loadedModelName, id: loadedModelId };
+      designerCommittedCodeRef.current = false;
       setLoadedModelId(null);
       setLoadedModelName(designerModelName);
+    } else {
+      setLoadedModelName(codeModelIdentityRef.current.name);
+      setLoadedModelId(codeModelIdentityRef.current.id);
     }
-  }, [designerModelName]);
+  }, [designerModelName, loadedModelId, loadedModelName, viewMode]);
 
   const handleMouseUp = useCallback(() => {
     isResizingRef.current = false;
@@ -297,6 +312,20 @@ function App() {
     // prefer the override if it's a string, otherwise use latest state value.
     // this handles cases where it's used as an onClick handler (receiving an event).
     const source = (typeof codeOverride === 'string') ? codeOverride : codeRef.current;
+    if (!source.trim()) {
+      setModel(null);
+      setValidationWarnings([]);
+      setEditorMarkers([]);
+      lastParsedCodeRef.current = '';
+      setStatus({
+        type: 'warning',
+        message: 'Editor is empty. Enter a BNGL model or click Models to load an example.',
+      });
+      if (parseAbortRef.current === controller) {
+        parseAbortRef.current = null;
+      }
+      return null;
+    }
     try {
       const parsedModel = await bnglService.parse(source, {
         signal: controller.signal,
@@ -335,9 +364,10 @@ function App() {
         return null;
       }
       setModel(null);
-      setValidationWarnings([]);
-      setEditorMarkers([]);
       const message = error instanceof Error ? error.message : 'An unknown error occurred.';
+      const { markers: parseMarkers, warnings: parseWarnings } = extractParseErrorDiagnostics(message, source);
+      setValidationWarnings(parseWarnings);
+      setEditorMarkers(parseMarkers);
       setStatus({ type: 'error', message: `Parsing failed: ${message}` });
       return null;
     } finally {
@@ -357,13 +387,17 @@ function App() {
     // Auto-parse on run when no parsed model exists or editor code has changed.
     if (!modelOverride) {
       const currentCode = normalizeCode(codeRef.current);
+      if (!currentCode) {
+        setStatus({
+          type: 'warning',
+          message: 'Editor is empty. Enter a BNGL model or click Models to load an example.',
+        });
+        return;
+      }
+
       const needsParse = !targetModel || currentCode !== lastParsedCodeRef.current;
 
       if (needsParse) {
-        if (!currentCode) {
-          setStatus({ type: 'warning', message: 'Please enter a model before simulating.' });
-          return;
-        }
         const parsedModel = await handleParse(codeRef.current);
         if (!parsedModel) return;
         targetModel = parsedModel;
@@ -374,30 +408,9 @@ function App() {
       setStatus({ type: 'warning', message: 'Please parse a model before simulating.' });
       return;
     }
-    // Estimate complexity and warn user for large models
-    const estimateComplexity = (m: BNGLModel): number => {
-      const ruleCount = m.reactionRules?.length ?? 0;
-      const seedCount = m.species?.length ?? 0;
-      const molTypeCount = m.moleculeTypes?.length ?? 0;
-      // Heuristic: seeds × rules^1.5 × molTypes
-      return seedCount * Math.pow(Math.max(1, ruleCount), 1.5) * Math.max(1, molTypeCount);
-    };
-
     // Resolve effective method first (e.g. handle 'default' -> 'nf' if model has simulate_nf)
     const effectiveMethod = resolveAutoMethod(targetModel, options.method);
 
-    const complexity = estimateComplexity(targetModel);
-    if (complexity > 150 && effectiveMethod !== 'nf') {
-      const proceed = window.confirm(
-        `⚠️ Large Model Detected\n\n` +
-        `Complexity score: ${Math.round(complexity)}\n` +
-        `• ${targetModel.reactionRules?.length ?? 0} rules\n` +
-        `• ${targetModel.species.length} seed species\n` +
-        `• ${targetModel.moleculeTypes.length} molecule types\n\n` +
-        `Network generation may take 30-60 seconds. Continue?`
-      );
-      if (!proceed) return;
-    }
     if (simulateAbortRef.current) {
       simulateAbortRef.current.abort('Simulation replaced.');
     }
@@ -950,7 +963,10 @@ function App() {
         if (cancelled) return;
         setDefaultCatalogModelId(catalog.defaultModelId);
 
-        const shared = getSharedModelFromUrl();
+        const shared = hasSharedModelHash()
+          ? (await import('./src/utils/shareUrl')).getSharedModelFromUrl()
+          : null;
+        if (cancelled) return;
         if (shared?.code) {
           setCode(shared.code);
           codeRef.current = shared.code;
@@ -1035,14 +1051,14 @@ function App() {
   // Auto-run simulation on first visit for immediate value demonstration
   useEffect(() => {
     const hasVisited = localStorage.getItem('bng-has-visited');
-    const urlModel = getSharedModelFromUrl();
+    const hasUrlModel = hasSharedModelHash();
     const params = new URLSearchParams(window.location.search);
     const isBatchMode = params.has('batch');
     const requestedModel = params.get('model');
 
     if (
       !hasVisited &&
-      !urlModel &&
+      !hasUrlModel &&
       !requestedModel &&
       !isBatchMode &&
       defaultCatalogModelId &&
@@ -1116,7 +1132,7 @@ function App() {
       workspace.manager.updateTabContent(activeTab.id, newCode);
     }
 
-    clearModelFromUrl();
+    clearSharedModelHash();
     setCode(newCode);
     codeRef.current = newCode;
     setModel(null);
@@ -1140,6 +1156,7 @@ function App() {
   };
 
   const handleImportSBML = async (file: File) => {
+    const { importSbmlFile } = await import('./src/utils/sbmlImport');
     await importSbmlFile(file, {
       atomize: (sbmlXml, opts) => bnglService.atomize(sbmlXml, opts),
       onCodeLoaded: (bngl) => handleCodeChange(bngl),
@@ -1169,6 +1186,7 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SBML...' });
     try {
+      const { exportToSBMLWithBng3 } = await import('./services/exportSBML');
       const xml = await exportToSBMLWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([xml], { type: 'application/xml' });
       const url = URL.createObjectURL(blob);
@@ -1191,6 +1209,7 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating NET file...' });
     try {
+      const { exportToNetWithBng3 } = await import('./services/exportNet');
       const netString = await exportToNetWithBng3(code, preparedParameterOverridesRef.current);
       const blob = new Blob([netString], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
@@ -1240,13 +1259,16 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating SED-ML...' });
     try {
+      const { exportToSedMLWithBng3, normalizeSedMLMethod } = await import('./services/exportSedML');
+      const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
+      const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const xml = await exportToSedMLWithBng3(
         code,
         {
           modelName: loadedModelName || 'model',
-          t_end: simOptions?.t_end || 100,
-          n_steps: simOptions?.n_steps || 100,
-          method: (simOptions?.method as string) || 'ode',
+          t_end: simOptions?.t_end ?? modelDefaults.t_end ?? 100,
+          n_steps: simOptions?.n_steps ?? modelDefaults.n_steps ?? 100,
+          method: exportMethod,
         },
         preparedParameterOverridesRef.current,
       );
@@ -1259,7 +1281,8 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'SED-ML export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export SED-ML.' });
+      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
+      setStatus({ type: 'error', message: `Failed to export SED-ML.${detail}` });
       console.warn('SED-ML export failed', e);
     }
   };
@@ -1271,14 +1294,20 @@ function App() {
     }
     setStatus({ type: 'info', message: 'Generating OMEX archive...' });
     try {
+      const [{ normalizeSedMLMethod }, { exportToOMEXWithBng3 }] = await Promise.all([
+        import('./services/exportSedML'),
+        import('./services/exportOMEX'),
+      ]);
+      const exportMethod = normalizeSedMLMethod(selectedSimMethod, model);
+      const modelDefaults = getSimulationOptionsFromParsedModel(model, selectedSimMethod);
       const data = await exportToOMEXWithBng3(
         code,
         {
           modelName: loadedModelName || 'model',
           simulationOptions: {
-            t_end: simOptions?.t_end || 100,
-            n_steps: simOptions?.n_steps || 100,
-            method: (simOptions?.method as string) || 'ode',
+            t_end: simOptions?.t_end ?? modelDefaults.t_end ?? 100,
+            n_steps: simOptions?.n_steps ?? modelDefaults.n_steps ?? 100,
+            method: exportMethod,
           },
         },
         preparedParameterOverridesRef.current,
@@ -1293,7 +1322,8 @@ function App() {
       URL.revokeObjectURL(url);
       setStatus({ type: 'success', message: 'OMEX export generated.' });
     } catch (e) {
-      setStatus({ type: 'error', message: 'Failed to export OMEX.' });
+      const detail = e instanceof Error && e.message ? ` ${e.message}` : '';
+      setStatus({ type: 'error', message: `Failed to export OMEX.${detail}` });
       console.warn('OMEX export failed', e);
     }
   };
@@ -1304,7 +1334,7 @@ function App() {
       return;
     }
     try {
-      const manifest = getPinnedBng3Manifest();
+      const manifest = pinnedBng3Manifest;
       const bnglHeader = `# BNG3 commit: ${manifest.bng3_commit} (abi_version=${manifest.abi_version})\n`;
       const content = code.includes('BNG3 commit:') ? code : `${bnglHeader}${code}`;
       const blob = new Blob([content], { type: 'text/plain' });
@@ -1346,7 +1376,7 @@ function App() {
 
 
       <main role="main" aria-label="Main content" className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
-        <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-4' : 'container mx-auto p-4 sm:p-6 lg:p-8'} flex min-h-full flex-col gap-6`}>
+        <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-3' : 'w-full max-w-[1920px] mx-auto px-3 sm:px-5 py-4'} flex min-h-full flex-col gap-6`}>
           <div aria-live="polite" role="status" className="fixed bottom-5 right-5 z-50 w-full max-w-sm pointer-events-none">
             {status && (
               <div className="pointer-events-auto shadow-lg">
@@ -1365,6 +1395,7 @@ function App() {
                   maxHeight: PANEL_MAX_HEIGHT,
                 }}
               >
+              <Suspense fallback={null}>
                 <FileNavigator
                   snapshot={workspace.snapshot}
                   capabilities={workspace.capabilities}
@@ -1396,6 +1427,7 @@ function App() {
                   onOpenFromUrl={handleOpenFromUrl}
                   onUpdateSettings={(partial) => workspace.manager.updateSettings(partial)}
                 />
+              </Suspense>
               </div>
             )}
 
@@ -1419,6 +1451,7 @@ function App() {
                       lastResized={lastResized}
                       isCollapsed={splitPosition <= 5}
                       onExpand={() => setSplitPosition(35)}
+                      onCollapse={() => setSplitPosition(5)}
                       onRunQuick={handleQuickRun}
                       editorResetKey={editorResetKey}
                       code={code}
@@ -1439,6 +1472,7 @@ function App() {
                       onExportSBML={handleExportSBML}
                       onExportSedML={handleExportSedML}
                       onExportOMEX={handleExportOMEX}
+                      onSimulationMethodChange={setSelectedSimMethod}
                       onExportBNGL={handleExportBNGL}
                        onExportNET={handleExportNET}
                        onExportODE={handleExportODE}
@@ -1466,6 +1500,24 @@ function App() {
                        onResolveConflictReloadFromDisk={(tabId) => {
                          void workspace.manager.resolveConflictReloadFromDisk(tabId);
                        }}
+                       savedSimulationControls={
+                         workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path
+                           ? (workspace.snapshot.simulationControlsByPath[workspace.activeTab.path] ?? null)
+                           : null
+                       }
+                       simulationControlsScopeKey={
+                         workspace.activeTab
+                           ? `${workspace.snapshot.workspace?.id ?? 'scratch'}:${workspace.activeTab.id}`
+                           : `standalone:${loadedModelId ?? loadedModelName ?? 'default'}`
+                       }
+                       onSimulationControlsChange={(controls) => {
+                         if (workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path) {
+                           workspace.manager.setFileSimulationControls(workspace.activeTab.path, controls);
+                         }
+                       }}
+                       hasProjectControlPersistence={Boolean(
+                         workspace.snapshot.workspace && workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path
+                       )}
                     />
                   </ErrorBoundary>
                 ) : (
@@ -1477,7 +1529,11 @@ function App() {
                       onTextChange={setDesignerText}
                       modelName={designerModelName}
                       onModelNameChange={handleDesignerModelNameChange}
-                      onCodeChange={handleEditorCodeChange}
+                      onCodeChange={(generatedCode: string) => {
+                        designerCommittedCodeRef.current = true;
+                        codeModelIdentityRef.current = { name: designerModelName, id: null };
+                        handleEditorCodeChange(generatedCode);
+                      }}
                       onParse={handleParse}
                       onSimulate={(modelOverride) => {
                         const opts = modelOverride 
@@ -1501,8 +1557,9 @@ function App() {
               tabIndex={0}
               aria-label="Resize editor panel"
               onMouseDown={handleMouseDown}
+              onDoubleClick={() => setSplitPosition(50)}
               className="flex-shrink-0 w-2 group cursor-col-resize hidden lg:flex items-center justify-center relative touch-none hover:bg-teal-500/20 transition-colors"
-              title="Drag to resize panels"
+              title="Drag to resize panels (double-click to reset 50/50)"
             >
               <div className="w-0.5 h-16 bg-slate-300 dark:bg-slate-600 rounded-full group-hover:bg-teal-500 transition-colors" />
               {/* Invisible touch target extension */}
@@ -1538,6 +1595,8 @@ function App() {
                   modelName={loadedModelName}
                   onRequestPreparedNetwork={loadPreparedNetwork}
                   onRequestSpeciesData={loadSpeciesTrajectory}
+                  isExpanded={splitPosition <= 5}
+                  onToggleExpand={() => setSplitPosition((prev) => (prev <= 5 ? 50 : 5))}
                   onRestoreVersion={(restoredCode) => {
                     setCode(restoredCode);
                     codeRef.current = restoredCode;
@@ -1569,23 +1628,31 @@ function App() {
             </div>
           </div>
           </div>
-          <SimulationModal
-            isGenerating={isModalSimulating}
-            progressMessage={generationProgress}
-            onCancel={handleCancelSimulation}
-            speciesCount={progressStats.species}
-            reactionCount={progressStats.reactions}
-            iteration={progressStats.iteration}
-            simulationProgress={simulationProgress}
-            simTime={simulationTime}
-            simTimeLabel={simulationTimeLabel}
-            phase={currentMethod === 'nf' ? 'simulating' : 'generating'}
-            hideNetworkStats={currentMethod === 'nf'}
-            model={model}
-          />
+          {isModalSimulating && (
+            <Suspense fallback={null}>
+              <SimulationModal
+                isGenerating={isModalSimulating}
+                progressMessage={generationProgress}
+                onCancel={handleCancelSimulation}
+                speciesCount={progressStats.species}
+                reactionCount={progressStats.reactions}
+                iteration={progressStats.iteration}
+                simulationProgress={simulationProgress}
+                simTime={simulationTime}
+                simTimeLabel={simulationTimeLabel}
+                phase={currentMethod === 'nf' ? 'simulating' : 'generating'}
+                hideNetworkStats={currentMethod === 'nf'}
+                model={model}
+              />
+            </Suspense>
+          )}
         </div>
       </main>
-      <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} focus={aboutFocus} />
+      {isAboutModalOpen && (
+        <Suspense fallback={null}>
+          <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} focus={aboutFocus} />
+        </Suspense>
+      )}
     </div>
   );
 }

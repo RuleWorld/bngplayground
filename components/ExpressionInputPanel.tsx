@@ -3,7 +3,6 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { evaluateExpressionText } from '../services/bngl/expressionEval';
-import { validatePattern } from '../services/bngl/core/SpeciesGraphParser';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 
 export interface CustomExpression {
@@ -96,12 +95,16 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
     setShowSuggestions(false);
   };
 
-  const addExpression = useCallback(() => {
+  const addExpression = useCallback(async () => {
     const input = newExpr.trim();
     if (!input) {
       setError('Provide an expression.');
       return;
     }
+
+    const validatePatternFn = mode === 'bngl'
+      ? (await import('../services/bngl/core/SpeciesGraphParser')).validatePattern
+      : null;
 
     // Split input by newlines to support bulk add
     const lines = input.split('\n').filter(line => line.trim());
@@ -144,7 +147,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           continue;
         }
       } else {
-        const validationError = validatePattern(expression);
+        const validationError = validatePatternFn?.(expression);
         if (validationError) {
           lastError = `Invalid BNGL pattern "${expression}": ${validationError}`;
           continue;
@@ -245,14 +248,14 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
               <>
                 Compute from observables: {' '}
                 {observableNames.slice(0, 3).map((n, i) => (
-                  <code key={n} className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded text-xs">
+                  <code key={n} className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1 rounded text-xs">
                     {n}{i < 2 && observableNames.length > i + 1 ? ', ' : ''}
                   </code>
                 ))}
                 {observableNames.length > 3 && '...'}
               </>
             ) : (
-              <>Define a BNGL observable pattern like <code className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">A(b!+)</code> or <code className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 px-1 rounded">A.B</code></>
+              <>Define a BNGL observable pattern like <code className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1 rounded">A(b!+)</code> or <code className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1 rounded">A.B</code></>
             )}
           </p>
 
@@ -288,7 +291,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
                       className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-700 flex items-center justify-between border-b border-slate-50 dark:border-slate-700 last:border-0"
                     >
                       <span className="font-mono truncate mr-2">{s.name}</span>
-                      <span className="text-[10px] uppercase text-slate-400 font-bold shrink-0">{s.type}</span>
+                      <span className="text-[10px] uppercase text-slate-600 dark:text-slate-300 font-bold shrink-0">{s.type}</span>
                     </button>
                   ))}
                 </div>
@@ -298,7 +301,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           </div>
 
           {error && (
-            <div className="text-xs text-red-500">{error}</div>
+            <div className="text-xs text-red-700 dark:text-red-400">{error}</div>
           )}
 
           {expressions.length > 0 && (
@@ -311,13 +314,13 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
                 >
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: expr.color }} />
                   <span className="font-medium">{expr.name}</span>
-                  <span className="text-slate-500 dark:text-slate-400">
+                  <span className="text-slate-600 dark:text-slate-300">
                     {expr.type === 'bngl' && '📦 '}
                     = {expr.expression}
                   </span>
                   <button
                     onClick={() => removeExpression(expr.id)}
-                    className="ml-1 text-slate-400 hover:text-red-500"
+                    className="ml-1 text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400"
                     aria-label={`Remove expression ${expr.name}`}
                   >
                     ×

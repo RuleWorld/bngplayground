@@ -1,5 +1,16 @@
 import { BNGLModel } from '../../types';
-import { extractMoleculeNames } from './patternTokens';
+import { extractMoleculeNames as extractMoleculeNamesRaw } from './patternTokens';
+
+const DEGRADATION_SINKS = new Set(['0', 'null', 'Trash', '∅']);
+
+function extractMoleculeNames(pattern: string): string[] {
+    return extractMoleculeNamesRaw(pattern).filter((name) => !DEGRADATION_SINKS.has(name));
+}
+
+function isExplicitZeroRate(rate?: string): boolean {
+    if (!rate) return false;
+    return /^0+(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(rate.trim());
+}
 
 function buildInitialMoleculeSet(model: BNGLModel): Set<string> {
     const molecules = new Set<string>();
@@ -20,33 +31,51 @@ function buildInitialMoleculeSet(model: BNGLModel): Set<string> {
  */
 export function findUnreachableRules(model: BNGLModel): string[] {
     const knownMolecules = buildInitialMoleculeSet(model);
-    const reachable = new Set<string>();
+    const reachableIndices = new Set<number>();
     const reactionRules = model.reactionRules ?? [];
 
     const ruleDescriptors = reactionRules.map((rule, index) => {
         const reactants = rule.reactants.flatMap(extractMoleculeNames);
         const products = rule.products.flatMap(extractMoleculeNames);
-        const label = rule.name ?? `Rule ${index + 1}`;
-        const id = rule.name ?? `rule_${index + 1}`;
-        return { id, label, reactants, products };
+        const label = rule.name || `Rule ${index + 1}`;
+        const canFireReverse = Boolean(rule.isBidirectional) && !isExplicitZeroRate(rule.reverseRate);
+        return { index, label, reactants, products, canFireReverse };
     });
 
     let progress = true;
     while (progress) {
         progress = false;
         ruleDescriptors.forEach((descriptor) => {
-            if (reachable.has(descriptor.id)) {
-                return;
-            }
-            if (descriptor.reactants.length === 0 || descriptor.reactants.every((name) => knownMolecules.has(name))) {
+            const forwardReady =
+                descriptor.reactants.length === 0 ||
+                descriptor.reactants.every((name) => knownMolecules.has(name));
+
+            if (forwardReady) {
+                const sizeBefore = knownMolecules.size;
                 descriptor.products.forEach((name) => knownMolecules.add(name));
-                reachable.add(descriptor.id);
-                progress = true;
+                if (!reachableIndices.has(descriptor.index) || knownMolecules.size > sizeBefore) {
+                    reachableIndices.add(descriptor.index);
+                    progress = true;
+                }
+            }
+
+            if (descriptor.canFireReverse) {
+                const reverseReady =
+                    descriptor.products.length === 0 ||
+                    descriptor.products.every((name) => knownMolecules.has(name));
+                if (reverseReady) {
+                    const sizeBefore = knownMolecules.size;
+                    descriptor.reactants.forEach((name) => knownMolecules.add(name));
+                    if (!reachableIndices.has(descriptor.index) || knownMolecules.size > sizeBefore) {
+                        reachableIndices.add(descriptor.index);
+                        progress = true;
+                    }
+                }
             }
         });
     }
 
     return ruleDescriptors
-        .filter((descriptor) => !reachable.has(descriptor.id))
+        .filter((descriptor) => !reachableIndices.has(descriptor.index))
         .map((descriptor) => descriptor.label);
 }

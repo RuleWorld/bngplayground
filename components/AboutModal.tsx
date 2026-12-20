@@ -48,8 +48,8 @@ A(b,Y~U) + B(a) <-> A(b!1,Y~U).B(a!1)  kf, kr`}
                 <p>
                     The playground includes interactive examples, model editing, deterministic and stochastic simulation, network and rule visualizations, parameter analysis, and export tools. It is designed for learning and exploratory work; results depend on the model and selected methods.
                 </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-4">
-                    <em>This is an educational tool. For production modeling, use the official <a href="https://bionetgen.org" target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline" aria-label="Visit BioNetGen website">BioNetGen software</a>.</em>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-4">
+                    <em>This is an educational tool. For production modeling, use the official <a href="https://bionetgen.org" target="_blank" rel="noopener noreferrer" className="text-teal-700 dark:text-teal-400 hover:underline" aria-label="BioNetGen software (opens in new tab)">BioNetGen software</a>.</em>
                 </p>
             </div>
         </Modal>

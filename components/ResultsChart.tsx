@@ -7,7 +7,6 @@ import type { ChartZoomDomain } from './charts/ResultsLineChart';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
-import { createSimulationResultsExportDescriptor } from '../services/resultsExport';
 import { getRegisteredModelSource } from '../services/modelSourceRegistry';
 
 const ResultsLineChart = React.lazy(() => import('./charts/ResultsLineChart'));
@@ -28,7 +27,31 @@ const MERGED_PHASE_SUFFIX = '__merged_phases__';
 
 function isLikelyMultiPhaseSuffixRun(results: SimulationResults | null, model: BNGLModel | null): boolean {
   if (!results?.dataBySuffix || !model?.simulationPhases || model.simulationPhases.length < 2) return false;
-  return Object.keys(results.dataBySuffix).length > 1;
+  const suffixKeys = Object.keys(results.dataBySuffix);
+  if (suffixKeys.length <= 1) return false;
+
+  // Branched protocols using save/resetConcentrations or resetParameters produce distinct
+  // trajectories starting from reset states and must stay selectable per suffix.
+  const hasBranchReset =
+    (model.concentrationChanges ?? []).some((change) => change.mode === 'reset') ||
+    (model.parameterChanges ?? []).some((change) => change.mode === 'reset');
+  if (hasBranchReset) return false;
+
+  // Only merge into a single timeline when consecutive phases advance monotonically in time.
+  const ordered = getOrderedSuffixKeys(results, model);
+  let prevEndTime = -Infinity;
+  for (let i = 0; i < ordered.length; i++) {
+    const rows = results.dataBySuffix[ordered[i]] ?? [];
+    if (rows.length === 0) continue;
+    const firstTime = rows[0]?.time;
+    const lastTime = rows[rows.length - 1]?.time;
+    if (typeof firstTime !== 'number' || typeof lastTime !== 'number') return false;
+    if (i > 0 && firstTime < prevEndTime - 1e-9) {
+      return false;
+    }
+    prevEndTime = lastTime;
+  }
+  return true;
 }
 
 function getOrderedSuffixKeys(results: SimulationResults, model: BNGLModel | null): string[] {
@@ -182,9 +205,8 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   const availableSuffixes = useMemo(() => {
     if (useMergedPhaseView) return [MERGED_PHASE_SUFFIX];
     if (!results?.dataBySuffix) return ['__default__'];
-    const keys = Object.keys(results.dataBySuffix);
-    return keys.length > 0 ? keys : ['__default__'];
-  }, [results, useMergedPhaseView]);
+    return getOrderedSuffixKeys(results, model);
+  }, [results, model, useMergedPhaseView]);
 
   const isNFsimMode = useMemo(() => {
     if (typeof isNFsim === 'boolean') return isNFsim;
@@ -500,13 +522,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     }
   };
 
-  const currentViewSeries = useMemo(
-    () => plotSeriesKeys.filter((name) =>
-      (visibleSpecies.size === 0 || visibleSpecies.has(name)) && filterVisibleSpecies(name)),
-    [filterVisibleSpecies, plotSeriesKeys, visibleSpecies],
-  );
-  const currentViewHeaders = useMemo(() => ['time', ...currentViewSeries], [currentViewSeries]);
-  const currentViewRows = useMemo(() => {
+  const buildExportDescriptor = useCallback(async () => {
+    if (!results) return null;
+    const currentViewSeries = plotSeriesKeys.filter((name) =>
+      (visibleSpecies.size === 0 || visibleSpecies.has(name)) && filterVisibleSpecies(name));
+    const currentViewHeaders = ['time', ...currentViewSeries];
     const visibleRows = chartData.filter((row) => {
       if (!currentDomain) return true;
       const time = typeof row.time === 'number' ? row.time : Number(row.time);
@@ -517,10 +537,10 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         && xValue >= currentDomain.x1
         && xValue <= currentDomain.x2;
     });
-    return visibleRows.map((row) => Object.fromEntries(currentViewHeaders.map((header) => [header, row[header]])));
-  }, [chartData, currentDomain, currentViewHeaders, xAxisScale]);
-  const exportDescriptor = useMemo(() => {
-    if (!results) return null;
+    const currentViewRows = visibleRows.map((row) =>
+      Object.fromEntries(currentViewHeaders.map((header) => [header, row[header]])),
+    );
+    const { createSimulationResultsExportDescriptor } = await import('../services/resultsExport');
     return createSimulationResultsExportDescriptor({
       results,
       modelSource,
@@ -530,7 +550,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       currentFigureSvg: () => wrapperRef?.querySelector('svg')?.outerHTML ?? null,
       requestFullSpeciesData: onRequestSpeciesData,
     });
-  }, [currentViewHeaders, currentViewRows, modelSource, onRequestSpeciesData, results, simulationOptions, wrapperRef]);
+  }, [chartData, currentDomain, filterVisibleSpecies, modelSource, onRequestSpeciesData, plotSeriesKeys, results, simulationOptions, visibleSpecies, wrapperRef, xAxisScale]);
 
   if (!results || sourceData.length === 0) {
     return (
@@ -626,7 +646,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     <Card className="max-w-full flex flex-col h-auto">
       {/* Suffix Tabs (if multiple available) */}
       {availableSuffixes.length > 1 && (
-        <div className="flex gap-2 p-2 px-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50/50 dark:bg-slate-900/10">
+        <div className="flex flex-wrap gap-1.5 p-2 px-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
           {availableSuffixes.map(sfx => (
             <button
               key={sfx}
@@ -716,14 +736,14 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           <div className="flex items-center gap-2 min-w-0">
             <div className="inline-flex gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md shrink-0">
               <button
-                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100'}`}
                 onClick={() => setFilterMode('all')}
                 aria-pressed={filterMode === 'all'}
               >
                 All
               </button>
               <button
-                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100'}`}
                 onClick={() => setFilterMode('search')}
                 aria-pressed={filterMode === 'search'}
               >
@@ -800,7 +820,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
               <span className="@[520px]:hidden">Reset</span>
             </button>
 
-            {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-2.5 py-1.5 text-xs" />}
+            <ResultsExportControl
+              getDescriptor={buildExportDescriptor}
+              analysisType="Time Courses"
+              className="px-2.5 py-1.5 text-xs"
+            />
           </div>
         </div>
       </div>

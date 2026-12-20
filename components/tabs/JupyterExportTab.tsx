@@ -68,28 +68,28 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
             <div className="flex gap-3">
               <div className="flex-shrink-0 w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-sm">1</div>
               <div>
-                <h4 className="font-semibold text-slate-800 dark:text-slate-200">Simulation & Plotting</h4>
+                <h3 className="font-semibold text-slate-800 dark:text-slate-200">Simulation & Plotting</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400">Full Matplotlib/Seaborn setup for publication-ready figures.</p>
               </div>
             </div>
             <div className="flex gap-3">
               <div className="flex-shrink-0 w-8 h-8 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold text-sm">2</div>
               <div>
-                <h4 className="font-semibold text-slate-800 dark:text-slate-200">Global Optimization</h4>
+                <h3 className="font-semibold text-slate-800 dark:text-slate-200">Global Optimization</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400">Scipy-based Parameter Estimation cell with loss function templates.</p>
               </div>
             </div>
             <div className="flex gap-3">
               <div className="flex-shrink-0 w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-sm">3</div>
               <div>
-                <h4 className="font-semibold text-slate-800 dark:text-slate-200">Math Analysis Suite</h4>
+                <h3 className="font-semibold text-slate-800 dark:text-slate-200">Math Analysis Suite</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400">Local sensitivity, FIM, and steady state root-finding templates.</p>
               </div>
             </div>
             <div className="flex gap-3">
               <div className="flex-shrink-0 w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold text-sm">4</div>
               <div>
-                <h4 className="font-semibold text-slate-800 dark:text-slate-200">Scaling Experiments</h4>
+                <h3 className="font-semibold text-slate-800 dark:text-slate-200">Scaling Experiments</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400">Scriptable parameter sweeps and data processing using Numpy/Pandas.</p>
               </div>
             </div>
@@ -98,7 +98,7 @@ export const JupyterExportTab: React.FC<JupyterExportTabProps> = ({ model, bnglC
           <button
             onClick={handleExport}
             disabled={isExporting || (!model && !bnglCode)}
-            className="inline-flex items-center gap-2 px-8 py-4 bg-orange-600 hover:bg-orange-700 disabled:bg-slate-400 text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transform transition-all hover:scale-105 active:scale-95 text-lg"
+            className="inline-flex items-center gap-2 px-8 py-4 bg-orange-700 hover:bg-orange-800 disabled:bg-slate-500 text-white font-bold rounded-xl shadow-lg shadow-orange-500/20 transform transition-all hover:scale-105 active:scale-95 text-lg"
           >
             {isExporting ? (
               <>

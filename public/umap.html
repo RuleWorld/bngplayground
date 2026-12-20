@@ -12,7 +12,7 @@
             --border-color: #1e3a5f;
             --text-primary: white;
             --text-secondary: #94a3b8;
-            --text-muted: #64748b;
+            --text-muted: #94a3b8;
             --accent: #14b8a6;
             --accent-light: #5eead4;
             --canvas-bg: radial-gradient(ellipse at center, #0f172a 0%, #020617 100%);
@@ -24,7 +24,7 @@
             --border-color: #cbd5e1;
             --text-primary: #0f172a;
             --text-secondary: #475569;
-            --text-muted: #64748b;
+            --text-muted: #475569;
             --accent: #0d9488;
             --accent-light: #14b8a6;
             --canvas-bg: radial-gradient(ellipse at center, #f1f5f9 0%, #e2e8f0 100%);
@@ -85,10 +85,10 @@
         <div class="viz">
             <canvas id="canvas"></canvas>
             <div id="tooltip" class="tooltip" style="display: none;"></div>
-            <div id="legend" class="legend" style="display: none;"></div>
+            <div id="legend" class="legend" style="display: none;" tabindex="0" role="region" aria-label="Model category legend"></div>
             <div id="loading" class="loading">
                 <div class="spinner"></div>
-                <div id="status" style="color: #64748b;">Initializing...</div>
+                <div id="status" style="color: var(--text-muted);">Initializing...</div>
             </div>
             <div class="info" id="info"></div>
             <div class="help">

@@ -76,6 +76,23 @@ describe('BnglService model cache', () => {
     expect(request?.payload).toEqual({ modelId: 1, parameterOverrides: { k: 2 } });
   });
 
+  it('isolates scan overrides from later analyses and scopes slider overrides by source', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const model = createModel();
+    bnglService.registerModelSource(model, 'source A');
+    const options = { method: 'ode' as const, t_end: 1, n_steps: 1 };
+    await bnglService.simulate(model, options);
+    await bnglService.simulatePreparedWithOverrides({ k: 2 }, options);
+    const id = await bnglService.prepareModel(model);
+    await bnglService.simulateCached(id, { k: 42 }, options);
+    await bnglService.analyze('fim', { bnglSource: 'source A' });
+    expect(FakeWorker.messages.at(-1)?.payload).toMatchObject({ parameterOverrides: { k: 2 } });
+    await bnglService.analyze('fim', { bnglSource: 'source B' });
+    expect(FakeWorker.messages.at(-1)?.payload).not.toHaveProperty('parameterOverrides.k');
+    await bnglService.exportText('net', {}, 'source B');
+    expect(FakeWorker.messages.at(-1)?.payload).not.toHaveProperty('parameterOverrides.k');
+  });
+
   it('runs prepared overrides without retransferring the model', async () => {
     const { bnglService } = await import('../../services/bnglService');
     const model = createModel();

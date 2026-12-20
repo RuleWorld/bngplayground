@@ -1,6 +1,31 @@
 import type { BNGLModel } from '../types';
 import { bnglService } from './bnglService';
 import { getRegisteredModelSource } from './modelSourceRegistry';
+import { resolveAutoMethod } from './bngl/simulationOptions';
+
+type SedMLMethod = 'ode' | 'ssa' | 'nf';
+
+/**
+ * Resolves a playground simulation method (including 'default'/Auto and 'nfsim')
+ * to the concrete method keyword accepted by BNG3's SED-ML / COMBINE exporter.
+ */
+export function normalizeSedMLMethod(method?: string, model?: BNGLModel): SedMLMethod {
+  const raw = (method ?? '').trim().toLowerCase();
+  const resolved =
+    !raw || raw === 'default'
+      ? model
+        ? resolveAutoMethod(model, 'default')
+        : 'ode'
+      : raw;
+
+  if (resolved === 'ode') return 'ode';
+  if (resolved === 'ssa') return 'ssa';
+  if (resolved === 'nf' || resolved === 'nfsim') return 'nf';
+
+  throw new Error(
+    `SED-ML / COMBINE export supports ODE, SSA, and NFsim methods (currently selected: ${resolved.toUpperCase()}). Switch Simulation Options to ODE, SSA, or NFsim and try again.`,
+  );
+}
 
 export interface SedMLExportOptions {
   modelName?: string;
@@ -18,12 +43,13 @@ export const exportToSedMLWithBng3 = async (
   options?: SedMLExportOptions,
   parameterOverrides?: Record<string, number>,
 ): Promise<string> => {
+  const normalizedMethod = normalizeSedMLMethod(options?.method);
   const res = await bnglService.interchangeExport('sedml', {
     bnglSource,
     parameterOverrides,
     exportOptions: {
       model_name: options?.modelName || 'model',
-      method: options?.method || 'ode',
+      method: normalizedMethod,
       t_start: options?.t_start ?? 0,
       t_end: options?.t_end ?? 100,
       n_steps: options?.n_steps ?? 100,
@@ -50,7 +76,8 @@ export const exportToSedML = async (
   if (!source?.trim()) {
     throw new Error('SED-ML export requires original BNGL source for BNG3 interchange.');
   }
-  return await exportToSedMLWithBng3(source, options);
+  const normalizedMethod = normalizeSedMLMethod(options?.method, model);
+  return await exportToSedMLWithBng3(source, { ...options, method: normalizedMethod });
 };
 
 export default exportToSedML;

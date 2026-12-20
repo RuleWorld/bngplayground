@@ -57,13 +57,12 @@ describe('parseExperimentalCSV', () => {
         ]);
     });
 
-    it('handles mismatched error column lengths', () => {
+    it('keeps same-row errors when an observation is invalid', () => {
         const result = parseExperimentalCSV('time,A,A_error\n0,1,0.1\n1,foo,0.2\n2,3,0.3');
         expect(result.datasets[0].points).toEqual([
-            { time: 0, value: 1 },
-            { time: 2, value: 3 }
+            { time: 0, value: 1, error: 0.1 },
+            { time: 2, value: 3, error: 0.3 }
         ]);
-        expect(result.datasets[0].points[0].error).toBeUndefined(); // length mismatch
     });
 
     it('ignores error columns that have no base column', () => {

@@ -409,3 +409,157 @@ describe('bnglWorker real BNG3 WASM interchange & graph tests', () => {
     expect((getMsg(407).payload as { edgeCount: number }).edgeCount).toBe(2);
   });
 });
+
+describe('bnglWorker auto-dispatch for staged protocols and simulate_nf', () => {
+  let mockPostMessage: ReturnType<typeof vi.fn>;
+  let mockAddEventListener: ReturnType<typeof vi.fn>;
+  let messageListener: (event: unknown) => Promise<void>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    mockPostMessage = vi.fn();
+    mockAddEventListener = vi.fn();
+    (global as any).self = {
+      postMessage: mockPostMessage,
+      addEventListener: mockAddEventListener,
+      location: { origin: '' },
+    };
+    await import('../../services/bnglWorker');
+    messageListener = mockAddEventListener.mock.calls.find((c: any) => c[0] === 'message')[1];
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (global as any).self;
+  });
+
+  it('dispatches Auto on staged multi-phase models in authored mode and returns all suffixes', async () => {
+    const bng3Loader = await import('../../services/bng3Loader');
+    const finiteSpy = vi.spyOn(bng3Loader, 'runFiniteActionsWithBng3').mockResolvedValue({
+      headers: ['time', 'Obs'],
+      data: [{ time: 0, Obs: 1 }, { time: 5, Obs: 2 }],
+      dataBySuffix: {
+        p1_5: [{ time: 0, Obs: 1 }, { time: 5, Obs: 2 }],
+        p2_5: [{ time: 0, Obs: 2 }, { time: 5, Obs: 0.5 }],
+        p3_5: [{ time: 0, Obs: 0.5 }, { time: 5, Obs: 1.5 }],
+      },
+    } as any);
+
+    await messageListener({
+      origin: '',
+      data: {
+        id: 501,
+        type: 'simulate',
+        payload: {
+          model: {
+            name: 'Harmon_2017',
+            parameters: {},
+            moleculeTypes: [],
+            species: [],
+            observables: [{ name: 'Obs', type: 'molecules', pattern: 'A()' }],
+            reactions: [],
+            reactionRules: [],
+            simulationPhases: [
+              { method: 'ode', suffix: 'p1_5', t_end: 5, n_steps: 50 },
+              { method: 'ode', suffix: 'p2_5', t_end: 5, n_steps: 50 },
+              { method: 'ode', suffix: 'p3_5', t_end: 5, n_steps: 50 },
+            ],
+            concentrationChanges: [{ species: '', value: 0, mode: 'save', afterPhaseIndex: 0 }],
+            bnglSource: SIMPLE_SOURCE,
+          },
+          options: { method: 'default', t_end: 5, n_steps: 50 },
+        },
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({
+        id: 501,
+        type: 'simulate_success',
+      }));
+    });
+    expect(finiteSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'authored' }));
+    const successMsg = mockPostMessage.mock.calls.find((c) => c[0]?.id === 501 && c[0]?.type === 'simulate_success')![0];
+    expect(Object.keys(successMsg.payload.dataBySuffix)).toEqual(['p1_5', 'p2_5', 'p3_5']);
+  });
+
+  it('dispatches Auto on simulate_nf models directly to bng3_nf with authored 108000/300 horizon', async () => {
+    const bng3Loader = await import('../../services/bng3Loader');
+    const nfSpy = vi.spyOn(bng3Loader, 'runNfWithBng3').mockResolvedValue({
+      headers: ['time', 'GFP'],
+      data: [{ time: 0, GFP: 0 }, { time: 108000, GFP: 50 }],
+    } as any);
+    const finiteSpy = vi.spyOn(bng3Loader, 'runFiniteActionsWithBng3');
+
+    await messageListener({
+      origin: '',
+      data: {
+        id: 502,
+        type: 'simulate',
+        payload: {
+          model: {
+            name: 'Ligon_2014',
+            parameters: {},
+            moleculeTypes: [],
+            species: [],
+            observables: [{ name: 'GFP', type: 'molecules', pattern: 'GFP()' }],
+            reactions: [],
+            reactionRules: [],
+            simulationPhases: [{ method: 'nf', suffix: 'nf', t_end: 108000, n_steps: 300 }],
+            bnglSource: `${SIMPLE_SOURCE}\nsimulate_nf({suffix=>nf,t_end=>30*3600,n_steps=>300});`,
+          },
+          options: { method: 'default' },
+        },
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(mockPostMessage.mock.calls.some((c) => c[0]?.id === 502 && c[0]?.type === 'simulate_success')).toBe(true);
+    });
+    expect(finiteSpy).not.toHaveBeenCalled();
+    expect(nfSpy).toHaveBeenCalledWith(expect.objectContaining({
+      t_end: 108000,
+      n_steps: 300,
+    }));
+  });
+
+  it('honors user t_end override in Auto mode for single-phase models via one_phase mode', async () => {
+    const bng3Loader = await import('../../services/bng3Loader');
+    const finiteSpy = vi.spyOn(bng3Loader, 'runFiniteActionsWithBng3').mockResolvedValue({
+      headers: ['time', 'Obs'],
+      data: [{ time: 0, Obs: 1 }, { time: 500, Obs: 2 }],
+    } as any);
+
+    await messageListener({
+      origin: '',
+      data: {
+        id: 503,
+        type: 'simulate',
+        payload: {
+          model: {
+            name: 'SinglePhase',
+            parameters: {},
+            moleculeTypes: [],
+            species: [],
+            observables: [{ name: 'Obs', type: 'molecules', pattern: 'A()' }],
+            reactions: [],
+            reactionRules: [],
+            simulationPhases: [{ method: 'ode', t_end: 100, n_steps: 100 }],
+            actions: [{ type: 'simulate', args: { method: 'ode', t_end: 100, n_steps: 100 } }],
+            bnglSource: SIMPLE_SOURCE,
+          },
+          options: { method: 'default', t_end: 500, n_steps: 250 },
+        },
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(mockPostMessage.mock.calls.some((c) => c[0]?.id === 503 && c[0]?.type === 'simulate_success')).toBe(true);
+    });
+    expect(finiteSpy).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'one_phase',
+      phaseOptions: expect.objectContaining({ t_end: 500, n_steps: 250 }),
+    }));
+  });
+});
