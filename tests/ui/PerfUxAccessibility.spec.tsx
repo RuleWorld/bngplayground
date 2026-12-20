@@ -17,6 +17,7 @@ import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab
 import { VisualizationPanel } from '../../components/VisualizationPanel';
 import { EditorPanel } from '../../components/EditorPanel';
 import { Dropdown, DropdownItem } from '../../components/ui/Dropdown';
+import { ResultsExportControl } from '../../components/ResultsExportDialog';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -230,5 +231,20 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const resetBtn = screen.getByRole('button', { name: 'Reset' });
     expect(resetBtn.className).toContain('text-teal-700');
     expect(resetBtn.className).not.toContain('text-teal-600');
+  });
+
+  it('defers ResultsExportControl descriptor creation until Export is clicked', async () => {
+    const getDescriptor = vi.fn(async () => ({
+      analysisType: 'Time Courses',
+      currentView: { description: 'Filtered observables', artifacts: [] },
+      fullResult: { description: 'Full simulation', artifacts: [] },
+    }));
+    render(<ResultsExportControl getDescriptor={getDescriptor} analysisType="Time Courses" />);
+    expect(getDescriptor).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export Time Courses' }));
+    expect(getDescriptor).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Export Time Courses');
   });
 });
