@@ -111,7 +111,7 @@ const extractAtomicPatternsBNG2 = (
   // molecules into a matchable list indexed by (graphIdx, molIdx).
   interface MolEntry {
     name: string;
-    comps: Array<{ name: string; state?: string; bondKey?: string }>;
+    comps: Array<{ name: string; state?: string; bondKey?: string; wildcard?: '+' | '?' | '-' }>;
     graphIdx: number;
     molIdx: number;
   }
@@ -139,7 +139,12 @@ const extractAtomicPatternsBNG2 = (
                 .join('|');
             }
           }
-          return { name: comp.name, state: comp.state ?? undefined, bondKey };
+          return {
+            name: comp.name,
+            state: comp.state ?? undefined,
+            bondKey,
+            wildcard: comp.wildcard,
+          };
         });
         result.push({ name: mol.name, comps, graphIdx: gIdx, molIdx: mIdx });
       });
@@ -152,6 +157,7 @@ const extractAtomicPatternsBNG2 = (
 
   // Match molecules by name (first available) so we can compare per-component
   const rMatched = new Map<number, number>(); // rIdx → pIdx
+  const pMatched = new Map<number, number>(); // pIdx → rIdx
 
   // Precompute available product indices by name to avoid O(N^2) searches
   const pMolsByName = new Map<string, number[]>();
@@ -169,33 +175,55 @@ const extractAtomicPatternsBNG2 = (
     if (arr && arr.length > 0) {
       const pIdx = arr.shift()!;
       rMatched.set(rIdx, pIdx);
+      pMatched.set(pIdx, rIdx);
     }
+  });
+
+  // Match components within each paired molecule by component name (preserving order for duplicates)
+  const matchedCompPairs = new Map<number, Array<{ rCompIdx: number; pCompIdx: number }>>();
+  rMatched.forEach((pIdx, rIdx) => {
+    const rMol = rMols[rIdx];
+    const pMol = pMols[pIdx];
+    const pCompsByName = new Map<string, number[]>();
+    pMol.comps.forEach((pComp, pcIdx) => {
+      const list = pCompsByName.get(pComp.name);
+      if (list) list.push(pcIdx);
+      else pCompsByName.set(pComp.name, [pcIdx]);
+    });
+    const pairs: Array<{ rCompIdx: number; pCompIdx: number }> = [];
+    rMol.comps.forEach((rComp, rcIdx) => {
+      const list = pCompsByName.get(rComp.name);
+      if (list && list.length > 0) {
+        pairs.push({ rCompIdx: rcIdx, pCompIdx: list.shift()! });
+      }
+    });
+    matchedCompPairs.set(rIdx, pairs);
   });
 
   // Track which (rIdx, cIdx) and (pIdx, cIdx) slots are already assigned to an operation
   const rUsedComp = new Set<string>(); // `${rIdx}.${cIdx}`
   const pUsedComp = new Set<string>(); // `${pIdx}.${cIdx}`
 
-  // === ChangeState: same molecule, same component, different state ===
+  // === ChangeState: same molecule, same component name, different state ===
   rMatched.forEach((pIdx, rIdx) => {
     const rMol = rMols[rIdx];
     const pMol = pMols[pIdx];
-    rMol.comps.forEach((rComp, cIdx) => {
-      const pComp = pMol.comps[cIdx];
-      if (!pComp) return;
+    const pairs = matchedCompPairs.get(rIdx) ?? [];
+    for (const { rCompIdx, pCompIdx } of pairs) {
+      const rComp = rMol.comps[rCompIdx];
+      const pComp = pMol.comps[pCompIdx];
       if (rComp.state !== undefined && pComp.state !== undefined &&
         rComp.state !== pComp.state &&
         rComp.state !== '?' && pComp.state !== '?') {
         reactants.add(makeStateAtom(rMol.name, rComp.name, rComp.state));
         products.add(makeStateAtom(pMol.name, pComp.name, pComp.state));
-        rUsedComp.add(`${rIdx}.${cIdx}`);
-        pUsedComp.add(`${pIdx}.${cIdx}`);
+        rUsedComp.add(`${rIdx}.${rCompIdx}`);
+        pUsedComp.add(`${pIdx}.${pCompIdx}`);
       }
-    });
+    }
   });
 
-  // === AddBond / DeleteBond: bond exists on one side only ===
-  // Build bond-key sets for each side
+  // === AddBond / DeleteBond: compare bond multiplicities across reactants and products ===
   const rBondKeys = new Set<string>();
   const pBondKeys = new Set<string>();
   const rBondEntries = new Map<string, { rIdx: number; cIdx: number; mol: string; comp: string }[]>();
@@ -224,41 +252,62 @@ const extractAtomicPatternsBNG2 = (
     });
   });
 
-  // AddBond: bond in products but not reactants
+  const hasMatchingPartnerBond = (rIdx: number, pIdx: number, compIdx: number, isProduct: boolean, bondKey: string): boolean => {
+    const pairs = matchedCompPairs.get(rIdx) ?? [];
+    for (const pair of pairs) {
+      if (isProduct ? pair.pCompIdx === compIdx : pair.rCompIdx === compIdx) {
+        const otherComp = isProduct
+          ? rMols[rIdx].comps[pair.rCompIdx]
+          : pMols[pIdx].comps[pair.pCompIdx];
+        return otherComp?.bondKey === bondKey;
+      }
+    }
+    return false;
+  };
+
+  // AddBond: more instances of this bond type in products than in reactants
   pBondKeys.forEach(key => {
-    if (!rBondKeys.has(key)) {
-      const entries = pBondEntries.get(key)!;
-      if (entries.length >= 2) {
-        const [e0, e1] = entries;
-        products.add(makeBondAtom(e0.mol, e0.comp, e1.mol, e1.comp));
-        // The free components were reactants
-        entries.forEach(e => {
+    const pEntries = pBondEntries.get(key)!;
+    const rCount = Math.floor((rBondEntries.get(key)?.length ?? 0) / 2);
+    const pCount = Math.floor(pEntries.length / 2);
+    if (pCount > rCount && pEntries.length >= 2) {
+      const [e0, e1] = pEntries;
+      products.add(makeBondAtom(e0.mol, e0.comp, e1.mol, e1.comp));
+      // Mark newly bound product components (and emit free reactant atoms)
+      pEntries.forEach(e => {
+        const matchedRIdx = pMatched.get(e.pIdx);
+        const alreadyBound = matchedRIdx !== undefined && hasMatchingPartnerBond(matchedRIdx, e.pIdx, e.cIdx, true, key);
+        if (!alreadyBound) {
           reactants.add(makeFreeAtom(e.mol, e.comp));
           pUsedComp.add(`${e.pIdx}.${e.cIdx}`);
-        });
-      }
+        }
+      });
     }
   });
 
-  // DeleteBond: bond in reactants but not products
+  // DeleteBond: more instances of this bond type in reactants than in products
   rBondKeys.forEach(key => {
-    if (!pBondKeys.has(key)) {
-      const entries = rBondEntries.get(key)!;
-      if (entries.length >= 2) {
-        const [e0, e1] = entries;
-        reactants.add(makeBondAtom(e0.mol, e0.comp, e1.mol, e1.comp));
-        // The free components are products
-        entries.forEach(e => {
+    const rEntries = rBondEntries.get(key)!;
+    const rCount = Math.floor(rEntries.length / 2);
+    const pCount = Math.floor((pBondEntries.get(key)?.length ?? 0) / 2);
+    if (rCount > pCount && rEntries.length >= 2) {
+      const [e0, e1] = rEntries;
+      reactants.add(makeBondAtom(e0.mol, e0.comp, e1.mol, e1.comp));
+      // Mark unbound reactant components (and emit free product atoms)
+      rEntries.forEach(e => {
+        const matchedPIdx = rMatched.get(e.rIdx);
+        const stillBound = matchedPIdx !== undefined && hasMatchingPartnerBond(e.rIdx, matchedPIdx, e.cIdx, false, key);
+        if (!stillBound) {
           products.add(makeFreeAtom(e.mol, e.comp));
           rUsedComp.add(`${e.rIdx}.${e.cIdx}`);
-        });
-      }
+        }
+      });
     }
   });
 
   // === AddMol: molecule only in products, no match on reactant side ===
   pMols.forEach((pMol, pIdx) => {
-    const hasReactantMatch = rMols.some((_, ri) => rMatched.get(ri) === pIdx);
+    const hasReactantMatch = pMatched.has(pIdx);
     if (!hasReactantMatch && pMol.name !== '0') {
       products.add(pMol.name);
     }
@@ -282,12 +331,13 @@ const extractAtomicPatternsBNG2 = (
       context.add(rMol.name);
     }
 
-    rMol.comps.forEach((rComp, cIdx) => {
-      const pComp = pMol.comps[cIdx];
-      if (!pComp) return;
-      const rKey = `${rIdx}.${cIdx}`;
-      const pKey = `${pIdx}.${cIdx}`;
-      if (rUsedComp.has(rKey) || pUsedComp.has(pKey)) return; // already in an operation
+    const pairs = matchedCompPairs.get(rIdx) ?? [];
+    for (const { rCompIdx, pCompIdx } of pairs) {
+      const rComp = rMol.comps[rCompIdx];
+      const pComp = pMol.comps[pCompIdx];
+      const rKey = `${rIdx}.${rCompIdx}`;
+      const pKey = `${pIdx}.${pCompIdx}`;
+      if (rUsedComp.has(rKey) || pUsedComp.has(pKey)) continue; // already in an operation
 
       // State context
       if (rComp.state !== undefined && rComp.state === pComp.state && rComp.state !== '?') {
@@ -295,10 +345,10 @@ const extractAtomicPatternsBNG2 = (
 
         // Also include the component-level atom for unchanged stateful sites.
         // This matches expected AR/Regulatory influence edges such as Gene(state)->Rule.
-        if (!rComp.bondKey && !pComp.bondKey) {
+        if (!rComp.bondKey && !pComp.bondKey && rComp.wildcard !== '+' && rComp.wildcard !== '?') {
           context.add(makeFreeAtom(rMol.name, rComp.name));
         }
-        return;
+        continue;
       }
       // Bond context (bond present on both sides and not an operation)
       if (rComp.bondKey && pComp.bondKey && rComp.bondKey === pComp.bondKey) {
@@ -309,14 +359,22 @@ const extractAtomicPatternsBNG2 = (
             context.add(makeBondAtom(e0.mol, e0.comp, e1.mol, e1.comp));
           }
         }
-        return;
+        continue;
       }
-      // Free component context (no state, no bond)
+      // Wildcard bond context (!+ means must be bound — emit wildcard atom for resolveWildcards;
+      // !? means bound-or-free and is suppressed rather than misclassified as free)
+      if (rComp.wildcard === '+' && pComp.wildcard === '+') {
+        context.add(`${rMol.name}(${rComp.name}!+)`);
+        continue;
+      }
+      if (rComp.wildcard === '?' || pComp.wildcard === '?' || rComp.wildcard === '+' || pComp.wildcard === '+') {
+        continue;
+      }
+      // Free component context (no state, no bond, no bound/any wildcard)
       if (!rComp.state && !rComp.bondKey && !pComp.state && !pComp.bondKey) {
         context.add(makeFreeAtom(rMol.name, rComp.name));
       }
-    });
-
+    }
   });
 
   // Remove empty strings that can arise from edge cases (e.g. '0' molecules)
