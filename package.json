@@ -41,7 +41,7 @@
     "cytoscape": "^3.34.2",
     "cytoscape-dagre": "^4.0.1",
     "cytoscape-fcose": "^2.2.0",
-    "jsep": "^1.4.0",
+    "jsep": "^1.6.0",
     "jszip": "^3.10.2",
     "pako": "^3.0.2",
     "react": "^19.3.1",
