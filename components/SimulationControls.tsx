@@ -465,7 +465,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     aria-label={`Select ${m === 'default' ? 'Auto' : m === 'nf' ? 'NFsim' : m.toUpperCase()} method`}
                     className={`px-1 py-1.5 text-xs font-medium rounded transition-all text-center ${method === m
                       ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-teal-700 dark:text-teal-400 shadow-sm'
-                      : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100'
                       }`}
                   >
                     {m === 'default' ? 'Auto' : m === 'nf' ? 'NFsim' : m === 'psa' ? 'PSA' : m.toUpperCase()}
@@ -835,7 +835,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               </div>
             )}
 
-            <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
               <span>
                 {hasProjectPersistence
                   ? 'Saved per file in this project (BNGL source stays unchanged).'
@@ -844,7 +844,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                className="shrink-0 font-medium text-teal-600 dark:text-teal-400 hover:underline"
+                className="shrink-0 font-medium text-teal-700 dark:text-teal-400 hover:underline"
               >
                 Reset
               </button>

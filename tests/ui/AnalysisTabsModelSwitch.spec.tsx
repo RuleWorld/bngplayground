@@ -216,18 +216,20 @@ describe('Interactive analysis tabs reset state on model switch', () => {
   it('ProfileLikelihoodTab resets selected parameters when switching models', async () => {
     analyzeMock.mockResolvedValueOnce({
       result: { bestParams: [2.5, 3.5], bestCost: 0.1, converged: true },
-    }).mockResolvedValueOnce({
-      analysis: 'profile_likelihood',
-      result: {
-        bestChi2: 0.1,
-        chi2Threshold: 3.94,
-        profiles: [
-          { name: 'gamma', identifiability: 'identifiable', ciLow: 1, ciHigh: 5 },
-          { name: 'delta', identifiability: 'identifiable', ciLow: 2, ciHigh: 6 },
+    });
+    runActionsMock.mockImplementation(async (_src: string, req: { parameterOverrides?: Record<string, number> }) => {
+      const g = req.parameterOverrides?.gamma ?? 2.5;
+      const d = req.parameterOverrides?.delta ?? 3.5;
+      const shift = (g - 2.5) * 5 + (d - 3.5) * 5;
+      return {
+        data: [
+          { time: 0, A: 100 + shift, B: 0 },
+          { time: 10, A: 60 + shift, B: 40 },
+          { time: 20, A: 36 + shift, B: 64 },
+          { time: 30, A: 22 + shift, B: 78 },
+          { time: 50, A: 8 + shift, B: 92 },
         ],
-      },
-      warnings: [],
-      diagnostics: [],
+      };
     });
 
     const modelA = makeModel('ModelA', { alpha: 1, beta: 2 }, ['A', 'B']);
@@ -240,16 +242,17 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     fireEvent.click(startButtons[0]);
 
     await waitFor(() => {
-      expect(analyzeMock).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Analysis Complete')).toBeTruthy();
     });
 
-    expect(analyzeMock.mock.calls[0][0]).toBe('fit_parameters');
-    const [kind, opts] = analyzeMock.mock.calls[1];
-    expect(opts.analysisOptions.mle_params).toEqual([2.5, 3.5]);
-    expect(screen.getByText('Analysis Complete')).toBeTruthy();
-    expect(kind).toBe('profile_likelihood');
+    expect(analyzeMock).toHaveBeenCalledTimes(1);
+    const [kind, opts] = analyzeMock.mock.calls[0];
+    expect(kind).toBe('fit_parameters');
     expect(opts.bnglSource).toBe('model B');
     expect(opts.analysisOptions.parameter_names).toEqual(['gamma', 'delta']);
+    expect(runActionsMock).toHaveBeenCalled();
+    expect(runActionsMock.mock.calls[0][0]).toBe('model B');
+    expect(runActionsMock.mock.calls[0][1].parameterOverrides).toMatchObject({ gamma: 2.5, delta: 3.5 });
   });
 
   it('ABCSMCTab resets priors (including <=0 bounds) when switching models', async () => {

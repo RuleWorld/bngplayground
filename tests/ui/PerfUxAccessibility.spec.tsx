@@ -14,6 +14,10 @@ import { ShareButton } from '../../components/ShareButton';
 import { ParameterEstimationTab } from '../../components/tabs/ParameterEstimationTab';
 import { JupyterExportTab } from '../../components/tabs/JupyterExportTab';
 import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
+import { VisualizationPanel } from '../../components/VisualizationPanel';
+import { EditorPanel } from '../../components/EditorPanel';
+import { Dropdown, DropdownItem } from '../../components/ui/Dropdown';
+import { ResultsExportControl } from '../../components/ResultsExportDialog';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -115,10 +119,10 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(link.className).toContain('text-teal-700');
   });
 
-  it('gives ShareButton dialog an h2 heading and closes on Escape', () => {
+  it('gives ShareButton dialog an h2 heading and closes on Escape', async () => {
     render(<ShareButton code="begin model\nend model" />);
     fireEvent.click(screen.getByRole('button', { name: /Share/i }));
-    const dialog = screen.getByRole('dialog', { name: 'Share Model' });
+    const dialog = await screen.findByRole('dialog', { name: 'Share Model' });
     expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Share Model');
     expect(dialog.querySelector('h3')).toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -156,5 +160,94 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const html = readFileSync(resolve(process.cwd(), 'public/umap.html'), 'utf8');
     expect(html).toContain('id="legend" class="legend" style="display: none;" tabindex="0" role="region"');
     expect(html).toContain('--text-muted: #94a3b8;');
+  });
+
+  it('keeps VisualizationPanel role="tablist" strictly containing role="tab" children with AA active contrast', () => {
+    render(
+      <VisualizationPanel
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        isSimulating={false}
+        onCancelSimulation={vi.fn()}
+      />,
+    );
+    const tablist = screen.getByRole('tablist', { name: 'Tabs' });
+    expect(tablist.querySelector('button[aria-haspopup]')).toBeNull();
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs.length).toBeGreaterThanOrEqual(2);
+    expect(tabs[0].className).toContain('text-teal-700');
+    expect(tabs[0].className).not.toContain('text-teal-600');
+    expect(screen.getByRole('button', { name: 'Analysis options' })).toBeTruthy();
+  });
+
+  it('aligns EditorPanel Hide button accessible name with visible text and uses AA badge contrast', () => {
+    render(
+      <EditorPanel
+        code="begin model\nend model"
+        onCodeChange={vi.fn()}
+        onParse={vi.fn(async () => sampleModel)}
+        onSimulate={vi.fn()}
+        isSimulating={false}
+        modelExists={true}
+        model={sampleModel}
+        validationWarnings={[]}
+        editorMarkers={[]}
+        loadedModelName="AB"
+        onCollapse={vi.fn()}
+      />,
+    );
+    const hideBtn = screen.getByRole('button', { name: 'Hide editor panel' });
+    const visibleText = (hideBtn.textContent || '').replace(/⟨/g, '').trim().toLowerCase();
+    expect(visibleText).toBe('hide');
+    expect((hideBtn.getAttribute('aria-label') || '').toLowerCase()).toContain(visibleText);
+    const readyBadge = screen.getByText('Ready');
+    expect(readyBadge.className).toContain('text-emerald-700');
+    const modelBadge = screen.getByText('AB');
+    expect(modelBadge.className).toContain('text-slate-700');
+  });
+
+  it('wraps portaled Dropdown menu in a region landmark to avoid axe region violations', () => {
+    render(
+      <Dropdown trigger={<button type="button">Open Menu</button>}>
+        <DropdownItem>Item 1</DropdownItem>
+      </Dropdown>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Menu' }));
+    const region = screen.getByRole('region', { name: 'Dropdown menu' });
+    expect(within(region).getByRole('menu')).toBeTruthy();
+  });
+
+  it('uses WCAG AA contrast for SimulationControls method buttons and Reset link', () => {
+    render(
+      <SimulationControls
+        onRun={vi.fn()}
+        isSimulating={false}
+        modelExists={true}
+        model={sampleModel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Configure simulation options' }));
+    const odeBtn = screen.getByRole('button', { name: 'Select ODE method' });
+    expect(odeBtn.className).toContain('text-slate-600');
+    expect(odeBtn.className).not.toContain('text-slate-500');
+    const resetBtn = screen.getByRole('button', { name: 'Reset' });
+    expect(resetBtn.className).toContain('text-teal-700');
+    expect(resetBtn.className).not.toContain('text-teal-600');
+  });
+
+  it('defers ResultsExportControl descriptor creation until Export is clicked', async () => {
+    const getDescriptor = vi.fn(async () => ({
+      analysisType: 'Time Courses',
+      currentView: { description: 'Filtered observables', artifacts: [] },
+      fullResult: { description: 'Full simulation', artifacts: [] },
+    }));
+    render(<ResultsExportControl getDescriptor={getDescriptor} analysisType="Time Courses" />);
+    expect(getDescriptor).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export Time Courses' }));
+    expect(getDescriptor).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Export Time Courses');
   });
 });

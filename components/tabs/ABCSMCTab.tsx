@@ -43,6 +43,100 @@ const DEFAULT_DATA = `time, A, B
 30, 22, 78
 50, 8, 92`;
 
+export interface AbcPriorSpec {
+  min: string;
+  max: string;
+  active: boolean;
+}
+
+export function buildInitialAbcPriors(
+  parameters: Record<string, number>,
+): Record<string, AbcPriorSpec> {
+  const entries = Object.entries(parameters);
+  const initial: Record<string, AbcPriorSpec> = {};
+  let activeCount = 0;
+
+  for (const [name, value] of entries) {
+    const safeMin = !Number.isFinite(value) || value === 0
+      ? 0
+      : Number((value > 0 ? value / 10 : value * 10).toPrecision(6));
+    const safeMax = !Number.isFinite(value) || value === 0
+      ? 1
+      : Number((value > 0 ? value * 10 : value / 10).toPrecision(6));
+    const matched = name === 'ka' || name === 'kd' || name.endsWith('0');
+    if (matched) activeCount += 1;
+    initial[name] = {
+      min: String(safeMin),
+      max: String(safeMax),
+      active: matched,
+    };
+  }
+
+  // Fallback for models whose parameter names don't match ka/kd/*0 (e.g. LR, Faeder 2003)
+  if (activeCount === 0) {
+    for (const [name] of entries.slice(0, 2)) {
+      initial[name].active = true;
+    }
+  }
+
+  return initial;
+}
+
+export interface AbcSmcConfigValidation {
+  nParticles: number;
+  nPopulations: number;
+  nParticlesError: string | null;
+  nPopulationsError: string | null;
+  priorErrors: Record<string, string>;
+  firstPriorError: string | null;
+  isValid: boolean;
+}
+
+export function validateAbcSmcConfig(raw: {
+  nParticles: string;
+  nPopulations: string;
+  priors: Record<string, AbcPriorSpec>;
+}): AbcSmcConfigValidation {
+  const trimmedParticles = raw.nParticles.trim();
+  const parsedParticles = Number(trimmedParticles);
+  const nParticlesError =
+    trimmedParticles === '' || !Number.isFinite(parsedParticles) || !Number.isInteger(parsedParticles) || parsedParticles < 10 || parsedParticles > 5000
+      ? 'Enter a whole number of particles between 10 and 5000 (e.g. 200).'
+      : null;
+
+  const trimmedPopulations = raw.nPopulations.trim();
+  const parsedPopulations = Number(trimmedPopulations);
+  const nPopulationsError =
+    trimmedPopulations === '' || !Number.isFinite(parsedPopulations) || !Number.isInteger(parsedPopulations) || parsedPopulations < 1 || parsedPopulations > 50
+      ? 'Enter a whole number of populations between 1 and 50 (e.g. 5).'
+      : null;
+
+  const priorErrors: Record<string, string> = {};
+  let firstPriorError: string | null = null;
+  for (const [name, spec] of Object.entries(raw.priors)) {
+    if (!spec.active) continue;
+    const minStr = spec.min.trim();
+    const maxStr = spec.max.trim();
+    const minVal = Number(minStr);
+    const maxVal = Number(maxStr);
+    if (minStr === '' || maxStr === '' || !Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal >= maxVal) {
+      const msg = `Prior range for ${name} must have finite numbers with min < max.`;
+      priorErrors[name] = msg;
+      if (!firstPriorError) firstPriorError = msg;
+    }
+  }
+
+  return {
+    nParticles: nParticlesError ? 200 : parsedParticles,
+    nPopulations: nPopulationsError ? 5 : parsedPopulations,
+    nParticlesError,
+    nPopulationsError,
+    priorErrors,
+    firstPriorError,
+    isValid: nParticlesError === null && nPopulationsError === null && firstPriorError === null,
+  };
+}
+
 export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<PosteriorResult | null>(null);
@@ -52,10 +146,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [completedExperimentalData, setCompletedExperimentalData] = useState<Array<{ time: number; values: Record<string, number> }>>([]);
 
   // Configuration
-  const [nParticles, setNParticles] = useState(200);
-  const [nPopulations, setNPopulations] = useState(5);
+  const [nParticlesInput, setNParticlesInput] = useState('200');
+  const [nPopulationsInput, setNPopulationsInput] = useState('5');
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
-  const [priors, setPriors] = useState<Record<string, { min: number, max: number, active: boolean }>>({});
+  const [priors, setPriors] = useState<Record<string, AbcPriorSpec>>({});
 
   // Reset priors from model parameters whenever the model changes
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
@@ -68,32 +162,25 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     if (!model) {
       setPriors({});
     } else {
-      const initial: Record<string, { min: number, max: number, active: boolean }> = {};
-      Object.entries(model.parameters).forEach(([name, value]) => {
-        const safeMin = !Number.isFinite(value) || value === 0
-          ? 0
-          : Number((value > 0 ? value / 10 : value * 10).toPrecision(6));
-        const safeMax = !Number.isFinite(value) || value === 0
-          ? 1
-          : Number((value > 0 ? value * 10 : value / 10).toPrecision(6));
-        initial[name] = {
-          min: safeMin,
-          max: safeMax,
-          active: name === 'ka' || name === 'kd' || name.endsWith('0') // Guessing defaults
-        };
-      });
-      setPriors(initial);
+      setPriors(buildInitialAbcPriors(model.parameters));
     }
   }
+
+  const configValidation = useMemo(
+    () => validateAbcSmcConfig({ nParticles: nParticlesInput, nPopulations: nPopulationsInput, priors }),
+    [nParticlesInput, nPopulationsInput, priors],
+  );
+  const nParticles = configValidation.nParticles;
+  const nPopulations = configValidation.nPopulations;
 
   const activePriors = useMemo(() => {
     return Object.entries(priors)
       .filter(([_, p]) => p.active)
-      .map(([name, p]) => ({ 
-        name, 
-        distribution: 'uniform' as const, 
-        min: p.min, 
-        max: p.max 
+      .map(([name, p]) => ({
+        name,
+        distribution: 'uniform' as const,
+        min: Number(p.min),
+        max: Number(p.max)
       }));
   }, [priors]);
 
@@ -110,7 +197,25 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const dataObsNames = useMemo(() => (parsedData.length > 0 ? Object.keys(parsedData[0].values) : []), [parsedData]);
   const sharedObsNames = useMemo(() => dataObsNames.filter(n => observableNames.includes(n)), [dataObsNames, observableNames]);
 
-  const canRun = activePriors.length > 0 && parsedData.length > 0 && sharedObsNames.length > 0 && !isRunning && !dataError;
+  const canRun =
+    configValidation.isValid &&
+    activePriors.length > 0 &&
+    parsedData.length > 0 &&
+    sharedObsNames.length > 0 &&
+    !isRunning &&
+    !dataError;
+
+  const disabledReason = useMemo(() => {
+    if (isRunning) return 'Inference is currently running';
+    if (configValidation.nParticlesError) return configValidation.nParticlesError;
+    if (configValidation.nPopulationsError) return configValidation.nPopulationsError;
+    if (configValidation.firstPriorError) return configValidation.firstPriorError;
+    if (activePriors.length === 0) return 'Select at least one parameter in Priors Configuration';
+    if (dataError) return `Fix experimental data error: ${dataError}`;
+    if (parsedData.length === 0) return 'Provide experimental data or click Auto-Generate';
+    if (sharedObsNames.length === 0) return 'Experimental data columns must match model observables — click Auto-Generate or update the CSV headers.';
+    return undefined;
+  }, [activePriors.length, configValidation, dataError, isRunning, parsedData.length, sharedObsNames.length]);
 
   const handleRun = async () => {
     if (!model || !canRun) return;
@@ -253,37 +358,54 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm uppercase tracking-tight">ABC-SMC Control</h3>
             <div className={`w-2 h-2 rounded-full ${isRunning ? 'bg-amber-500 animate-pulse' : 'bg-slate-300'}`} />
           </div>
-          
+
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="abc-smc-particles" className="text-xs font-semibold text-slate-500 dark:text-slate-400">Particle Count</label>
-              <Input 
+              <Input
                 id="abc-smc-particles"
-                type="number" 
-                value={nParticles} 
-                onChange={e => setNParticles(Number(e.target.value))}
+                type="number"
+                min={10}
+                max={5000}
+                step={1}
+                value={nParticlesInput}
+                onChange={e => setNParticlesInput(e.target.value)}
+                aria-invalid={configValidation.nParticlesError ? 'true' : 'false'}
                 disabled={isRunning}
-                className="h-9"
+                className={`h-9 ${configValidation.nParticlesError ? 'border-red-500 focus:ring-red-500' : ''}`}
               />
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Higher = better resolution, slower run.</p>
+              {configValidation.nParticlesError ? (
+                <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{configValidation.nParticlesError}</p>
+              ) : (
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">Higher = better resolution, slower run (10–5000).</p>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="abc-smc-populations" className="text-xs font-semibold text-slate-500 dark:text-slate-400">Populations</label>
-              <Input 
+              <Input
                 id="abc-smc-populations"
-                type="number" 
-                value={nPopulations} 
-                onChange={e => setNPopulations(Number(e.target.value))}
+                type="number"
+                min={1}
+                max={50}
+                step={1}
+                value={nPopulationsInput}
+                onChange={e => setNPopulationsInput(e.target.value)}
+                aria-invalid={configValidation.nPopulationsError ? 'true' : 'false'}
                 disabled={isRunning}
-                className="h-9"
+                className={`h-9 ${configValidation.nPopulationsError ? 'border-red-500 focus:ring-red-500' : ''}`}
               />
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of tolerance reduction steps.</p>
+              {configValidation.nPopulationsError ? (
+                <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{configValidation.nPopulationsError}</p>
+              ) : (
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of tolerance reduction steps (1–50).</p>
+              )}
             </div>
 
-            <Button 
-              onClick={handleRun} 
-              disabled={!canRun} 
+            <Button
+              onClick={handleRun}
+              disabled={!canRun}
+              title={disabledReason}
               className="w-full h-10 mt-2 font-bold bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] transition-all"
             >
               {isRunning ? (
@@ -298,10 +420,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                 </div>
               )}
             </Button>
-            
-            {!isRunning && activePriors.length > 0 && parsedData.length > 0 && sharedObsNames.length === 0 && (
-              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium">
-                ⚠️ Cannot run: The experimental data has no observables that match the current model. Check the column names!
+
+            {!isRunning && !canRun && disabledReason && (
+              <p role="status" className="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-medium">
+                ⚠️ {disabledReason}
               </p>
             )}
 
@@ -312,8 +434,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                   <span>Dist: {formatValue(progress.bestDistance)}</span>
                 </div>
                 <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
-                  <div 
-                    className="bg-indigo-500 h-full transition-all duration-500 ease-out" 
+                  <div
+                    className="bg-indigo-500 h-full transition-all duration-500 ease-out"
                     style={{ width: `${((progress.population + 1) / progress.totalPopulations) * 100}%` }}
                   />
                 </div>
@@ -345,23 +467,26 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm uppercase tracking-tight">Priors Configuration</h3>
             <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 rounded">{activePriors.length} Selected</span>
           </div>
-          
+
           <div className="overflow-y-auto flex-1 -mr-2 pr-2 space-y-1">
             {Object.entries(model.parameters).map(([name, value]) => {
-              const spec = priors[name] || { min: 0, max: 0, active: false };
+              const spec = priors[name] || { min: '0', max: '1', active: false };
+              const priorError = configValidation.priorErrors[name];
               return (
-                <div 
-                  key={name} 
+                <div
+                  key={name}
                   className={`group flex flex-col gap-2 p-3 rounded-lg border transition-all ${
-                    spec.active 
-                      ? 'border-indigo-200 bg-indigo-50/20 dark:border-indigo-800/30' 
+                    spec.active
+                      ? priorError
+                        ? 'border-red-300 bg-red-50/30 dark:border-red-800/60'
+                        : 'border-indigo-200 bg-indigo-50/20 dark:border-indigo-800/30'
                       : 'border-transparent opacity-60 grayscale hover:grayscale-0 hover:bg-slate-50 dark:bg-slate-900/50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
-                      <input 
-                        type="checkbox" 
+                      <input
+                        type="checkbox"
                         checked={spec.active}
                         onChange={e => setPriors(prev => ({...prev, [name]: {...prev[name], active: e.target.checked}}))}
                         disabled={isRunning}
@@ -371,31 +496,44 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                     </label>
                     <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">cur: {formatValue(value)}</span>
                   </div>
-                  
+
                   {spec.active && (
-                    <div className="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-200">
-                      <div className="flex-1">
-                        <input 
-                          type="number" 
-                          value={spec.min}
-                          onChange={e => setPriors(prev => ({...prev, [name]: {...prev[name], min: Number(e.target.value)}}))}
-                          className="w-full text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-1 focus:ring-1 focus:ring-indigo-300 outline-none"
-                          disabled={isRunning}
-                          aria-label={`${name} min`}
-                        />
+                    <>
+                      <div className="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex-1">
+                          <input
+                            type="number"
+                            step="any"
+                            value={spec.min}
+                            onChange={e => setPriors(prev => ({...prev, [name]: {...prev[name], min: e.target.value}}))}
+                            aria-invalid={priorError ? 'true' : 'false'}
+                            className={`w-full text-[10px] bg-white dark:bg-slate-900 border rounded px-1.5 py-1 focus:ring-1 outline-none ${
+                              priorError ? 'border-red-500 focus:ring-red-400' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-300'
+                            }`}
+                            disabled={isRunning}
+                            aria-label={`${name} min`}
+                          />
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">to</span>
+                        <div className="flex-1">
+                          <input
+                            type="number"
+                            step="any"
+                            value={spec.max}
+                            onChange={e => setPriors(prev => ({...prev, [name]: {...prev[name], max: e.target.value}}))}
+                            aria-invalid={priorError ? 'true' : 'false'}
+                            className={`w-full text-[10px] bg-white dark:bg-slate-900 border rounded px-1.5 py-1 focus:ring-1 outline-none ${
+                              priorError ? 'border-red-500 focus:ring-red-400' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-300'
+                            }`}
+                            disabled={isRunning}
+                            aria-label={`${name} max`}
+                          />
+                        </div>
                       </div>
-                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">to</span>
-                      <div className="flex-1">
-                        <input 
-                          type="number" 
-                          value={spec.max}
-                          onChange={e => setPriors(prev => ({...prev, [name]: {...prev[name], max: Number(e.target.value)}}))}
-                          className="w-full text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-1 focus:ring-1 focus:ring-indigo-300 outline-none"
-                          disabled={isRunning}
-                          aria-label={`${name} max`}
-                        />
-                      </div>
-                    </div>
+                      {priorError && (
+                        <p role="alert" className="text-[10px] font-medium text-red-600 dark:text-red-400">{priorError}</p>
+                      )}
+                    </>
                   )}
                 </div>
               );
@@ -412,9 +550,9 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
               Experimental Data Editor
             </h3>
             <div className="flex gap-2">
-                 <Button 
-                   variant="subtle" 
-                   className="h-6 px-2 text-[10px]" 
+                 <Button
+                   variant="subtle"
+                   className="h-6 px-2 text-[10px]"
                    onClick={async () => {
                      if (!model) return;
                      try {
@@ -424,20 +562,20 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                         t_end: simulationOptions.t_end || 10,
                         n_steps: simulationOptions.n_steps || 100,
                        });
-                       
+
                        const obsNames = model.observables.map(o => o.name);
                        let csv = `time, ${obsNames.join(', ')}\n`;
-                       
+
                        const totalPoints = res.data.length;
                        const step = Math.max(1, Math.floor((totalPoints - 1) / 9));
-                       
+
                        const selectedIndices = [];
                        for (let i = 0; i < totalPoints; i += step) selectedIndices.push(i);
                        if (selectedIndices[selectedIndices.length - 1] !== totalPoints - 1) {
                           if (selectedIndices.length >= 10) selectedIndices[selectedIndices.length - 1] = totalPoints - 1;
                           else selectedIndices.push(totalPoints - 1);
                        }
-                       
+
                        for (const idx of selectedIndices) {
                          const row = res.data[idx];
                          const rowVals = [String(row.time)];
@@ -450,11 +588,11 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                          }
                          csv += rowVals.join(', ') + '\n';
                        }
-                       
+
                        setDataInput(csv);
                      } catch (e) {
                        console.error("Auto-generate failed", e);
-                       setDataInput(DEFAULT_DATA); 
+                       setDataInput(DEFAULT_DATA);
                      }
                    }}
                  >
@@ -512,7 +650,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                         {result.numParticles} returned particles
                       </div>
                     </div>
-                    
+
                     <div className="space-y-6">
                       <div className="grid grid-cols-2 gap-4">
                         <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
@@ -543,10 +681,12 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                               </div>
                               <div className="w-full bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 h-1 rounded-full relative overflow-hidden">
                                 {(() => {
-                                  const pos = (stats.mean - stats.priorMin) / (stats.priorMax - stats.priorMin);
-                                  return <div 
-                                    className="absolute bg-emerald-500 h-full w-4 -ml-2 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]" 
-                                    style={{ left: `${Math.min(100, Math.max(0, pos * 100))}%` }} 
+                                  if (!Number.isFinite(stats.priorMin) || !Number.isFinite(stats.priorMax) || stats.priorMax <= stats.priorMin) return null;
+                                  const rawPos = (stats.mean - stats.priorMin) / (stats.priorMax - stats.priorMin);
+                                  const pos = Number.isFinite(rawPos) ? rawPos : 0.5;
+                                  return <div
+                                    className="absolute bg-emerald-500 h-full w-4 -ml-2 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]"
+                                    style={{ left: `${Math.min(100, Math.max(0, pos * 100))}%` }}
                                   />;
                                 })()}
                               </div>
@@ -598,7 +738,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                 </div>
             </Card>
         ) : (
-          <EmptyState 
+          <EmptyState
             icon={<div className="text-4xl text-indigo-500">🧬</div>}
             title="Bayesian Inference"
             description="Run SMC to infer parameter posterior distributions from experimental data. Configure your priors and data to begin."
@@ -607,17 +747,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
               onClick: () => handleRun(),
               icon: <span>⚡</span>,
               disabled: !canRun,
-              title: !canRun
-                ? activePriors.length === 0
-                  ? 'Select at least one active prior parameter'
-                  : dataError
-                    ? `Fix experimental data error: ${dataError}`
-                    : parsedData.length === 0
-                      ? 'Provide experimental data or click Auto-Generate'
-                      : sharedObsNames.length === 0
-                        ? 'Experimental data columns must match model observables (or click Auto-Generate)'
-                        : 'Inference is currently running'
-                : undefined,
+              title: !canRun ? disabledReason : undefined,
             }}
           />
         )}

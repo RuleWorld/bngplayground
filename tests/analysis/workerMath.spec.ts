@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeWithBng3, runFiniteActionsWithBng3 } from '../../services/bng3Loader';
+import { profileLikelihood } from '../../services/analysis/ProfileLikelihood';
 
 const bnglSource = `begin model
 begin parameters
@@ -57,4 +58,66 @@ it('distinguishes confounding from zero sensitivity in the pinned FIM response',
   });
   expect(result.rank).toBe(1);
   expect(result.unidentifiableParameters).toEqual([]);
+});
+
+describe('Julia-parity profile likelihood (MLE-anchored continuation + crossing bisection)', () => {
+  it('recovers exact 95% CI on a coarse grid and distinguishes one-sided vs flat confounded profiles', async () => {
+    const times = [0, 1, 2, 3, 5];
+    const expData = times.map(t => ({ time: t, values: { X: 100 * Math.exp(-0.7 * t) } }));
+
+    // 1. Identifiable 1-parameter decay on wide bounds [0.02, 2] with coarse nGrid=15
+    const pl1 = await profileLikelihood({
+      simulate: (overrides) => runFiniteActionsWithBng3({
+        bnglSource, mode: 'one_phase', parameterOverrides: overrides,
+        phaseOptions: { method: 'ode', t_start: 0, t_end: 5, sample_times: times },
+      }),
+      parameters: { k: 0.7 },
+      parameterNames: ['k'],
+      experimentalData: expData,
+      nGrid: 15,
+      bounds: { k: { min: 0.02, max: 2 } },
+    });
+    expect(pl1.threshold).toBeCloseTo(3.8414588, 4);
+    expect(pl1.profiles.k.ciStatus).toBe('bounded');
+    expect(pl1.profiles.k.identifiability).toBe('identifiable');
+    expect(pl1.profiles.k.ci?.lower).toBeCloseTo(0.6763, 3);
+    expect(pl1.profiles.k.ci?.upper).toBeCloseTo(0.7250, 3);
+
+    // 2. Confounded parallel decay (k1 + k2 = 0.7): one-sided on [0.02, 2], flat on [0.1, 0.6]
+    const confounded = bnglSource
+      .replace('k 0.2', 'k1 0.35\n  k2 0.35')
+      .replace('A() -> 0 k', 'A() -> 0 k1\n  A() -> 0 k2');
+    const simConfounded = (overrides: Record<string, number>) => runFiniteActionsWithBng3({
+      bnglSource: confounded, mode: 'one_phase', parameterOverrides: overrides,
+      phaseOptions: { method: 'ode', t_start: 0, t_end: 5, sample_times: times },
+    });
+    const plOneSided = await profileLikelihood({
+      simulate: simConfounded,
+      parameters: { k1: 0.35, k2: 0.35 },
+      parameterNames: ['k1'],
+      nuisanceParameterNames: ['k1', 'k2'],
+      experimentalData: expData,
+      nGrid: 11,
+      bounds: { k1: { min: 0.02, max: 2 }, k2: { min: 0.02, max: 2 } },
+      maxReoptEval: 80,
+    });
+    expect(plOneSided.profiles.k1.ciStatus).toBe('lower_grid_limited');
+    expect(plOneSided.profiles.k1.ci).toBeNull();
+    expect(plOneSided.profiles.k1.identifiability).toBe('practically_unidentifiable');
+    expect(plOneSided.profiles.k1.ciGridRange?.upper).toBeCloseTo(0.705, 2);
+
+    const plFlat = await profileLikelihood({
+      simulate: simConfounded,
+      parameters: { k1: 0.35, k2: 0.35 },
+      parameterNames: ['k1'],
+      nuisanceParameterNames: ['k1', 'k2'],
+      experimentalData: expData,
+      nGrid: 7,
+      bounds: { k1: { min: 0.1, max: 0.6 }, k2: { min: 0.1, max: 0.6 } },
+      maxReoptEval: 80,
+    });
+    expect(plFlat.profiles.k1.flat).toBe(true);
+    expect(plFlat.profiles.k1.ciStatus).toBe('both_grid_limited');
+    expect(plFlat.profiles.k1.identifiability).toBe('structurally_unidentifiable');
+  });
 });

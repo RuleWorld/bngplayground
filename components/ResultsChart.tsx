@@ -7,7 +7,6 @@ import type { ChartZoomDomain } from './charts/ResultsLineChart';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
-import { createSimulationResultsExportDescriptor } from '../services/resultsExport';
 import { getRegisteredModelSource } from '../services/modelSourceRegistry';
 
 const ResultsLineChart = React.lazy(() => import('./charts/ResultsLineChart'));
@@ -523,13 +522,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     }
   };
 
-  const currentViewSeries = useMemo(
-    () => plotSeriesKeys.filter((name) =>
-      (visibleSpecies.size === 0 || visibleSpecies.has(name)) && filterVisibleSpecies(name)),
-    [filterVisibleSpecies, plotSeriesKeys, visibleSpecies],
-  );
-  const currentViewHeaders = useMemo(() => ['time', ...currentViewSeries], [currentViewSeries]);
-  const currentViewRows = useMemo(() => {
+  const buildExportDescriptor = useCallback(async () => {
+    if (!results) return null;
+    const currentViewSeries = plotSeriesKeys.filter((name) =>
+      (visibleSpecies.size === 0 || visibleSpecies.has(name)) && filterVisibleSpecies(name));
+    const currentViewHeaders = ['time', ...currentViewSeries];
     const visibleRows = chartData.filter((row) => {
       if (!currentDomain) return true;
       const time = typeof row.time === 'number' ? row.time : Number(row.time);
@@ -540,10 +537,10 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         && xValue >= currentDomain.x1
         && xValue <= currentDomain.x2;
     });
-    return visibleRows.map((row) => Object.fromEntries(currentViewHeaders.map((header) => [header, row[header]])));
-  }, [chartData, currentDomain, currentViewHeaders, xAxisScale]);
-  const exportDescriptor = useMemo(() => {
-    if (!results) return null;
+    const currentViewRows = visibleRows.map((row) =>
+      Object.fromEntries(currentViewHeaders.map((header) => [header, row[header]])),
+    );
+    const { createSimulationResultsExportDescriptor } = await import('../services/resultsExport');
     return createSimulationResultsExportDescriptor({
       results,
       modelSource,
@@ -553,7 +550,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       currentFigureSvg: () => wrapperRef?.querySelector('svg')?.outerHTML ?? null,
       requestFullSpeciesData: onRequestSpeciesData,
     });
-  }, [currentViewHeaders, currentViewRows, modelSource, onRequestSpeciesData, results, simulationOptions, wrapperRef]);
+  }, [chartData, currentDomain, filterVisibleSpecies, modelSource, onRequestSpeciesData, plotSeriesKeys, results, simulationOptions, visibleSpecies, wrapperRef, xAxisScale]);
 
   if (!results || sourceData.length === 0) {
     return (
@@ -739,14 +736,14 @@ export const ResultsChart: React.FC<ResultsChartProps & {
           <div className="flex items-center gap-2 min-w-0">
             <div className="inline-flex gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md shrink-0">
               <button
-                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'all' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100'}`}
                 onClick={() => setFilterMode('all')}
                 aria-pressed={filterMode === 'all'}
               >
                 All
               </button>
               <button
-                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-100'}`}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-medium rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-blue-400 ${filterMode === 'search' ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100'}`}
                 onClick={() => setFilterMode('search')}
                 aria-pressed={filterMode === 'search'}
               >
@@ -823,7 +820,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
               <span className="@[520px]:hidden">Reset</span>
             </button>
 
-            {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-2.5 py-1.5 text-xs" />}
+            <ResultsExportControl
+              getDescriptor={buildExportDescriptor}
+              analysisType="Time Courses"
+              className="px-2.5 py-1.5 text-xs"
+            />
           </div>
         </div>
       </div>
