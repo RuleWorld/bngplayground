@@ -121,10 +121,10 @@ describe('BifurcationTab observable selection, cancellation, and model-switch hy
       expect(screen.getByTestId('scatter-chart')).toBeTruthy();
     });
 
-    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    expect(analyzeSpy).toHaveBeenCalledTimes(2);
     expect(scanSpy).toHaveBeenCalledTimes(1);
 
-    const stableScatter = capturedScatterProps.find((p) => p.name === 'Stable');
+    const stableScatter = capturedScatterProps.find((p) => p.name === 'Forward Branch');
     expect(stableScatter?.data).toEqual([
       { parameterValue: 0.001, steadyState: 1, stable: true, branchId: 0 },
       { parameterValue: 10, steadyState: 90, stable: true, branchId: 0 },
@@ -166,7 +166,7 @@ describe('BifurcationTab observable selection, cancellation, and model-switch hy
 
     fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
     const cancelBtn = await screen.findByRole('button', { name: /^Cancel$/i });
-    expect(observedSignals).toHaveLength(2);
+    expect(observedSignals).toHaveLength(3);
     expect(observedSignals.every((s) => !s.aborted)).toBe(true);
 
     fireEvent.click(cancelBtn);
@@ -296,8 +296,59 @@ describe('BifurcationTab observable selection, cancellation, and model-switch hy
     expect(scanSpy.mock.calls[1][0]).toMatchObject({ parameterOverrides: { kr: 0.42 } });
     // Uppercase HOPF / SADDLE_NODE / HYSTERESIS must NOT be mislabeled as transcritical
     expect(screen.queryByText(/transcritical/i)).toBeNull();
-    expect(screen.getByText(/hopf/i)).toBeTruthy();
-    expect(screen.getByText(/saddle-node/i)).toBeTruthy();
-    expect(screen.getByText(/hysteresis/i)).toBeTruthy();
+    expect(screen.getAllByText(/hopf/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/saddle-node/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/hysteresis/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('deduplicates coincident forward/backward bifurcations and warns on conserved-moiety saddle-node artifacts', async () => {
+    vi.spyOn(bnglService, 'analyze').mockImplementation(async (kind: string) => {
+      if (kind === 'conservation_laws') {
+        return { analysis: 'conservation_laws', result: { numLaws: 2 } } as never;
+      }
+      return {
+        analysis: 'bifurcation_stability',
+        result: {
+          parameterName: 'kf',
+          hasBistability: false,
+          hasHopf: false,
+          hasSaddleNode: true,
+          bifurcations: [
+            { type: 'SADDLE_NODE', branch: 'forward', paramValue: 0.0227 },
+            { type: 'SADDLE_NODE', branch: 'backward', paramValue: 0.0227 },
+          ],
+        },
+      } as never;
+    });
+    vi.spyOn(bnglService, 'parameterScan').mockResolvedValue({
+      mode: '1d',
+      observableNames: ['FreeA'],
+      oneD: {
+        parameterName: 'kf',
+        values: [
+          { parameterValue: 0.01, observables: { FreeA: 10 } },
+          { parameterValue: 1.0, observables: { FreeA: 5 } },
+        ],
+      },
+    } as never);
+
+    render(
+      <BifurcationTab
+        model={MODEL_A}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 bifurcation\(s\) detected/i)).toBeTruthy();
+    });
+    expect(screen.getByText(/2 conservation law\(s\)/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/Phase Portrait Species 2/i)).toBeNull();
   });
 });
