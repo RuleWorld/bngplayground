@@ -78,13 +78,30 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const isDark = theme === 'dark';
 
   // Parameter selection
-  const [selectedParams, setSelectedParams] = useState<string[]>([]);
-  const [priors, setPriors] = useState<ParameterPrior[]>([]);
+  const [selectedParams, setSelectedParams] = useState<string[]>(() => {
+    if (!model) return [];
+    const names = Object.keys(model.parameters);
+    return names.slice(0, Math.min(3, names.length));
+  });
+  const [priors, setPriors] = useState<ParameterPrior[]>(() => {
+    if (!model) return [];
+    const names = Object.keys(model.parameters);
+    const defaultSelected = names.slice(0, Math.min(3, names.length));
+    return defaultSelected.map(name => {
+      const value = model.parameters[name] ?? 1;
+      return {
+        name,
+        mean: value,
+        std: Math.abs(value) * 0.5 || 0.1,
+        min: Number(Math.max(0, value * 0.1).toPrecision(6)),
+        max: Number((value * 10).toPrecision(6))
+      };
+    });
+  });
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
 
   // Experimental data - initialize with default test data
   const [dataInput, setDataInput] = useState<string>(DEFAULT_TEST_DATA);
-  const [parsedData, setParsedData] = useState<ExperimentalDataPoint[]>([]);
-  const [dataError, setDataError] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'csv' | 'petab'>('csv');
   const [petabText, setPetabText] = useState('');
   const [petabFiles, setPetabFiles] = useState<Partial<Record<PetabFileKey, { name: string; content: string }>>>({});
@@ -112,49 +129,53 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const parameterNames = useMemo(() => (model ? Object.keys(model.parameters) : []), [model]);
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
 
-  // Initialize selected parameters when model changes
-  useEffect(() => {
-    if (!model) {
-      setSelectedParams([]);
-      setPriors([]);
-      setResult(null);
-      setCompletedModelSource(null);
-      return;
-    }
-
+  // Reset selected parameters and priors synchronously when model prop changes
+  if (model !== prevModel) {
+    setPrevModel(model);
     setResult(null);
     setCompletedModelSource(null);
     setError(null);
     setProgress({ current: 0, total: 0, elbo: 0 });
+    if (!model) {
+      setSelectedParams([]);
+      setPriors([]);
+    } else {
+      const defaultSelected = parameterNames.slice(0, Math.min(3, parameterNames.length));
+      setSelectedParams(defaultSelected);
+      setPriors(
+        defaultSelected.map(name => {
+          const value = model.parameters[name] ?? 1;
+          return {
+            name,
+            mean: value,
+            std: Math.abs(value) * 0.5 || 0.1,
+            min: Number(Math.max(0, value * 0.1).toPrecision(6)),
+            max: Number((value * 10).toPrecision(6))
+          };
+        })
+      );
+    }
+  }
 
-    // Select first few parameters by default
-    const defaultSelected = parameterNames.slice(0, Math.min(3, parameterNames.length));
-    setSelectedParams(defaultSelected);
-
-    // Initialize priors from model values
-    const initialPriors: ParameterPrior[] = defaultSelected.map(name => {
-      const value = model.parameters[name] ?? 1;
+  // Derive parsed experimental data from input without cascading effect renders
+  const { parsedData, dataError } = useMemo<{ parsedData: ExperimentalDataPoint[]; dataError: string | null }>(() => {
+    try {
+      return { parsedData: parseExperimentalData(dataInput), dataError: null };
+    } catch (err) {
       return {
-        name,
-        mean: value,
-        std: Math.abs(value) * 0.5 || 0.1,
-        min: Number(Math.max(0, value * 0.1).toPrecision(6)),
-        max: Number((value * 10).toPrecision(6))
+        parsedData: [],
+        dataError: err instanceof Error ? err.message : 'Failed to parse data',
       };
-    });
-    setPriors(initialPriors);
-  }, [model, parameterNames]);
+    }
+  }, [dataInput]);
 
-  // Update priors when selected parameters change
-  useEffect(() => {
+  const syncPriorsForParams = useCallback((nextSelected: string[]) => {
     if (!model) return;
-
     setPriors(prev => {
       const prevMap = new Map(prev.map(p => [p.name, p]));
-      const newPriors: ParameterPrior[] = selectedParams.map(name => {
+      return nextSelected.map(name => {
         const existing = prevMap.get(name);
         if (existing) return existing;
-
         const value = model.parameters[name] ?? 1;
         return {
           name,
@@ -164,33 +185,15 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           max: value * 10
         };
       });
-      return newPriors;
     });
-  }, [selectedParams, model]);
-
-  // Parse experimental data
-  const parseData = useCallback((input: string) => {
-    try {
-      const data = parseExperimentalData(input);
-      setParsedData(data);
-      setDataError(null);
-    } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Failed to parse data');
-      setParsedData([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    parseData(dataInput);
-  }, [dataInput, parseData]);
+  }, [model]);
 
   const handleParamToggle = (paramName: string) => {
-    setSelectedParams(prev => {
-      if (prev.includes(paramName)) {
-        return prev.filter(p => p !== paramName);
-      }
-      return [...prev, paramName];
-    });
+    const nextSelected = selectedParams.includes(paramName)
+      ? selectedParams.filter(p => p !== paramName)
+      : [...selectedParams, paramName];
+    setSelectedParams(nextSelected);
+    syncPriorsForParams(nextSelected);
   };
 
   const updatePrior = (name: string, field: keyof ParameterPrior, value: number) => {
@@ -283,8 +286,6 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     setVisibleFitSeries(new Set());
     setFitInputData([]);
     setDataInput(DEFAULT_TEST_DATA);
-    setParsedData([]);
-    setDataError(null);
     setPetabText('');
     setPetabFiles({});
   };
@@ -413,7 +414,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
           effectiveData = petab.measurements;
           effectiveParamBounds = petab.paramBounds;
-          setSelectedParams(petab.paramBounds.map((p) => p.name));
+          const petabParamNames = petab.paramBounds.map((p) => p.name);
+          setSelectedParams(petabParamNames);
+          syncPriorsForParams(petabParamNames);
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : String(err);
           setError(`PEtab parse error: ${message}`);
@@ -831,8 +834,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               />
             </div>
             <div className="flex gap-2 items-center mt-2">
-              <label className="text-xs text-slate-600 dark:text-slate-400">Regularization:</label>
+              <label htmlFor="pe-regularization" className="text-xs text-slate-600 dark:text-slate-400">Regularization:</label>
               <select
+                id="pe-regularization"
                 className="text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1"
                 value={regType}
                 onChange={e => setRegType(e.target.value as 'none' | 'l1' | 'l2' | 'elastic-net')}
@@ -844,6 +848,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               </select>
               {regType !== 'none' && (
                 <Input
+                  aria-label="Regularization lambda"
                   className="w-20 text-xs"
                   type="number"
                   step="0.001"
@@ -1020,7 +1025,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                     <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-600' : 'text-amber-500'}`}>
                       {sharedObsNames.length > 0 ? `✓ ${parsedData.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
                     </span>
-                  ) : <span className="text-slate-400">No data parsed</span>}
+                  ) : <span className="text-slate-600 dark:text-slate-400">No data parsed</span>}
                 </>
               ) : (
                 <>

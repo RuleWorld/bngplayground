@@ -67,7 +67,7 @@ function formatBNGLMini(code: string): string {
 import MonacoEditor from './MonacoEditor';
 import { EditorTabBar } from './workspace/EditorTabBar';
 import { ConflictBanner } from './workspace/ConflictBanner';
-import type { OpenTab } from '../services/workspace/types';
+import type { OpenTab, SavedSimulationControls } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 
@@ -104,6 +104,7 @@ interface EditorPanelProps {
   lastResized?: number;
   isCollapsed?: boolean;
   onExpand?: () => void;
+  onCollapse?: () => void;
   onRunQuick?: () => void;
   // Workspace IDE integration
   workspaceTabs?: OpenTab[];
@@ -116,6 +117,10 @@ interface EditorPanelProps {
   onUnlockReadOnlyTab?: (tabId: string) => void;
   onResolveConflictKeepMine?: (tabId: string) => void;
   onResolveConflictReloadFromDisk?: (tabId: string) => void;
+  savedSimulationControls?: SavedSimulationControls | null;
+  simulationControlsScopeKey?: string;
+  onSimulationControlsChange?: (controls: SavedSimulationControls | null) => void;
+  hasProjectControlPersistence?: boolean;
 }
 
 export const EditorPanel: React.FC<EditorPanelProps> = ({
@@ -146,6 +151,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   lastResized,
   isCollapsed,
   onExpand,
+  onCollapse,
   onRunQuick,
   workspaceTabs,
   activeWorkspaceTab,
@@ -157,6 +163,10 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   onUnlockReadOnlyTab,
   onResolveConflictKeepMine,
   onResolveConflictReloadFromDisk,
+  savedSimulationControls,
+  simulationControlsScopeKey,
+  onSimulationControlsChange,
+  hasProjectControlPersistence,
 }) => {
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   // removed first-time-open example gallery state
@@ -318,6 +328,17 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               )}
             </div>
           </h2>
+          {onCollapse && (
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="Collapse editor to give more room to visualizations"
+              aria-label="Collapse editor panel"
+              className="rounded px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
+            >
+              ⟨ Hide
+            </button>
+          )}
         </div>
 
         {/* Compact intro banner */}
@@ -471,6 +492,10 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               modelExists={modelExists}
               model={model}
               onMethodChange={onSimulationMethodChange}
+              savedControls={savedSimulationControls}
+              controlsScopeKey={simulationControlsScopeKey}
+              onControlsChange={onSimulationControlsChange}
+              hasProjectPersistence={hasProjectControlPersistence}
             />
           </div>
         </div>

@@ -263,7 +263,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                 disabled={isRunning}
                 className="h-9"
               />
-              <p className="text-[10px] text-slate-400">Higher = better resolution, slower run.</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Higher = better resolution, slower run.</p>
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -276,7 +276,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                 disabled={isRunning}
                 className="h-9"
               />
-              <p className="text-[10px] text-slate-400">Number of tolerance reduction steps.</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of tolerance reduction steps.</p>
             </div>
 
             <Button 
@@ -367,7 +367,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                       />
                       <span className="text-xs font-mono font-bold truncate max-w-[120px]">{name}</span>
                     </label>
-                    <span className="text-[10px] font-mono text-slate-400">cur: {formatValue(value)}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">cur: {formatValue(value)}</span>
                   </div>
                   
                   {spec.active && (
@@ -382,7 +382,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                           aria-label={`${name} min`}
                         />
                       </div>
-                      <span className="text-[10px] font-bold text-slate-300">to</span>
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">to</span>
                       <div className="flex-1">
                         <input 
                           type="number" 
@@ -475,10 +475,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
             {dataError ? (
               <span className="text-red-500 font-bold">{dataError}</span>
             ) : parsedData.length > 0 ? (
-              <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-600' : 'text-amber-500'}`}>
+              <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
                 {sharedObsNames.length > 0 ? `✓ ${parsedData.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
               </span>
-            ) : <span className="text-slate-400">No data parsed</span>}
+            ) : <span className="text-slate-600 dark:text-slate-400">No data parsed</span>}
           </div>
         </Card>
 
@@ -514,13 +514,13 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                     <div className="space-y-6">
                       <div className="grid grid-cols-2 gap-4">
                         <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Particles</div>
+                          <div className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase mb-1">Particles</div>
                           <div className="text-xl font-mono font-black text-indigo-600 dark:text-indigo-400 truncate">
                             {result.numParticles}
                           </div>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Evaluations</div>
+                          <div className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase mb-1">Evaluations</div>
                           <div className="text-xl font-mono font-black text-slate-700 dark:text-slate-200">
                             {result.totalSimulations.toLocaleString()}
                           </div>
@@ -537,7 +537,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                             <div key={name} className="flex flex-col gap-1">
                               <div className="flex justify-between items-center text-[10px]">
                                 <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{name}</span>
-                                <span className="text-slate-400">Mean: {formatValue(stats.mean)}</span>
+                                <span className="text-slate-600 dark:text-slate-400">Mean: {formatValue(stats.mean)}</span>
                               </div>
                               <div className="w-full bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-800 h-1 rounded-full relative overflow-hidden">
                                 {(() => {
@@ -566,7 +566,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="text-left text-slate-400 font-black uppercase tracking-widest text-[10px] border-b pb-4">
+                    <tr className="text-left text-slate-600 dark:text-slate-400 font-black uppercase tracking-widest text-[10px] border-b pb-4">
                       <th className="pb-4">Parameter</th>
                       <th className="pb-4">Posterior Mean</th>
                       <th className="pb-4">Prior Range</th>

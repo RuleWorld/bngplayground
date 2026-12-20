@@ -57,6 +57,8 @@ interface VisualizationPanelProps {
   onRestoreVersion?: (code: string) => void;
   onRequestPreparedNetwork?: () => Promise<void>;
   onRequestSpeciesData?: () => Promise<SimulationResults>;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 const TabButton: React.FC<{
@@ -100,6 +102,8 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   onRestoreVersion,
   onRequestPreparedNetwork,
   onRequestSpeciesData,
+  isExpanded = false,
+  onToggleExpand,
 }) => {
   const [visibleSpecies, setVisibleSpecies] = useState<Set<string>>(() =>
     model ? new Set(model.observables.map((o) => o.name)) : new Set()
@@ -420,9 +424,10 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
 
         </nav>
 
-        {/* Network View Toggle - only visible on Network tab */}
-        {activeTab === 1 && (
-          <div role="group" aria-label="Network View Mode" className="flex flex-wrap items-center gap-0.5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 ml-auto my-1 max-w-full min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto my-1 min-w-0">
+          {/* Network View Toggle - only visible on Network tab */}
+          {activeTab === 1 && (
+            <div role="group" aria-label="Network View Mode" className="flex flex-wrap items-center gap-0.5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-0.5 max-w-full min-w-0">
             <button
               onClick={() => setNetworkViewMode('contact')}
               aria-pressed={networkViewMode === 'contact'}
@@ -482,7 +487,25 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
               Analysis
             </button>
           </div>
-        )}
+          )}
+
+          {onToggleExpand && (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              aria-pressed={isExpanded}
+              title={isExpanded ? 'Restore split view' : 'Expand visualization panel (collapse editor)'}
+              aria-label={isExpanded ? 'Restore split view' : 'Expand visualization panel'}
+              className={`rounded border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                isExpanded
+                  ? 'border-teal-500/60 bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              {isExpanded ? 'Split' : 'Expand'}
+            </button>
+          )}
+        </div>
       </div>
 
 
@@ -774,7 +797,7 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
             />
             <ErrorBoundary label="tab:comparison">
               <div className="flex-1 min-h-0">
-                <ComparisonPanel model={model} baseResults={results} bnglText={bnglCode} />
+                <ComparisonPanel model={model} baseResults={results} bnglText={bnglCode} simulationOptions={simulationOptions} />
               </div>
             </ErrorBoundary>
           </div>
@@ -834,7 +857,12 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
               plotDescription="The UMAP map on the left shows how different stochastic runs cluster together. Selecting a run displays its specific observable trajectory on the right."
             />
             <ErrorBoundary label="tab:trajectory-explorer">
-              <TrajectoryExplorerTab model={model} bnglText={bnglCode} />
+              <TrajectoryExplorerTab
+                model={model}
+                bnglText={bnglCode}
+                simulationOptions={simulationOptions}
+                simulationMethod={simulationMethod}
+              />
             </ErrorBoundary>
           </div>
         )}

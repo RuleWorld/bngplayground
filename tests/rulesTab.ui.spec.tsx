@@ -32,4 +32,32 @@ describe('RulesTab UI', () => {
     expect(screen.getByText('Context', { exact: true })).toBeTruthy();
     expect(screen.queryByText('Modifies', { exact: true })).toBeNull();
   });
+
+  it('inspects rules for fixed-species models containing $Ag(DNP) and @EC:$Lig(a)', () => {
+    const fixedSpeciesModel = `begin model
+begin parameters
+  kf 0.1
+end parameters
+begin molecule types
+  Ag(DNP)
+  R(a)
+end molecule types
+begin seed species
+  $Ag(DNP) 100
+  @EC:$Ag(DNP) 50
+  R(a) 25
+end seed species
+begin observables
+  Molecules Bound R(a!+)
+end observables
+begin reaction rules
+  Bind: Ag(DNP) + R(a) -> Ag(DNP!1).R(a!1) kf
+end reaction rules
+end model`;
+    const model = parseBNGLStrict(fixedSpeciesModel);
+
+    render(<RulesTab model={model} results={null} selectedRuleId="Bind" />);
+
+    expect(screen.getByRole('heading', { name: 'Bind' })).toBeTruthy();
+  });
 });

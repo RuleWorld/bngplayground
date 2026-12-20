@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { UMAP } from 'umap-js';
 import {
     ScatterChart,
@@ -10,7 +10,8 @@ import {
     CartesianGrid
 } from 'recharts';
 import { BNGLModel, SimulationResults, SimulationOptions } from '../../types';
-import { resolveSimulationControlDefaults } from '../SimulationControls';
+import { resolveSimulationControlDefaults, sanitizeSimulationControlOptions } from '../SimulationControls';
+import { resolveAutoMethod } from '../../services/bngl/simulationOptions';
 import {
     bnglWorkerPool,
     isSharedEnsembleResultsHandle,
@@ -33,6 +34,49 @@ import { createTrajectoryResultsExportDescriptor } from '../../services/resultsE
 interface TrajectoryExplorerTabProps {
     model: BNGLModel | null;
     bnglText?: string;
+    simulationOptions?: SimulationOptions | null;
+    simulationMethod?: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim';
+}
+
+type EnsembleMethod = 'ssa' | 'pla' | 'psa' | 'nf';
+
+function resolveEnsembleMethodDefault(
+    model: BNGLModel | null,
+    simulationMethod?: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'nfsim',
+): EnsembleMethod {
+    const candidate =
+        simulationMethod === 'nf' || simulationMethod === 'nfsim'
+            ? 'nf'
+            : simulationMethod === 'ssa' || simulationMethod === 'pla' || simulationMethod === 'psa'
+                ? simulationMethod
+                : model
+                    ? resolveAutoMethod(model, 'default')
+                    : 'ssa';
+
+    if (candidate === 'nf' || candidate === 'nfsim') return 'nf';
+    if (candidate === 'ssa' || candidate === 'pla' || candidate === 'psa') return candidate;
+    return 'ssa';
+}
+
+function resolveEnsembleHorizonDefaults(
+    model: BNGLModel | null,
+    method: EnsembleMethod,
+    simulationOptions?: SimulationOptions | null,
+): { tEnd: string; nSteps: string } {
+    const modelDefaults = resolveSimulationControlDefaults(model, method);
+    const hasMainTEnd =
+        typeof simulationOptions?.t_end === 'number' &&
+        Number.isFinite(simulationOptions.t_end) &&
+        simulationOptions.t_end > 0;
+    const hasMainNSteps =
+        typeof simulationOptions?.n_steps === 'number' &&
+        Number.isFinite(simulationOptions.n_steps) &&
+        simulationOptions.n_steps >= 1;
+
+    return {
+        tEnd: hasMainTEnd ? String(simulationOptions!.t_end) : modelDefaults.tEnd,
+        nSteps: hasMainNSteps ? String(Math.floor(simulationOptions!.n_steps!)) : modelDefaults.nSteps,
+    };
 }
 
 interface RunData {
@@ -85,12 +129,38 @@ const getTrajectoryRuns = (
     }));
 };
 
-export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ model, bnglText }) => {
+export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
+    model,
+    bnglText,
+    simulationOptions,
+    simulationMethod,
+}) => {
+    const initialMethod = resolveEnsembleMethodDefault(model, simulationMethod);
+    const initialHorizon = resolveEnsembleHorizonDefaults(model, initialMethod, simulationOptions);
     const [ensembleSize, setEnsembleSize] = useState(50);
-    const [method, setMethod] = useState<'ssa' | 'pla' | 'psa' | 'nf'>('ssa');
+    const [method, setMethod] = useState<EnsembleMethod>(initialMethod);
+    const [tEnd, setTEnd] = useState(initialHorizon.tEnd);
+    const [nSteps, setNSteps] = useState(initialHorizon.nSteps);
+    const [prevSync, setPrevSync] = useState({ model, simulationOptions, simulationMethod });
     const [seed, setSeed] = useState('');
     const [utl, setUtl] = useState('');
     const [poplevel, setPoplevel] = useState('100');
+
+    if (
+        prevSync.model !== model ||
+        prevSync.simulationOptions !== simulationOptions ||
+        prevSync.simulationMethod !== simulationMethod
+    ) {
+        const nextMethod =
+            prevSync.model !== model || prevSync.simulationMethod !== simulationMethod
+                ? resolveEnsembleMethodDefault(model, simulationMethod)
+                : method;
+        const nextHorizon = resolveEnsembleHorizonDefaults(model, nextMethod, simulationOptions);
+        setPrevSync({ model, simulationOptions, simulationMethod });
+        setMethod(nextMethod);
+        setTEnd(nextHorizon.tEnd);
+        setNSteps(nextHorizon.nSteps);
+    }
     const [ensembleResults, setEnsembleResults] = useState<SimulationResults[] | SharedEnsembleResultsHandle | null>(null);
     const [runs, setRuns] = useState<RunData[]>([]);
     const [isSimulating, setIsSimulating] = useState(false);
@@ -106,11 +176,41 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
     const [ensembleExportSettings, setEnsembleExportSettings] = useState<Record<string, unknown> | null>(null);
 
     const abortControllerRef = useRef<AbortController | null>(null);
+    const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+
+    if (prevModel !== model) {
+        setPrevModel(model);
+        setEnsembleResults(null);
+        setRuns([]);
+        setSelectedRunIdx(null);
+        setVisibleObservables(new Set());
+        setEmbeddingObservables(new Set());
+        setObservableWeights({});
+        setError(null);
+        setEnsembleModelSource(null);
+        setEnsembleExportSettings(null);
+        setProgress(0);
+        setIsSimulating(false);
+    }
+
+    useEffect(() => {
+        return () => {
+            abortControllerRef.current?.abort();
+            abortControllerRef.current = null;
+        };
+    }, [model]);
 
     const runEnsemble = async () => {
         if (!model) return;
 
-        const defaults = resolveSimulationControlDefaults(model, method);
+        const defaults = resolveEnsembleHorizonDefaults(model, method, simulationOptions);
+        const sanitizedHorizon = sanitizeSimulationControlOptions(
+            { tEnd, nSteps },
+            {
+                t_end: Number(defaults.tEnd) || 100,
+                n_steps: Number(defaults.nSteps) || 100,
+            },
+        );
 
         setIsSimulating(true);
         setProgress(0);
@@ -130,8 +230,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
         try {
             const options: SimulationOptions = {
                 method,
-                t_end: Number(defaults.tEnd) || 100,
-                n_steps: Number(defaults.nSteps) || 100,
+                t_end: sanitizedHorizon.t_end,
+                n_steps: sanitizedHorizon.n_steps,
                 includeInfluence: false, // Disable DIN for maximum speed in explorer
                 includeSpeciesData: false,
                 includeExpandedNetwork: false,
@@ -154,6 +254,10 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
                 (completed) => setProgress(Math.round((completed / ensembleSize) * 100)),
                 controller.signal,
             );
+
+            if (controller.signal.aborted) {
+                return;
+            }
 
             const runCount = isSharedEnsembleResultsHandle(ensembleResults)
                 ? ensembleResults.runCount
@@ -183,13 +287,15 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
             setObservableWeights(Object.fromEntries(resultObservables.map(name => [name, 1])));
             setRuns(results);
         } catch (err: any) {
-            if (err.name !== 'AbortError') {
+            if (!controller.signal.aborted && err?.name !== 'AbortError') {
                 console.error('Ensemble failed:', err);
-                setError(err.message || String(err) || 'Simulation failed');
+                setError(err?.message || String(err) || 'Simulation failed');
             }
         } finally {
-            setIsSimulating(false);
-            abortControllerRef.current = null;
+            if (abortControllerRef.current === controller) {
+                setIsSimulating(false);
+                abortControllerRef.current = null;
+            }
         }
     };
 
@@ -394,6 +500,44 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
                             <option value="psa">Partial Scaling (PSA)</option>
                             <option value="nf">Network-Free (NFsim)</option>
                         </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <label
+                            htmlFor="te-t-end"
+                            className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                            title="Simulation end time (defaults to the active experiment or model action horizon)"
+                        >
+                            T End
+                        </label>
+                        <input
+                            id="te-t-end"
+                            type="number"
+                            inputMode="decimal"
+                            value={tEnd}
+                            onChange={(e) => setTEnd(e.target.value)}
+                            disabled={isSimulating}
+                            className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center"
+                        />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <label
+                            htmlFor="te-n-steps"
+                            className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                            title="Number of output time intervals"
+                        >
+                            Steps
+                        </label>
+                        <input
+                            id="te-n-steps"
+                            type="number"
+                            inputMode="numeric"
+                            value={nSteps}
+                            onChange={(e) => setNSteps(e.target.value)}
+                            disabled={isSimulating}
+                            className="w-20 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center"
+                        />
                     </div>
 
                     {/* Seed input for stochastic methods */}

@@ -3,8 +3,8 @@
  * Runs two simulations with different parameters and shows results together.
  */
 
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { BNGLModel, SimulationResults } from '../types';
+import React, { useMemo, useState, useCallback } from 'react';
+import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
@@ -21,24 +21,43 @@ interface ComparisonPanelProps {
   model: BNGLModel | null;
   baseResults: SimulationResults | null;
   bnglText?: string;
+  simulationOptions?: SimulationOptions | null;
 }
 
-export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseResults, bnglText }) => {
+export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseResults, bnglText, simulationOptions }) => {
   const [isComparing, setIsComparing] = useState(false);
   const [comparisonResults, setComparisonResults] = useState<SimulationResults | null>(null);
+  const [appliedComparison, setAppliedComparison] = useState<{ param: string; factor: number } | null>(null);
   const [selectedParam, setSelectedParam] = useState<string>('');
   const [comparisonFactor, setComparisonFactor] = useState<number>(2);
   const [error, setError] = useState<string | null>(null);
   const [visibleObservables, setVisibleObservables] = useState<Set<string>>(new Set());
   const [comparisonModelSource, setComparisonModelSource] = useState<string | null>(null);
+  const [prevSync, setPrevSync] = useState<{ model: BNGLModel | null; baseResults: SimulationResults | null }>({
+    model,
+    baseResults,
+  });
 
-  useEffect(() => {
+  if (prevSync.model !== model || prevSync.baseResults !== baseResults) {
+    const modelChanged = prevSync.model !== model;
+    setPrevSync({ model, baseResults });
     setComparisonResults(null);
+    setAppliedComparison(null);
     setComparisonModelSource(null);
-  }, [baseResults]);
+    if (modelChanged) {
+      setError(null);
+      if (selectedParam && (!model || !Object.prototype.hasOwnProperty.call(model.parameters, selectedParam))) {
+        setSelectedParam('');
+      }
+    }
+  }
 
   // Convert parameters Record to array for easier UI handling
   const parameterEntries = model ? Object.entries(model.parameters) : [];
+  const effectiveSelectedParam =
+    selectedParam && model && Object.prototype.hasOwnProperty.call(model.parameters, selectedParam)
+      ? selectedParam
+      : '';
 
   const observableNames = useMemo(() => {
     return model?.observables?.map((o) => o.name) ?? [];
@@ -50,20 +69,24 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
   }, [model]);
 
   const runComparison = useCallback(async () => {
-    if (!model || !selectedParam) return;
+    if (!model || !effectiveSelectedParam) return;
+
+    const targetParam = effectiveSelectedParam;
+    const targetFactor = comparisonFactor;
 
     setIsComparing(true);
     setError(null);
     setComparisonResults(null);
+    setAppliedComparison(null);
     setComparisonModelSource(null);
 
     try {
       // Find the parameter value
-      const originalValue = model.parameters[selectedParam];
+      const originalValue = model.parameters[targetParam];
       if (originalValue === undefined) throw new Error('Parameter not found');
 
-      const newValue = originalValue * comparisonFactor;
-      const comparisonOptions = defaultComparisonOptions ?? {
+      const newValue = originalValue * targetFactor;
+      const comparisonOptions = simulationOptions ?? defaultComparisonOptions ?? {
         method: 'default' as const,
         t_end: 100,
         n_steps: 100,
@@ -74,32 +97,41 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
       if (source && typeof bnglService.simulateWithSourceOverrides === 'function') {
         results = await bnglService.simulateWithSourceOverrides(
           source,
-          { [selectedParam]: newValue },
+          { [targetParam]: newValue },
           comparisonOptions,
-          { description: `Comparison: ${selectedParam} × ${comparisonFactor}` }
+          { description: `Comparison: ${targetParam} × ${targetFactor}` }
         );
       } else {
         results = await bnglService.simulatePreparedWithOverrides(
-          { [selectedParam]: newValue },
+          { [targetParam]: newValue },
           comparisonOptions,
-          { description: `Comparison: ${selectedParam} × ${comparisonFactor}` },
+          { description: `Comparison: ${targetParam} × ${targetFactor}` },
           model
         );
       }
 
       setComparisonResults(results);
+      setAppliedComparison({ param: targetParam, factor: targetFactor });
       setComparisonModelSource(bnglText || null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Comparison failed');
       setComparisonResults(null);
+      setAppliedComparison(null);
     } finally {
       setIsComparing(false);
     }
-  }, [bnglText, comparisonFactor, defaultComparisonOptions, model, selectedParam]);
+  }, [bnglText, comparisonFactor, defaultComparisonOptions, effectiveSelectedParam, model, simulationOptions]);
+
+  const displayedFactor = appliedComparison?.factor ?? comparisonFactor;
+  const displayedParam = appliedComparison?.param ?? effectiveSelectedParam;
+  const controlsOutOfSync = Boolean(
+    appliedComparison &&
+    (effectiveSelectedParam !== appliedComparison.param || comparisonFactor !== appliedComparison.factor)
+  );
 
   // Merge base and comparison results for plotting
   const mergedData = useMemo(() => {
-    if (!baseResults?.data || !comparisonResults?.data) return null;
+    if (!baseResults?.data || !comparisonResults?.data || !appliedComparison) return null;
 
     const baseData = baseResults.data;
     const compData = comparisonResults.data;
@@ -122,20 +154,20 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
       if (compData[i]) {
         for (const key in compData[i]) {
           if (key !== 'time' && Object.prototype.hasOwnProperty.call(compData[i], key)) {
-            merged[`${key} (${comparisonFactor}×)`] = compData[i][key];
+            merged[`${key} (${displayedFactor}×)`] = compData[i][key];
           }
         }
       }
 
       return merged;
     });
-  }, [baseResults, comparisonResults, comparisonFactor]);
+  }, [appliedComparison, baseResults, comparisonResults, displayedFactor]);
 
   const observablesToPlot = useMemo(() => {
     if (!mergedData || mergedData.length === 0) return [] as string[];
     const keys = new Set(Object.keys(mergedData[0] ?? {}));
-    return observableNames.filter((name) => keys.has(`${name} (base)`) || keys.has(`${name} (${comparisonFactor}×)`));
-  }, [mergedData, observableNames, comparisonFactor]);
+    return observableNames.filter((name) => keys.has(`${name} (base)`) || keys.has(`${name} (${displayedFactor}×)`));
+  }, [mergedData, observableNames, displayedFactor]);
 
   const chartSeries = useMemo<TimeSeriesSeries[]>(() => {
     return observablesToPlot.flatMap((name, index) => {
@@ -147,14 +179,14 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
           strokeWidth: 2
         },
         {
-          name: `${name} (${comparisonFactor}×)`,
+          name: `${name} (${displayedFactor}×)`,
           color,
           strokeWidth: 2,
           strokeDasharray: '5 3'
         }
       ];
     });
-  }, [observablesToPlot, comparisonFactor]);
+  }, [observablesToPlot, displayedFactor]);
 
   const handleToggleObservable = (name: string) => {
     setVisibleObservables((prev) => toggleSetMember(prev, name));
@@ -202,8 +234,8 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
       resultDescription: 'Both complete trajectories used in the comparison.',
       modelSource: comparisonModelSource,
       settings: {
-        parameter: selectedParam,
-        multiplier: comparisonFactor,
+        parameter: displayedParam,
+        multiplier: displayedFactor,
       },
       fullTable: {
         path: 'data/comparison-trajectories.csv',
@@ -221,15 +253,14 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         headers: currentHeaders,
       },
     });
-  }, [baseResults, comparisonFactor, comparisonModelSource, comparisonResults, mergedData, observableNames, selectedParam, visibleObservables]);
+  }, [baseResults, comparisonModelSource, comparisonResults, displayedFactor, displayedParam, mergedData, observableNames, visibleObservables]);
 
-  useEffect(() => {
-    if (chartSeries.length > 0) {
-      setVisibleObservables(new Set(chartSeries.map(s => s.name)));
-    } else {
-      setVisibleObservables(new Set());
-    }
-  }, [chartSeries]);
+  const chartSeriesKey = chartSeries.map((s) => s.name).join('\0');
+  const [prevSeriesKey, setPrevSeriesKey] = useState(chartSeriesKey);
+  if (prevSeriesKey !== chartSeriesKey) {
+    setPrevSeriesKey(chartSeriesKey);
+    setVisibleObservables(chartSeries.length > 0 ? new Set(chartSeries.map((s) => s.name)) : new Set());
+  }
 
   if (!model) {
     return (
@@ -261,7 +292,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
           </label>
           <select
             id="comparison-param-select"
-            value={selectedParam}
+            value={effectiveSelectedParam}
             onChange={(e) => setSelectedParam(e.target.value)}
             className="w-full rounded border border-slate-300 dark:border-slate-600 dark:border-slate-600 px-2 py-1.5 text-sm bg-white dark:bg-slate-900 dark:bg-slate-800"
           >
@@ -295,7 +326,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         <div className="flex items-end">
           <Button
             onClick={runComparison}
-            disabled={!selectedParam || isComparing || !baseResults}
+            disabled={!effectiveSelectedParam || isComparing || !baseResults}
             variant="primary"
           >
             {isComparing && <LoadingSpinner className="w-4 h-4 mr-2" />}
@@ -318,15 +349,22 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
 
       {mergedData && (
         <div className="mt-4">
-          <div className="flex items-center gap-4 mb-4 text-xs">
+          <div className="flex flex-wrap items-center gap-4 mb-4 text-xs">
             <span className="flex items-center gap-1.5 px-2 py-1 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded border border-slate-100 dark:border-slate-700">
               <span className="w-6 h-0.5 bg-slate-400"></span>
               <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">Base Model</span>
             </span>
             <span className="flex items-center gap-1.5 px-2 py-1 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded border border-slate-100 dark:border-slate-700">
               <span className="w-6 h-0.5 bg-slate-400 border-dashed" style={{ borderBottom: '2px dashed' }}></span>
-              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">Modified ({comparisonFactor}×)</span>
+              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
+                Modified ({displayedParam} × {displayedFactor}×)
+              </span>
             </span>
+            {controlsOutOfSync && (
+              <span role="status" className="text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1 rounded">
+                Settings changed — click Compare to update plot.
+              </span>
+            )}
           </div>
 
           <div className="h-[450px] w-full">

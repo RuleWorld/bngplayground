@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import type { BNGLModel, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -41,11 +41,28 @@ const OPERATORS: { value: ConstraintOperator; label: string }[] = [
 
 export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results, modelSource }) => {
     const [constraints, setConstraints] = useState<Constraint[]>([]);
-    const [verificationResults, setVerificationResults] = useState<ConstraintResult[]>([]);
-    const [isVerifying, setIsVerifying] = useState(false);
+    const [manualVerifiedResults, setManualVerifiedResults] = useState<{
+        resultsRef: SimulationResults | null | undefined;
+        items: ConstraintResult[];
+    } | null>(null);
 
     // Get observable names from model (empty if model is null)
-    const observableNames = model?.observables.map(obs => obs.name) ?? [];
+    const observableNames = useMemo(
+        () => model?.observables.map(obs => obs.name) ?? [],
+        [model],
+    );
+    const observableKey = observableNames.join('\0');
+    const [prevObservableKey, setPrevObservableKey] = useState(observableKey);
+
+    if (prevObservableKey !== observableKey) {
+        setPrevObservableKey(observableKey);
+        const validSet = new Set(observableNames);
+        setConstraints((prev) => {
+            const next = prev.filter((c) => validSet.has(c.observable));
+            return next.length === prev.length ? prev : next;
+        });
+        setManualVerifiedResults(null);
+    }
 
     // Add a new constraint
     const addConstraint = useCallback(() => {
@@ -57,12 +74,13 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             tolerance: 0.01,
         };
         setConstraints(prev => [...prev, newConstraint]);
+        setManualVerifiedResults(null);
     }, [observableNames]);
 
     // Remove a constraint
     const removeConstraint = useCallback((id: string) => {
         setConstraints(prev => prev.filter(c => c.id !== id));
-        setVerificationResults(prev => prev.filter(r => r.constraintId !== id));
+        setManualVerifiedResults(null);
     }, []);
 
     // Update a constraint
@@ -70,6 +88,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         setConstraints(prev => prev.map(c =>
             c.id === id ? { ...c, [field]: value } : c
         ));
+        setManualVerifiedResults(null);
     }, []);
 
     // Evaluate a single constraint against the simulation results
@@ -164,27 +183,38 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         };
     }, [results]);
 
-    // Run verification on all constraints
-    const runVerification = useCallback(() => {
-        setIsVerifying(true);
-
-        const results: ConstraintResult[] = constraints.map(evaluateConstraint);
-        setVerificationResults(results);
-
-        setIsVerifying(false);
-    }, [constraints, evaluateConstraint]);
-
-    // Auto-run verification when results change
-    useEffect(() => {
-        if (results && constraints.length > 0) {
-            runVerification();
+    // Auto-compute verification results when active simulation results and constraints exist.
+    // Clears automatically whenever simulation results become null/empty or constraints are pruned.
+    const computedVerificationResults = useMemo<ConstraintResult[]>(() => {
+        if (!results || !results.data || results.data.length === 0 || constraints.length === 0) {
+            return [];
         }
-    }, [results, constraints.length, runVerification]);
+        return constraints.map(evaluateConstraint);
+    }, [constraints, evaluateConstraint, results]);
+
+    const verificationResults = useMemo<ConstraintResult[]>(() => {
+        if (manualVerifiedResults && manualVerifiedResults.resultsRef === results) {
+            return manualVerifiedResults.items;
+        }
+        return computedVerificationResults;
+    }, [computedVerificationResults, manualVerifiedResults, results]);
+
+    // Explicit re-verification trigger for the Run Verification button
+    const runVerification = useCallback(() => {
+        if (!results || !results.data || results.data.length === 0 || constraints.length === 0) {
+            setManualVerifiedResults(null);
+            return;
+        }
+        setManualVerifiedResults({
+            resultsRef: results,
+            items: constraints.map(evaluateConstraint),
+        });
+    }, [constraints, evaluateConstraint, results]);
 
     const passedCount = verificationResults.filter(r => r.passed).length;
     const failedCount = verificationResults.filter(r => !r.passed).length;
 
-    const exportRows = constraints.map((constraint) => {
+    const exportRows = useMemo(() => constraints.map((constraint) => {
         const result = verificationResults.find((candidate) => candidate.constraintId === constraint.id);
         return {
             constraint_id: constraint.id,
@@ -196,7 +226,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             failed_at: result?.failedAt ?? '',
             message: result?.message ?? 'Not verified',
         };
-    });
+    }), [constraints, verificationResults]);
     const exportDescriptor = useMemo(() => {
         if (!results || verificationResults.length === 0 || exportRows.length === 0) return null;
         const headers = ['constraint_id', 'observable', 'operator', 'value', 'tolerance', 'passed', 'failed_at', 'message'];
@@ -224,7 +254,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 headers,
             },
         });
-    }, [constraints, exportRows, modelSource, verificationResults]);
+    }, [constraints, exportRows, modelSource, results, verificationResults]);
 
     return (
         <div className="flex flex-col h-full gap-4 p-4">
@@ -390,9 +420,9 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 <div className="flex justify-end">
                     <Button
                         onClick={runVerification}
-                        disabled={isVerifying || !results}
+                        disabled={!results || !results.data?.length}
                     >
-                        {isVerifying ? 'Verifying...' : 'Run Verification'}
+                        Run Verification
                     </Button>
                 </div>
             )}

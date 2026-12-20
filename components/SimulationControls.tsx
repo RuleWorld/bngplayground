@@ -8,6 +8,7 @@ import { LoadingSpinner } from './ui/LoadingSpinner';
 import { SimulationOptions } from '../types';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { assertSupportedSolver } from '../services/legacySolverGuard';
+import type { SavedSimulationControls } from '../services/workspace/types';
 
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
@@ -17,6 +18,10 @@ interface SimulationControlsProps {
   simulationMethod?: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'default';
   onMethodChange?: (method: 'ode' | 'ssa' | 'pla' | 'psa' | 'nf' | 'default') => void;
   model?: any; // BNGLModel - to extract simulation phases
+  savedControls?: SavedSimulationControls | null;
+  controlsScopeKey?: string;
+  onControlsChange?: (controls: SavedSimulationControls | null) => void;
+  hasProjectPersistence?: boolean;
 }
 
 export function resolveSimulationControlDefaults(
@@ -82,40 +87,35 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   defaultMethod = 'default',
   simulationMethod: initialMethod,
   onMethodChange,
-  model
+  model,
+  savedControls,
+  controlsScopeKey,
+  onControlsChange,
+  hasProjectPersistence = false,
 }) => {
   const [showOptions, setShowOptions] = useState(false);
   // Local state if not controlled
-  const [localMethod, setLocalMethod] = useState<'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf'>(defaultMethod);
+  const [localMethod, setLocalMethod] = useState<'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf'>(
+    savedControls?.method ?? defaultMethod,
+  );
 
   const method = initialMethod !== undefined ? initialMethod : localMethod;
-  const setMethod = (m: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf') => {
-    setLocalMethod(m);
-    onMethodChange?.(m);
-  };
 
-  const [solver, setSolver] = useState('auto');
-  const [atol, setAtol] = useState('');
-  const [rtol, setRtol] = useState('');
-  const [includeInfluence, setIncludeInfluence] = useState(true);
+  const [solver, setSolver] = useState(savedControls?.solver ?? 'auto');
+  const [atol, setAtol] = useState(savedControls?.atol ?? '');
+  const [rtol, setRtol] = useState(savedControls?.rtol ?? '');
+  const [includeInfluence, setIncludeInfluence] = useState(savedControls?.includeInfluence ?? true);
 
-  // Sync state with model/method changes (derived state pattern)
+  // Sync state with model/method/scope changes (derived state pattern)
   const [prevModel, setPrevModel] = useState(model);
   const [prevMethod, setPrevMethod] = useState(method);
+  const [prevScopeKey, setPrevScopeKey] = useState(controlsScopeKey);
+  const [prevSavedControls, setPrevSavedControls] = useState(savedControls);
 
-  const initialDefaults = resolveSimulationControlDefaults(model, method);
-  const [tEnd, setTEnd] = useState(initialDefaults.tEnd);
+  const initialDefaults = resolveSimulationControlDefaults(model, savedControls?.method ?? method);
+  const [tEnd, setTEnd] = useState(savedControls?.tEnd ?? initialDefaults.tEnd);
   const [_tStart, setTStart] = useState(initialDefaults.tStart);
-  const [nSteps, setNSteps] = useState(initialDefaults.nSteps);
-
-  if (model !== prevModel || method !== prevMethod) {
-    const nextDefaults = resolveSimulationControlDefaults(model, method);
-    setTEnd(nextDefaults.tEnd);
-    setTStart(nextDefaults.tStart);
-    setNSteps(nextDefaults.nSteps);
-    setPrevModel(model);
-    setPrevMethod(method);
-  }
+  const [nSteps, setNSteps] = useState(savedControls?.nSteps ?? initialDefaults.nSteps);
 
   // SSA-specific parameters
   const [ssaSeed, setSsaSeed] = useState('');
@@ -124,14 +124,121 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   const [plaSeed, setPlaSeed] = useState('');
 
   // PSA-specific parameters
-  const [poplevel, setPoplevel] = useState('100');
+  const [poplevel, setPoplevel] = useState(savedControls?.poplevel ?? '100');
   const [psaSeed, setPsaSeed] = useState('');
 
   // NFsim-specific parameters
-  const [utl, setUtl] = useState('');
-  const [gml, setGml] = useState('');
-  const [equilibrate, setEquilibrate] = useState('');
+  const [utl, setUtl] = useState(savedControls?.utl ?? '');
+  const [gml, setGml] = useState(savedControls?.gml ?? '');
+  const [equilibrate, setEquilibrate] = useState(savedControls?.equilibrate ?? '');
   const [nfsimSeed, setNfsimSeed] = useState('');
+
+  const scopeChanged = controlsScopeKey !== prevScopeKey;
+  const savedChanged = savedControls !== prevSavedControls;
+  const modelChanged = model !== prevModel;
+  const methodChanged = method !== prevMethod;
+
+  if (scopeChanged || savedChanged || modelChanged || methodChanged) {
+    if (scopeChanged || savedChanged) {
+      if (savedControls) {
+        const nextDefaults = resolveSimulationControlDefaults(model, savedControls.method);
+        setLocalMethod(savedControls.method);
+        setTEnd(savedControls.tEnd);
+        setTStart(nextDefaults.tStart);
+        setNSteps(savedControls.nSteps);
+        setSolver(savedControls.solver ?? 'auto');
+        setAtol(savedControls.atol ?? '');
+        setRtol(savedControls.rtol ?? '');
+        setIncludeInfluence(savedControls.includeInfluence ?? true);
+        setPoplevel(savedControls.poplevel ?? '100');
+        setUtl(savedControls.utl ?? '');
+        setGml(savedControls.gml ?? '');
+        setEquilibrate(savedControls.equilibrate ?? '');
+        setPrevMethod(savedControls.method);
+      } else if (scopeChanged) {
+        const nextDefaults = resolveSimulationControlDefaults(model, defaultMethod);
+        setLocalMethod(defaultMethod);
+        setTEnd(nextDefaults.tEnd);
+        setTStart(nextDefaults.tStart);
+        setNSteps(nextDefaults.nSteps);
+        setSolver('auto');
+        setAtol('');
+        setRtol('');
+        setIncludeInfluence(true);
+        setPoplevel('100');
+        setUtl('');
+        setGml('');
+        setEquilibrate('');
+        setPrevMethod(defaultMethod);
+      }
+      setPrevScopeKey(controlsScopeKey);
+      setPrevSavedControls(savedControls);
+      setPrevModel(model);
+    } else if (modelChanged || methodChanged) {
+      if (!savedControls || methodChanged) {
+        const prevDefaults = resolveSimulationControlDefaults(prevModel, prevMethod);
+        const nextDefaults = resolveSimulationControlDefaults(model, method);
+        const keepCustomHorizon =
+          methodChanged &&
+          !modelChanged &&
+          (tEnd !== prevDefaults.tEnd || nSteps !== prevDefaults.nSteps);
+        if (!keepCustomHorizon) {
+          setTEnd(nextDefaults.tEnd);
+          setNSteps(nextDefaults.nSteps);
+        }
+        setTStart(nextDefaults.tStart);
+      }
+      setPrevModel(model);
+      setPrevMethod(method);
+    }
+  }
+
+  const emitControlsUpdate = (patch: Partial<SavedSimulationControls>) => {
+    if (!onControlsChange) return;
+    onControlsChange({
+      method,
+      tEnd,
+      nSteps,
+      solver,
+      atol,
+      rtol,
+      includeInfluence,
+      poplevel,
+      utl,
+      gml,
+      equilibrate,
+      ...patch,
+    });
+  };
+
+  const setMethod = (m: 'default' | 'ode' | 'ssa' | 'pla' | 'psa' | 'nf') => {
+    const prevDefaults = resolveSimulationControlDefaults(model, method);
+    const nextDefaults = resolveSimulationControlDefaults(model, m);
+    const keepCustomHorizon = tEnd !== prevDefaults.tEnd || nSteps !== prevDefaults.nSteps;
+    const nextTEnd = keepCustomHorizon ? tEnd : nextDefaults.tEnd;
+    const nextNSteps = keepCustomHorizon ? nSteps : nextDefaults.nSteps;
+    setLocalMethod(m);
+    onMethodChange?.(m);
+    emitControlsUpdate({ method: m, tEnd: nextTEnd, nSteps: nextNSteps });
+  };
+
+  const handleResetDefaults = () => {
+    const nextDefaults = resolveSimulationControlDefaults(model, defaultMethod);
+    setLocalMethod(defaultMethod);
+    onMethodChange?.(defaultMethod);
+    setTEnd(nextDefaults.tEnd);
+    setTStart(nextDefaults.tStart);
+    setNSteps(nextDefaults.nSteps);
+    setSolver('auto');
+    setAtol('');
+    setRtol('');
+    setIncludeInfluence(true);
+    setPoplevel('100');
+    setUtl('');
+    setGml('');
+    setEquilibrate('');
+    onControlsChange?.(null);
+  };
 
   const optionsRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -379,7 +486,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   value={tEnd}
                   aria-invalid={Boolean(validation.tEndError)}
                   aria-describedby={validation.tEndError ? 'sim-tend-error' : undefined}
-                  onChange={e => setTEnd(e.target.value)}
+                  onChange={e => {
+                    setTEnd(e.target.value);
+                    emitControlsUpdate({ tEnd: e.target.value });
+                  }}
                   className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${
                     validation.tEndError
                       ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
@@ -403,7 +513,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   value={nSteps}
                   aria-invalid={Boolean(validation.nStepsError)}
                   aria-describedby={validation.nStepsError ? 'sim-steps-error' : undefined}
-                  onChange={e => setNSteps(e.target.value)}
+                  onChange={e => {
+                    setNSteps(e.target.value);
+                    emitControlsUpdate({ nSteps: e.target.value });
+                  }}
                   className={`w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${
                     validation.nStepsError
                       ? 'border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500'
@@ -417,6 +530,12 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 )}
               </div>
             </div>
+
+            {method === 'default' && (model?.simulationPhases?.length ?? 0) > 1 && (
+              <div className="mb-3 rounded bg-teal-50 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800 px-2.5 py-1.5 text-[11px] text-teal-800 dark:text-teal-200">
+                <strong>Auto protocol:</strong> runs all {model.simulationPhases.length} authored simulation stages from the model&apos;s actions block.
+              </div>
+            )}
 
             {/* SSA-specific options */}
             {method === 'ssa' && (
@@ -435,7 +554,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     id="sim-influence"
                     type="checkbox"
                     checked={includeInfluence}
-                    onChange={e => setIncludeInfluence(e.target.checked)}
+                    onChange={e => {
+                      setIncludeInfluence(e.target.checked);
+                      emitControlsUpdate({ includeInfluence: e.target.checked });
+                    }}
                     className="w-3.5 h-3.5 shrink-0 text-indigo-600 border-slate-300 dark:border-slate-600 rounded focus:ring-indigo-500"
                   />
                 </div>
@@ -515,7 +637,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       type="number"
                       inputMode="numeric"
                       value={poplevel}
-                      onChange={e => setPoplevel(e.target.value)}
+                      onChange={e => {
+                        setPoplevel(e.target.value);
+                        emitControlsUpdate({ poplevel: e.target.value });
+                      }}
                       placeholder="100"
                       className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -558,7 +683,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   <select
                     id="sim-solver"
                     value={solver}
-                    onChange={e => setSolver(e.target.value)}
+                    onChange={e => {
+                      setSolver(e.target.value);
+                      emitControlsUpdate({ solver: e.target.value });
+                    }}
                     aria-label="Select solver algorithm"
                     className="w-full px-2 py-1.5 text-xs border rounded bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-700 dark:text-slate-200"
                   >
@@ -576,7 +704,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       id="sim-atol"
                       type="text"
                       value={atol}
-                      onChange={e => setAtol(e.target.value)}
+                      onChange={e => {
+                        setAtol(e.target.value);
+                        emitControlsUpdate({ atol: e.target.value });
+                      }}
                       placeholder="1e-6"
                       className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -587,7 +718,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       id="sim-rtol"
                       type="text"
                       value={rtol}
-                      onChange={e => setRtol(e.target.value)}
+                      onChange={e => {
+                        setRtol(e.target.value);
+                        emitControlsUpdate({ rtol: e.target.value });
+                      }}
                       placeholder="1e-3"
                       className="w-full px-2 py-1 text-xs border rounded bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -617,7 +751,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       type="number"
                       inputMode="numeric"
                       value={utl}
-                      onChange={e => setUtl(e.target.value)}
+                      onChange={e => {
+                        setUtl(e.target.value);
+                        emitControlsUpdate({ utl: e.target.value });
+                      }}
                       placeholder="Auto"
                       className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -637,7 +774,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       type="number"
                       inputMode="numeric"
                       value={gml}
-                      onChange={e => setGml(e.target.value)}
+                      onChange={e => {
+                        setGml(e.target.value);
+                        emitControlsUpdate({ gml: e.target.value });
+                      }}
                       placeholder="1000000"
                       className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -660,7 +800,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                       type="number"
                       inputMode="decimal"
                       value={equilibrate}
-                      onChange={e => setEquilibrate(e.target.value)}
+                      onChange={e => {
+                        setEquilibrate(e.target.value);
+                        emitControlsUpdate({ equilibrate: e.target.value });
+                      }}
                       placeholder="0"
                       className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
@@ -691,6 +834,21 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {hasProjectPersistence
+                  ? 'Saved per file in this project (BNGL source stays unchanged).'
+                  : 'Defaults are read from the model actions.'}
+              </span>
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="shrink-0 font-medium text-teal-600 dark:text-teal-400 hover:underline"
+              >
+                Reset
+              </button>
+            </div>
           </div>,
           document.body
         )}

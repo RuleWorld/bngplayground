@@ -77,4 +77,58 @@ describe('buildContactMapSnapshots', () => {
         expect(snapshots[1].stateFractions.get('A.s~U')).toBeCloseTo(0.25);
         expect(snapshots[1].stateFractions.get('A.s~P')).toBeCloseTo(0.75);
     });
+
+    it('normalizes bond occupancy against total bound + unbound site abundance', () => {
+        const results: SimulationResults = {
+            headers: ['time'],
+            data: [],
+            speciesHeaders: ['A(b)', 'B(a)', 'A(b!1).B(a!1)'],
+            speciesData: [
+                { time: 1, 'A(b)': 90, 'B(a)': 90, 'A(b!1).B(a!1)': 10 },
+            ],
+        };
+
+        const snapshots = buildContactMapSnapshots(results);
+        expect(snapshots[0].bondOccupancy.get('A.b--B.a')).toBeCloseTo(0.1, 8);
+    });
+
+    it('normalizes homotypic homodimer bond occupancy across both bound sites', () => {
+        const results: SimulationResults = {
+            headers: ['time'],
+            data: [],
+            speciesHeaders: ['A(d)', 'A(d!1).A(d!1)'],
+            speciesData: [
+                { time: 0, 'A(d)': 0, 'A(d!1).A(d!1)': 50 },
+                { time: 1, 'A(d)': 50, 'A(d!1).A(d!1)': 25 },
+            ],
+        };
+
+        const snapshots = buildContactMapSnapshots(results);
+        // t=0: all 100 A molecules are in 50 dimers -> 100% occupancy
+        expect(snapshots[0].bondOccupancy.get('A.d--A.d')).toBeCloseTo(1.0, 8);
+        // t=1: 50 free A + 25 dimers (50 bound A) = 100 total A -> 50% occupancy
+        expect(snapshots[1].bondOccupancy.get('A.d--A.d')).toBeCloseTo(0.5, 8);
+    });
+
+    it('normalizes state fractions independently per component on multi-site molecules', () => {
+        const results: SimulationResults = {
+            headers: ['time'],
+            data: [],
+            speciesHeaders: ['EGFR(y1~u,y2~u)', 'EGFR(y1~p,y2~p)'],
+            speciesData: [
+                { time: 0, 'EGFR(y1~u,y2~u)': 0, 'EGFR(y1~p,y2~p)': 100 },
+                { time: 1, 'EGFR(y1~u,y2~u)': 90, 'EGFR(y1~p,y2~p)': 10 },
+            ],
+        };
+
+        const snapshots = buildContactMapSnapshots(results);
+        // t=0: 100% phosphorylated at BOTH y1 and y2 (not 0.5 each)
+        expect(snapshots[0].stateFractions.get('EGFR.y1~p')).toBeCloseTo(1.0, 8);
+        expect(snapshots[0].stateFractions.get('EGFR.y2~p')).toBeCloseTo(1.0, 8);
+        // t=1: 90% u, 10% p at each site
+        expect(snapshots[1].stateFractions.get('EGFR.y1~u')).toBeCloseTo(0.9, 8);
+        expect(snapshots[1].stateFractions.get('EGFR.y1~p')).toBeCloseTo(0.1, 8);
+        expect(snapshots[1].stateFractions.get('EGFR.y2~u')).toBeCloseTo(0.9, 8);
+        expect(snapshots[1].stateFractions.get('EGFR.y2~p')).toBeCloseTo(0.1, 8);
+    });
 });

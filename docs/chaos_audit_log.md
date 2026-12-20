@@ -81,3 +81,45 @@ Dated ledger of randomized end-to-end "Real Biologist" Playwright chaos audits o
 - `npm run build:quick && npm run build:verify`: PASS (54 JS chunks, 7 BNG3 WASM artifacts, 0 legacy modules)
 - `node scripts/check-suppression-budget.mjs`: PASS (0 new suppressions)
 - Live Playwright E2E verification (`verify-fixes-2026-12-18.mjs`): PASS across SBML export/re-import auto-parse (`Run` & `Export NET` enabled, 14 curves rendered), ABC-SMC & Sobol EmptyState disabled-state parity, Custom Expressions persistence/cleanup across same-model edit (4 curves) and model switch (2 curves), and `1024×680` Network/Contact Map toolbar bounds (with and without Project Explorer) with 0 uncaught `pageerror`s.
+
+
+---
+
+## 2026-12-19
+
+- **Session Seed:** `2026-12-19-3c2dd0f5` (supplemented with targeted entry-state probes `corrupted-bngl` & `blank-editor` under seeds `2026-12-19-288eeffb` and `2026-12-19-87cbfa39`)
+- **Base Ref:** `origin/main` (`7b852d99`; deduplicated against open PRs `#1170`, `#1171`, `#1172`, `#1173`)
+- **Random Entry State:** `random-gallery-model` (index 21 of 138 in Example Gallery) at `1440×900`
+- **Randomly Permuted Category Order:** `solvers` → `persistence` → `analysis` → `layout_and_edge_cases` → `editor` → `visualizations`
+- **MCP / Tool-Init Smoke:**
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` all OK)
+  - `test:mcp-conformance`: not applicable in this repo (`bionetgen mcp` lives upstream in `RuleWorld/BNG3`)
+
+### Tools Exercised
+- **Core Solvers:** ODE, SSA, PLA, PSA, and NFsim (`bng3_nf.wasm`) via Simulation Options popover; structural & parameter edits in Monaco followed by direct `Run` (verifying auto-parse); switching to Network tab mid-run; rapid double-click Run.
+- **Persistence & Sharing:** Version History (manual labeled snapshots `ProbeSnap1`/`ProbeSnap2`, auto-snapshots, timeline selection, and `Load This Version` restore), compressed `z.` Share-Link generation + new-tab open + full page reload, Export menu (`BNGL`, `SBML`, `NET`, `ODE`) + SBML round-trip re-import, ResultsChart Export dialog.
+- **Analysis Tools:** Parameter Scan (1D scan + mid-tab model switch), Steady State, Local Sensitivity (FIM), Parameter Estimation (`Auto-Generate` CSV + model switch), Global Sensitivity (Sobol), Profile Likelihood, ABC-SMC, Bifurcation Analysis, Flux Analysis (CRNT), What-If Comparison (parameter multiplier & model switch), Verification (constraints + model switch), Temporal Info Theory (SSA firing log), PK/PD Framework, Jupyter Export.
+- **Visualizations:** Time Courses chart (curves, legend, linear/log axes, Export dialog), Network Contact Map, Regulatory, Rules, Influence, and Network Analysis (Cytoscape canvas size checks), Rule Cartoons, Model Explorer (UMAP), Trajectory Explorer (SSA ensemble + UMAP + model switch).
+- **Editor:** Corrupted BNGL syntax-error diagnostics & Monaco markers, Parameter Sliders live chart re-simulation, structural observable rename + direct Run, Designer Mode round-trip, Header inline document title rename.
+- **Layout & Edge Cases:** Narrow laptop viewport (`1024×680`) on Time Courses, Network, and Network + Project Explorer (0 overflow issues), dark mode toggle.
+
+### Findings
+
+| # | Severity | Area | Finding | Repro Steps & Evidence | Status |
+|---|---|---|---|---|---|
+| 1 | **High** | Editor / Parse Diagnostics | **BNGL syntax errors print line/column diagnostics only to browser `console.error`, leaving Monaco with 0 red markers, no `Error` badge, and no line numbers in the toast.** | Paste BNGL with syntax errors on lines 4, 7, and 16 → click **Parse**. BNG3 ANTLR printed `line 4:11 ...`, `line 7:5 missing ')'`, `line 16:10 extraneous input '->'` to Emscripten `printErr` while `sessionOpen` returned only `BNGL syntax errors in inline.bngl: 4 error(s)` and `App.tsx` called `setValidationWarnings([])` + `setEditorMarkers([])` (`markerCount: 0`, header `"BNGL EditorAB"`). Fixed by capturing per-call `printErr` ANTLR diagnostics in `Bng3HostClient` (`services/bng3Loader.ts`), extracting line/column markers in `src/utils/parseErrorMarkers.ts`, and populating Monaco error markers + editor `Error` badge in `App.tsx`. | **Fixed** (`ff91bfd6`) |
+| 2 | **High** | Analysis / What-If Compare | **What-If Comparison immediately relabels old trajectories when the multiplier dropdown changes before re-running, leaves `Compare` enabled on orphaned parameters after model switches, and ignores active simulation horizon options.** | Run `kf × 2×` on Model A (`curves: 6`, badge `Modified (2×)`) → change dropdown to `10×` without clicking **Compare** → badge and legend immediately lie (`Modified (10×)`) over `2×` data. Switch to Model B (`k_on`, `k_off`) → `<select>` shows `"Select parameter..."` (`value: ""`), yet **Compare** stays enabled and fails with `"Parameter not found"`. Fixed in `components/ComparisonPanel.tsx` & `components/VisualizationPanel.tsx` by snapshotting `appliedComparison`, showing an out-of-sync prompt when controls change, resetting orphaned `selectedParam` on model switch, and forwarding active `simulationOptions`. | **Fixed** (`bda96331`) |
+| 3 | **High** | Analysis / Verification | **Verification tab keeps stale `Failed ✕` badges and orphaned Model A constraints masquerading under Model B's first observable after switching models.** | On Model A (`FreeA`, `PhosA`), add constraint (`FreeA < 100`) → fails (`1 failed`). Switch to Model B (`ObsX`, `ObsXY`) and parse (no run yet) → Verification still displays `Failed ✕` and `"Verification Summary: 0 passed, 1 failed"` from Model A, while `<Select value="FreeA">` visually falls back to `ObsX` even though React state still evaluates `FreeA`. Fixed in `components/tabs/VerificationTab.tsx` by pruning constraints whose observables no longer exist on model switch and clearing verification results automatically when `results` is cleared. | **Fixed** (`f3a16cbc`) |
+| 4 | **High** | Visualizations / Trajectory Explorer | **Trajectory Explorer retains Model A's completed ensemble UMAP, observable chips, and Export control after switching to Model B, and does not abort in-flight ensemble runs on model switch.** | Run SSA ensemble on Model A (`FreeA`, `BoundAB`, `PhosA`) → switch to Model B (`ObsX`, `ObsXY`) and parse → Model A's UMAP scatter, `FreeA`/`PhosA` toggles, and `📥 Export` remain displayed; an in-flight Model A ensemble can also overwrite Model B on completion. Fixed in `components/tabs/TrajectoryExplorerTab.tsx` by clearing ensemble state on `model` change and aborting in-flight `AbortController` runs on model switch or unmount. | **Fixed** (`a65ea18b`) |
+| 5 | **Medium** | Analysis / Parameter Estimation | **Parameter Estimation keeps auto-generated CSV data from Model A (`time, FreeA, BoundAB, PhosA`) when switching to Model B (`ObsX, ObsXY`).** | Click **Auto-Generate** on Model A → switch to Model B (`ObsX, ObsXY`) → CSV editor still shows Model A's synthetic trajectories (`Run Estimation` stays disabled due to 0 observable overlap until user clicks **Auto-Generate** or **Clear**). Left unchanged for now to avoid unexpectedly wiping real user-pasted CSV data on minor edits; track synthetic-origin flag in a follow-up. | Logged for follow-up |
+| 6 | **Low** | Upstream WASM | **`bng3_finite.wasm` still emits benign `line 1:0 mismatched input '<EOF>'` to `stderr` during finite runs.** | Observed during ODE/SSA/analysis runs (previously tracked upstream in `RuleWorld/BNG3`). | Logged (RuleWorld/BNG3 upstream) |
+
+### Verification
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 11 modified/added `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+- `npm run test:fast`: PASS (101 test files, 945 tests passing)
+- `npm run test:full:safe`: PASS (77 test files, 836 tests passing)
+- `npm run build:quick && npm run build:verify`: PASS
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1)
+- Live Playwright E2E verification (`verify_fixes_2026_12_19.mjs`): PASS across BNG3 parse-error Monaco markers (`markerCount: 4` on lines `[4, 4, 7, 16]`, `Error` badge, `Line 4:11:` toast), What-If Comparison applied-multiplier snapshot + model-switch reset, Verification Tab orphaned-constraint pruning + summary reset, and Trajectory Explorer model-switch cleanup, with 0 uncaught `pageerror`s.

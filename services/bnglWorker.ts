@@ -65,47 +65,62 @@ export function mergeSimulationOptionsWithModelActionDefaults(
 ): SimulationOptions {
   const merged = { ...options };
 
-  // If the app explicitly sets t_end/n_steps (from SimulationControls), honor those values.
-  // Only fall back to model action defaults when the UI did not provide any method-level override.
-  if (model.actions && Array.isArray(model.actions)) {
-    const phases = model.simulationPhases || [];
-    if (phases.length === 0) {
-      const simAction = model.actions.slice().reverse().find((a) =>
-        a.type === `simulate_${effectiveMethod}` ||
-        (a.type === 'simulate' &&
-          (a.args?.method === effectiveMethod || (!a.args?.method && effectiveMethod === 'ode')))
-      );
+  const applyValueIfUnset = (existing: number | undefined, candidate: unknown): number | undefined => {
+    if (existing !== undefined && existing !== null) {
+      return existing;
+    }
+    const parsed = Number(candidate);
+    return Number.isFinite(parsed) ? parsed : existing;
+  };
 
-      if (simAction && simAction.args) {
-        const applyValueIfUnset = (existing: number | undefined, candidate: unknown): number | undefined => {
-          if (existing !== undefined && existing !== null) {
-            return existing;
-          }
-          const parsed = Number(candidate);
-          return Number.isFinite(parsed) ? parsed : existing;
-        };
+  // Prefer matching authored phase defaults for unset fields (e.g. utl/gml/equilibrate/seed/t_end/n_steps).
+  const phases = model.simulationPhases || [];
+  if (phases.length > 0) {
+    const matchingPhase =
+      phases.find((p) => (p.method === 'nfsim' ? 'nf' : p.method) === effectiveMethod) ?? phases[0];
+    if (matchingPhase) {
+      const resolvedTEnd = applyValueIfUnset(merged.t_end, matchingPhase.t_end);
+      if (resolvedTEnd !== undefined) merged.t_end = resolvedTEnd;
+      const resolvedNSteps = applyValueIfUnset(merged.n_steps, matchingPhase.n_steps);
+      if (resolvedNSteps !== undefined) merged.n_steps = resolvedNSteps;
+      if (matchingPhase.utl !== undefined) merged.utl = applyValueIfUnset(merged.utl, matchingPhase.utl);
+      if (matchingPhase.gml !== undefined) merged.gml = applyValueIfUnset(merged.gml, matchingPhase.gml);
+      if (matchingPhase.equilibrate !== undefined) {
+        merged.equilibrate = applyValueIfUnset(merged.equilibrate, matchingPhase.equilibrate);
+      }
+      if (matchingPhase.seed !== undefined) merged.seed = applyValueIfUnset(merged.seed, matchingPhase.seed);
+      if (matchingPhase.poplevel !== undefined) {
+        merged.poplevel = applyValueIfUnset(merged.poplevel, matchingPhase.poplevel);
+      }
+    }
+  } else if (model.actions && Array.isArray(model.actions)) {
+    const simAction = model.actions.slice().reverse().find((a) =>
+      a.type === `simulate_${effectiveMethod}` ||
+      (a.type === 'simulate' &&
+        (a.args?.method === effectiveMethod || (!a.args?.method && effectiveMethod === 'ode')))
+    );
 
-        if (simAction.args['t_end'] !== undefined) {
-          merged.t_end = applyValueIfUnset(merged.t_end, simAction.args['t_end']) ?? merged.t_end ?? 10;
-        }
-        if (simAction.args['n_steps'] !== undefined) {
-          merged.n_steps = applyValueIfUnset(merged.n_steps, simAction.args['n_steps']) ?? merged.n_steps ?? 100;
-        }
-        if (simAction.args['utl'] !== undefined) {
-          merged.utl = applyValueIfUnset(merged.utl, simAction.args['utl']);
-        }
-        if (simAction.args['gml'] !== undefined) {
-          merged.gml = applyValueIfUnset(merged.gml, simAction.args['gml']);
-        }
-        if (simAction.args['equilibrate'] !== undefined) {
-          merged.equilibrate = applyValueIfUnset(merged.equilibrate, simAction.args['equilibrate']);
-        }
-        if (simAction.args['eq'] !== undefined) {
-          merged.equilibrate = applyValueIfUnset(merged.equilibrate, simAction.args['eq']);
-        }
-        if (simAction.args['seed'] !== undefined) {
-          merged.seed = applyValueIfUnset(merged.seed, simAction.args['seed']);
-        }
+    if (simAction && simAction.args) {
+      if (simAction.args['t_end'] !== undefined) {
+        merged.t_end = applyValueIfUnset(merged.t_end, simAction.args['t_end']) ?? merged.t_end ?? 10;
+      }
+      if (simAction.args['n_steps'] !== undefined) {
+        merged.n_steps = applyValueIfUnset(merged.n_steps, simAction.args['n_steps']) ?? merged.n_steps ?? 100;
+      }
+      if (simAction.args['utl'] !== undefined) {
+        merged.utl = applyValueIfUnset(merged.utl, simAction.args['utl']);
+      }
+      if (simAction.args['gml'] !== undefined) {
+        merged.gml = applyValueIfUnset(merged.gml, simAction.args['gml']);
+      }
+      if (simAction.args['equilibrate'] !== undefined) {
+        merged.equilibrate = applyValueIfUnset(merged.equilibrate, simAction.args['equilibrate']);
+      }
+      if (simAction.args['eq'] !== undefined) {
+        merged.equilibrate = applyValueIfUnset(merged.equilibrate, simAction.args['eq']);
+      }
+      if (simAction.args['seed'] !== undefined) {
+        merged.seed = applyValueIfUnset(merged.seed, simAction.args['seed']);
       }
     }
   }
@@ -907,12 +922,33 @@ if (typeof ctx.addEventListener === 'function') {
             if (bnglSource) {
               workerVerboseLog('[Worker] Using BNG3 bng3_finite for simulation');
 
-              const hasAuthoredActions =
+              const hasMultiStageProtocol =
                 hasMixedMethods ||
                 phases.length > 1 ||
                 (model.parameterChanges?.length ?? 0) > 0 ||
-                (model.concentrationChanges?.length ?? 0) > 0 ||
-                (!requestedExplicitMethod && (model.actions?.length ?? 0) > 0);
+                (model.concentrationChanges?.length ?? 0) > 0;
+
+              const matchesProtocolMethod =
+                !requestedExplicitMethod ||
+                phases.length === 0 ||
+                phases.every((ph) => (ph.method === 'nfsim' ? 'nf' : ph.method) === effectiveMethod);
+
+              const singlePhase = phases.length === 1 ? phases[0] : undefined;
+              const singlePhaseUnmodified =
+                !requestedExplicitMethod &&
+                singlePhase !== undefined &&
+                (options.t_end === undefined || Math.abs(options.t_end - singlePhase.t_end) <= 1e-12) &&
+                (options.n_steps === undefined || options.n_steps === singlePhase.n_steps) &&
+                (options.atol === undefined || options.atol === singlePhase.atol) &&
+                (options.rtol === undefined || options.rtol === singlePhase.rtol) &&
+                (options.seed === undefined || options.seed === singlePhase.seed) &&
+                (!options.solver || options.solver === 'auto') &&
+                options.steadyState === undefined;
+
+              const hasAuthoredActions =
+                (hasMultiStageProtocol && matchesProtocolMethod) ||
+                singlePhaseUnmodified ||
+                (!requestedExplicitMethod && phases.length === 0 && (model.actions?.length ?? 0) > 0);
 
               const mode: 'authored' | 'one_phase' = hasAuthoredActions ? 'authored' : 'one_phase';
               const phaseOptions: FinitePhaseOptions | undefined =

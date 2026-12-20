@@ -52,12 +52,19 @@ export function parseComponent(compStr: string): Component {
 
 export function parseMolecule(molStr: string): Molecule {
   let compartment: string | undefined;
-  let cleanStr = molStr;
+  let cleanStr = molStr.trim();
 
-  const prefixMatch = molStr.match(/^@([A-Za-z0-9_]+)::?(.+)$/);
+  if (cleanStr.startsWith('$')) {
+    cleanStr = cleanStr.slice(1).trim();
+  }
+
+  const prefixMatch = cleanStr.match(/^@([A-Za-z0-9_]+)::?(.+)$/);
   if (prefixMatch) {
     compartment = prefixMatch[1];
-    cleanStr = prefixMatch[2];
+    cleanStr = prefixMatch[2].trim();
+    if (cleanStr.startsWith('$')) {
+      cleanStr = cleanStr.slice(1).trim();
+    }
   }
 
   let label: string | undefined;
@@ -177,10 +184,17 @@ export function parseSpeciesGraph(bnglString: string, resolveBonds: boolean = tr
   let globalCompartment: string | undefined;
   let content = bnglString.trim();
 
+  if (content.startsWith('$')) {
+    content = content.slice(1).trim();
+  }
+
   const prefixMatch = content.match(/^@([A-Za-z0-9_]+):(:?)(.+)$/);
   if (prefixMatch) {
     globalCompartment = prefixMatch[1];
-    content = prefixMatch[3];
+    content = prefixMatch[3].trim();
+    if (content.startsWith('$')) {
+      content = content.slice(1).trim();
+    }
     graph.compartment = globalCompartment;
   }
 
@@ -251,12 +265,18 @@ export function validatePattern(bnglString: string): string | null {
   if (depth > 0) return 'Unmatched opening parenthesis in pattern';
 
   let content = trimmed;
+  if (content.startsWith('$')) {
+    content = content.slice(1).trim();
+  }
   const prefixMatch = content.match(/^@([A-Za-z_][A-Za-z0-9_]*):(:?)(.+)$/);
   if (prefixMatch) {
     if (!/^[A-Za-z_]/.test(prefixMatch[1])) {
       return `Invalid compartment name "${prefixMatch[1]}": must start with a letter or underscore`;
     }
-    content = prefixMatch[3];
+    content = prefixMatch[3].trim();
+    if (content.startsWith('$')) {
+      content = content.slice(1).trim();
+    }
   }
 
   const suffixMatch = content.match(/^(.+\))@([A-Za-z_][A-Za-z0-9_]+)$/);

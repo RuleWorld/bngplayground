@@ -18,6 +18,7 @@ import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type 
 
 import SimulationModal from './components/SimulationModal';
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
+import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
 import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { getSharedModelFromUrl, clearModelFromUrl } from './src/utils/shareUrl';
 import { importSbmlFile } from './src/utils/sbmlImport';
@@ -350,9 +351,10 @@ function App() {
         return null;
       }
       setModel(null);
-      setValidationWarnings([]);
-      setEditorMarkers([]);
       const message = error instanceof Error ? error.message : 'An unknown error occurred.';
+      const { markers: parseMarkers, warnings: parseWarnings } = extractParseErrorDiagnostics(message, source);
+      setValidationWarnings(parseWarnings);
+      setEditorMarkers(parseMarkers);
       setStatus({ type: 'error', message: `Parsing failed: ${message}` });
       return null;
     } finally {
@@ -1371,7 +1373,7 @@ function App() {
 
 
       <main role="main" aria-label="Main content" className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
-        <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-4' : 'container mx-auto p-4 sm:p-6 lg:p-8'} flex min-h-full flex-col gap-6`}>
+        <div className={`${isExplorerOpen ? 'w-full px-3 sm:px-4 py-3' : 'w-full max-w-[1920px] mx-auto px-3 sm:px-5 py-4'} flex min-h-full flex-col gap-6`}>
           <div aria-live="polite" role="status" className="fixed bottom-5 right-5 z-50 w-full max-w-sm pointer-events-none">
             {status && (
               <div className="pointer-events-auto shadow-lg">
@@ -1444,6 +1446,7 @@ function App() {
                       lastResized={lastResized}
                       isCollapsed={splitPosition <= 5}
                       onExpand={() => setSplitPosition(35)}
+                      onCollapse={() => setSplitPosition(5)}
                       onRunQuick={handleQuickRun}
                       editorResetKey={editorResetKey}
                       code={code}
@@ -1492,6 +1495,24 @@ function App() {
                        onResolveConflictReloadFromDisk={(tabId) => {
                          void workspace.manager.resolveConflictReloadFromDisk(tabId);
                        }}
+                       savedSimulationControls={
+                         workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path
+                           ? (workspace.snapshot.simulationControlsByPath[workspace.activeTab.path] ?? null)
+                           : null
+                       }
+                       simulationControlsScopeKey={
+                         workspace.activeTab
+                           ? `${workspace.snapshot.workspace?.id ?? 'scratch'}:${workspace.activeTab.id}`
+                           : `standalone:${loadedModelId ?? loadedModelName ?? 'default'}`
+                       }
+                       onSimulationControlsChange={(controls) => {
+                         if (workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path) {
+                           workspace.manager.setFileSimulationControls(workspace.activeTab.path, controls);
+                         }
+                       }}
+                       hasProjectControlPersistence={Boolean(
+                         workspace.snapshot.workspace && workspace.activeTab && !workspace.activeTab.isScratch && workspace.activeTab.path
+                       )}
                     />
                   </ErrorBoundary>
                 ) : (
@@ -1527,8 +1548,9 @@ function App() {
               tabIndex={0}
               aria-label="Resize editor panel"
               onMouseDown={handleMouseDown}
+              onDoubleClick={() => setSplitPosition(50)}
               className="flex-shrink-0 w-2 group cursor-col-resize hidden lg:flex items-center justify-center relative touch-none hover:bg-teal-500/20 transition-colors"
-              title="Drag to resize panels"
+              title="Drag to resize panels (double-click to reset 50/50)"
             >
               <div className="w-0.5 h-16 bg-slate-300 dark:bg-slate-600 rounded-full group-hover:bg-teal-500 transition-colors" />
               {/* Invisible touch target extension */}
@@ -1564,6 +1586,8 @@ function App() {
                   modelName={loadedModelName}
                   onRequestPreparedNetwork={loadPreparedNetwork}
                   onRequestSpeciesData={loadSpeciesTrajectory}
+                  isExpanded={splitPosition <= 5}
+                  onToggleExpand={() => setSplitPosition((prev) => (prev <= 5 ? 50 : 5))}
                   onRestoreVersion={(restoredCode) => {
                     setCode(restoredCode);
                     codeRef.current = restoredCode;
