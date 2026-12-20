@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import type { BNGLModel } from '../../types';
+import { BifurcationTab } from '../../components/tabs/BifurcationTab';
+import { bnglService } from '../../services/bnglService';
+
+// Capture ScatterChart props cleanly without relying on jsdom SVG layout sizing
+const capturedScatterProps: Array<{ name?: string; data?: Array<Record<string, unknown>> }> = [];
+const capturedYAxisLabels: string[] = [];
+
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  ScatterChart: ({ children }: { children: React.ReactNode }) => <div data-testid="scatter-chart">{children}</div>,
+  CartesianGrid: () => null,
+  XAxis: () => null,
+  YAxis: ({ label }: { label?: { value?: string } }) => {
+    if (label?.value) capturedYAxisLabels.push(label.value);
+    return <div data-testid="y-axis-label">{label?.value}</div>;
+  },
+  Tooltip: () => null,
+  Scatter: (props: { name?: string; data?: Array<Record<string, unknown>> }) => {
+    capturedScatterProps.push({ name: props.name, data: props.data });
+    return null;
+  },
+}));
+
+const MODEL_A: BNGLModel = {
+  name: 'ModelA',
+  parameters: { kf: 0.5 },
+  moleculeTypes: [{ name: 'A', components: ['b'] }, { name: 'B', components: ['a'] }],
+  species: [
+    { name: 'A(b)', initialConcentration: 100, isConstant: false },
+    { name: 'B(a)', initialConcentration: 50, isConstant: false },
+  ],
+  observables: [
+    { type: 'Molecules', name: 'FreeA', pattern: 'A(b)' },
+    { type: 'Molecules', name: 'ComplexAB', pattern: 'A(b!1).B(a!1)' },
+  ],
+  reactions: [],
+  reactionRules: [],
+};
+
+const MODEL_B: BNGLModel = {
+  name: 'ModelB',
+  parameters: { k_deg: 0.2 },
+  moleculeTypes: [{ name: 'X', components: [] }],
+  species: [{ name: 'X()', initialConcentration: 25, isConstant: false }],
+  observables: [{ type: 'Molecules', name: 'TotalX', pattern: 'X()' }],
+  reactions: [],
+  reactionRules: [],
+};
+
+const SOURCE_A = 'begin model\nbegin parameters\n  kf 0.5\nend parameters\nend model';
+const SOURCE_B = 'begin model\nbegin parameters\n  k_deg 0.2\nend parameters\nend model';
+
+const originalWorker = (globalThis as Record<string, unknown>).Worker;
+
+beforeEach(() => {
+  capturedScatterProps.length = 0;
+  capturedYAxisLabels.length = 0;
+  (globalThis as Record<string, unknown>).Worker = class MockWorker {};
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  if (originalWorker === undefined) {
+    delete (globalThis as Record<string, unknown>).Worker;
+  } else {
+    (globalThis as Record<string, unknown>).Worker = originalWorker;
+  }
+});
+
+describe('BifurcationTab observable selection, cancellation, and model-switch hygiene', () => {
+  it('populates Y-axis selector with model observables and plots the selected observable values', async () => {
+    const analyzeSpy = vi.spyOn(bnglService, 'analyze').mockResolvedValue({
+      analysis: 'bifurcation_stability',
+      result: {
+        parameterName: 'kf',
+        hasBistability: false,
+        hasHopf: false,
+        hasSaddleNode: false,
+        bifurcations: [],
+      },
+    } as never);
+
+    const scanSpy = vi.spyOn(bnglService, 'parameterScan').mockResolvedValue({
+      mode: '1d',
+      observableNames: ['FreeA', 'ComplexAB'],
+      oneD: {
+        parameterName: 'kf',
+        values: [
+          { parameterValue: 0.001, observables: { FreeA: 99, ComplexAB: 1 } },
+          { parameterValue: 10, observables: { FreeA: 10, ComplexAB: 90 } },
+        ],
+      },
+    } as never);
+
+    render(
+      <BifurcationTab
+        model={MODEL_A}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+
+    const ySelect = screen.getByLabelText(/Observable \(y-axis\)/i) as HTMLSelectElement;
+    expect(Array.from(ySelect.options).map((o) => o.value)).toEqual(['', 'FreeA', 'ComplexAB']);
+
+    // Select the second observable (ComplexAB) and run continuation
+    fireEvent.change(ySelect, { target: { value: 'ComplexAB' } });
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scatter-chart')).toBeTruthy();
+    });
+
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    expect(scanSpy).toHaveBeenCalledTimes(1);
+
+    const stableScatter = capturedScatterProps.find((p) => p.name === 'Stable');
+    expect(stableScatter?.data).toEqual([
+      { parameterValue: 0.001, steadyState: 1, stable: true, branchId: 0 },
+      { parameterValue: 10, steadyState: 90, stable: true, branchId: 0 },
+    ]);
+    expect(screen.getByTestId('y-axis-label').textContent).toBe('ComplexAB');
+  });
+
+  it('aborts in-flight worker requests when Cancel is clicked', async () => {
+    const observedSignals: AbortSignal[] = [];
+
+    vi.spyOn(bnglService, 'analyze').mockImplementation((_kind, _opts, reqOpts) => {
+      if (reqOpts?.signal) observedSignals.push(reqOpts.signal);
+      return new Promise((_resolve, reject) => {
+        reqOpts?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    });
+
+    vi.spyOn(bnglService, 'parameterScan').mockImplementation((_opts, reqOpts) => {
+      if (reqOpts?.signal) observedSignals.push(reqOpts.signal);
+      return new Promise((_resolve, reject) => {
+        reqOpts?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    });
+
+    render(
+      <BifurcationTab
+        model={MODEL_A}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+    const cancelBtn = await screen.findByRole('button', { name: /^Cancel$/i });
+    expect(observedSignals).toHaveLength(2);
+    expect(observedSignals.every((s) => !s.aborted)).toBe(true);
+
+    fireEvent.click(cancelBtn);
+
+    expect(observedSignals.every((s) => s.aborted)).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /^Cancel$/i })).toBeNull();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('ignores stale continuation responses after switching models mid-run', async () => {
+    let resolveAnalyze!: (value: unknown) => void;
+    let resolveScan!: (value: unknown) => void;
+
+    vi.spyOn(bnglService, 'analyze').mockImplementation(
+      () => new Promise((resolve) => { resolveAnalyze = resolve; }) as never,
+    );
+    vi.spyOn(bnglService, 'parameterScan').mockImplementation(
+      () => new Promise((resolve) => { resolveScan = resolve; }) as never,
+    );
+
+    const { rerender } = render(
+      <BifurcationTab
+        model={MODEL_A}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+    await screen.findByRole('button', { name: /^Cancel$/i });
+
+    // Switch to Model B while Model A's continuation is still pending
+    rerender(
+      <BifurcationTab
+        model={MODEL_B}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_B}
+      />,
+    );
+
+    // Now resolve the stale Model A promises
+    resolveAnalyze({
+      analysis: 'bifurcation_stability',
+      result: { parameterName: 'kf', hasBistability: false, hasHopf: false, hasSaddleNode: false, bifurcations: [] },
+    });
+    resolveScan({
+      mode: '1d',
+      observableNames: ['FreeA'],
+      oneD: { parameterName: 'kf', values: [{ parameterValue: 1, observables: { FreeA: 42 } }] },
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Stale diagram from Model A must NOT appear on Model B
+    expect(screen.queryByTestId('scatter-chart')).toBeNull();
+    expect((screen.getByLabelText(/Continuation Parameter/i) as HTMLSelectElement).value).toBe('k_deg');
+    expect((screen.getByLabelText(/Observable \(y-axis\)/i) as HTMLSelectElement).value).toBe('TotalX');
+  });
+});

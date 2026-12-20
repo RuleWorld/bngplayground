@@ -69,3 +69,39 @@ This ledger tracks nightly adversarial bug-hunting and bug-fixing passes on `aku
   - `npm run test:full:safe`: PASS (78/78 files, 841/841 tests)
   - `npm run build:quick` + `npm run build:verify`: PASS (54 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy WASMs)
   - Independent `BNG2.pl` oracle check on `writeBNGL` output: PASS (parsed & generated network with 0 errors)
+
+---
+
+## 2026-12-20
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-20` (base: `main`, previous stacked PR: none)
+- **Hunted Lanes**:
+  1. **Lane 4 — Tool-Init Contracts & Static Model Validation** (`scripts/tool_init_safety_check.mjs`, `services/bngl/UnreachableRules.ts`, `services/bnglLinter.ts`, `services/modelValidation.ts`, `services/analysis/pkpd/PKTemplates.ts`)
+  2. **Lane 3 — Interactive Analysis Panels & Behavioral Verification** (`components/tabs/VerificationTab.tsx`, `components/tabs/BifurcationTab.tsx`, `services/analysis/bpsl.ts`)
+- **Verified Fixes (4)**:
+  1. **Bidirectional rule reachability false positives, duplicate-name masking, and multi-pattern observable linting** (`services/bngl/UnreachableRules.ts`, `services/bnglLinter.ts`; regression tests: `tests/services/unreachableRules.spec.ts`, `tests/bnglLinter.spec.ts`):
+     - Both `findUnreachableRules` (used by `validateBNGLModel`) and `lintBNGL`'s `checkReachability` ignored the reverse direction of bidirectional (`<->`) rules, falsely flagging reversible rules and all downstream rules as unreachable whenever only product molecules were seeded. `UnreachableRules.ts` also keyed reachability by `rule.name` instead of rule index, allowing a reachable rule to mask an unreachable rule with the same name.
+     - `bnglLinter.ts`'s `parsePattern` and `collectCompartments` failed to split whitespace/comma-separated multi-pattern observables (e.g. `Molecules Both @c1:A(x~u) @c2:B(badComp)`), silently dropping all patterns after the first and skipping secondary `@comp:` prefix compartments.
+     - Propagated reachability across active reverse directions of bidirectional rules (skipping explicit zero reverse rates), indexed reachability per rule, filtered sink tokens consistently, and split top-level observable patterns and compartment annotations.
+  2. **Broken `Initial(X)` cross-observable lookup, `NaN` tolerance breakage, loose value parsing, and duplicate constraint IDs in `VerificationTab`** (`components/tabs/VerificationTab.tsx`; regression test: `tests/ui/VerificationTab.spec.tsx`):
+     - `Initial(X)` checked only `constraint.value.startsWith('Initial(')` and always compared against the constraint row's own `values[0]` instead of looking up observable `X`, silently ignoring the referenced observable (and accepting unknown observable names).
+     - Clearing the Tolerance input stored `NaN` via `parseFloat('')`, bypassing `?? 0.01` and causing every `==` and `constant` constraint to fail unconditionally; `constant` also still validated the disabled Value field, `parseFloat` accepted trailing garbage (`"200abc"`), and `Date.now()` IDs collided on rapid additions.
+     - Parsed `Initial(<obs>)` strictly against `results.headers` and `results.data[0][obs]`, skipped Value parsing for `constant`, handled cleared/invalid tolerance cleanly, enforced strict finite numeric parsing, and added a monotonic ID counter.
+  3. **Species/observable Y-axis mismatch, unaborted Cancel button, and model-switch race in `BifurcationTab`** (`components/tabs/BifurcationTab.tsx`; regression test: `tests/ui/BifurcationTab.spec.tsx`):
+     - The Y-axis selector listed seed species patterns (`model.species`) instead of `model.observables`, whereas `bnglService.parameterScan` returns values keyed by `observableNames`; `scanRes.observableNames.includes(selectedSpecies1)` therefore failed on nearly all models, silently plotting `observableNames[0]` under the user-selected species label.
+     - Clicking Cancel invoked `onCancelSimulation` without aborting `BifurcationTab`'s own `bnglService.analyze`/`parameterScan` worker calls, and switching models mid-run allowed stale responses to overwrite the new model's state.
+     - Populated the Y-axis selector from `model.observables` (falling back to `model.species`), stored the plotted `observableName` on continuation results, wired an `AbortController` + run-generation guard for Cancel/model-switch/unmount, and validated finite distinct parameter bounds.
+  4. **Silent `satisfied: true` on malformed/missing BPSL arguments, inline `#` comment corruption, off-by-one window bounds, and empty-trajectory crashes** (`services/analysis/bpsl.ts`; regression test: `tests/services/bpsl.spec.ts`):
+     - Missing or non-numeric BPSL arguments parsed to `NaN` (including omitted optional arguments on `oscillates`/`overshoot` that defeated `?? 2` / `?? 1.2` defaults), causing `<`/`>` comparisons with `NaN` to return `false` and silently report `satisfied: true` with `0` penalty.
+     - Inline `#` comments were tokenized as numeric arguments, `steady_state` and `monotone_*` included intervals straddling outside the requested time window (`time[i - 1] < tStart`), `ratio` fabricated `1e6` on zero denominator, and empty trajectories threw `TypeError` in `final_value`.
+     - Stripped inline `#` comments, preserved omitted optional args for defaults, validated required finite arguments and bounds, fixed interval boundary checks, reported zero-denominator ratios as unsatisfied with finite penalty, and guarded empty trajectories cleanly.
+- **Probed Clean**:
+  - `npm run test:tool-init` live browser BNG3 runtime safety check (`ode`, `ssa`, `nf` all initialized and ran with 0 runtime errors).
+  - `services/analysis/pkpd/PKTemplates.ts`: all 7 generated PK templates (`one_compartment_iv`, `one_compartment_oral`, `two_compartment_iv`, `two_compartment_oral`, `three_compartment`, `tmdd`, `pbpk_minimal`) passed independent `BNG2.pl` oracle parse + network generation with 0 errors.
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - `npx eslint` on all 10 modified/added files: PASS (0 errors)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+  - `npm run test:fast`: PASS (108/108 files, 1000/1000 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (58 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy WASMs)
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
