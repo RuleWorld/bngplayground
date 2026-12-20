@@ -820,13 +820,11 @@ export const ResultsChart: React.FC<ResultsChartProps & {
               <span className="@[520px]:hidden">Reset</span>
             </button>
 
-            {results && (
-              <ResultsExportControl
-                getDescriptor={buildExportDescriptor}
-                analysisType="Time Courses"
-                className="px-2.5 py-1.5 text-xs"
-              />
-            )}
+            <ResultsExportControl
+              getDescriptor={buildExportDescriptor}
+              analysisType="Time Courses"
+              className="px-2.5 py-1.5 text-xs"
+            />
           </div>
         </div>
       </div>

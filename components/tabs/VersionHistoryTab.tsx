@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../../types';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -50,6 +50,11 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
   const [isBisecting, setIsBisecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prevModelKey, setPrevModelKey] = useState<string>(modelKey);
+  const bnglCodeRef = useRef<string>(bnglCode);
+
+  useEffect(() => {
+    bnglCodeRef.current = bnglCode;
+  }, [bnglCode]);
 
   if (modelKey !== prevModelKey) {
     setPrevModelKey(modelKey);
@@ -72,16 +77,17 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
       });
     });
 
-    if (!loadModelVersionDAG(modelKey) && bnglCode.trim().length > 0) {
+    const initialCode = bnglCodeRef.current;
+    if (!loadModelVersionDAG(modelKey) && initialCode.trim().length > 0) {
       try {
-        recordModelSnapshot(modelKey, bnglCode, 'Initial model');
+        recordModelSnapshot(modelKey, initialCode, 'Initial model');
       } catch {
         // Ignore storage write errors on initial snapshot
       }
     }
 
     return unsubscribe;
-  }, [modelKey, bnglCode]);
+  }, [modelKey]);
 
   const selectedVersion = useMemo<ModelVersion | null>(() => {
     if (!dag) return null;

@@ -46,10 +46,14 @@ export const ResultsExportControl: React.FC<ResultsExportControlProps> = ({
       return;
     }
     if (!getDescriptor) return;
-    const next = await getDescriptor();
-    if (!next) return;
-    setResolvedDescriptor(next);
-    setIsOpen(true);
+    try {
+      const next = await getDescriptor();
+      if (!next) return;
+      setResolvedDescriptor(next);
+      setIsOpen(true);
+    } catch (err) {
+      console.error('Failed to prepare export dialog:', err);
+    }
   };
 
   return (
