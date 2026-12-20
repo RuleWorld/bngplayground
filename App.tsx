@@ -185,6 +185,8 @@ function App() {
   // Store designer text separately so switching modes doesn't lose content
   const [designerText, setDesignerText] = useState<string>('');
   const [designerModelName, setDesignerModelName] = useState<string | null>(null);
+  const codeModelIdentityRef = useRef<{ name: string | null; id: string | null }>({ name: null, id: null });
+  const designerCommittedCodeRef = useRef<boolean>(false);
 
   const parseAbortRef = useRef<AbortController | null>(null);
   const simulateAbortRef = useRef<AbortController | null>(null);
@@ -218,15 +220,24 @@ function App() {
   const handleDesignerModelNameChange = useCallback((name: string | null) => {
     setDesignerModelName(name);
     setLoadedModelName(name);
+    if (designerCommittedCodeRef.current) {
+      codeModelIdentityRef.current = { name, id: null };
+    }
   }, []);
 
   const handleViewModeChange = useCallback((mode: 'code' | 'design') => {
+    if (mode === viewMode) return;
     setViewMode(mode);
     if (mode === 'design') {
+      codeModelIdentityRef.current = { name: loadedModelName, id: loadedModelId };
+      designerCommittedCodeRef.current = false;
       setLoadedModelId(null);
       setLoadedModelName(designerModelName);
+    } else {
+      setLoadedModelName(codeModelIdentityRef.current.name);
+      setLoadedModelId(codeModelIdentityRef.current.id);
     }
-  }, [designerModelName]);
+  }, [designerModelName, loadedModelId, loadedModelName, viewMode]);
 
   const handleMouseUp = useCallback(() => {
     isResizingRef.current = false;
@@ -395,30 +406,9 @@ function App() {
       setStatus({ type: 'warning', message: 'Please parse a model before simulating.' });
       return;
     }
-    // Estimate complexity and warn user for large models
-    const estimateComplexity = (m: BNGLModel): number => {
-      const ruleCount = m.reactionRules?.length ?? 0;
-      const seedCount = m.species?.length ?? 0;
-      const molTypeCount = m.moleculeTypes?.length ?? 0;
-      // Heuristic: seeds × rules^1.5 × molTypes
-      return seedCount * Math.pow(Math.max(1, ruleCount), 1.5) * Math.max(1, molTypeCount);
-    };
-
     // Resolve effective method first (e.g. handle 'default' -> 'nf' if model has simulate_nf)
     const effectiveMethod = resolveAutoMethod(targetModel, options.method);
 
-    const complexity = estimateComplexity(targetModel);
-    if (complexity > 150 && effectiveMethod !== 'nf') {
-      const proceed = window.confirm(
-        `⚠️ Large Model Detected\n\n` +
-        `Complexity score: ${Math.round(complexity)}\n` +
-        `• ${targetModel.reactionRules?.length ?? 0} rules\n` +
-        `• ${targetModel.species.length} seed species\n` +
-        `• ${targetModel.moleculeTypes.length} molecule types\n\n` +
-        `Network generation may take 30-60 seconds. Continue?`
-      );
-      if (!proceed) return;
-    }
     if (simulateAbortRef.current) {
       simulateAbortRef.current.abort('Simulation replaced.');
     }
@@ -1524,7 +1514,11 @@ function App() {
                       onTextChange={setDesignerText}
                       modelName={designerModelName}
                       onModelNameChange={handleDesignerModelNameChange}
-                      onCodeChange={handleEditorCodeChange}
+                      onCodeChange={(generatedCode: string) => {
+                        designerCommittedCodeRef.current = true;
+                        codeModelIdentityRef.current = { name: designerModelName, id: null };
+                        handleEditorCodeChange(generatedCode);
+                      }}
                       onParse={handleParse}
                       onSimulate={(modelOverride) => {
                         const opts = modelOverride 

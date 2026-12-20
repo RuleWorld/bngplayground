@@ -37,6 +37,41 @@ const DEFAULT_DATA = `time, A, B
 30, 22, 78
 50, 8, 92`;
 
+export interface ProfileLikelihoodConfigValidation {
+  nGrid: number;
+  rangeFactor: number;
+  nGridError: string | null;
+  rangeFactorError: string | null;
+  isValid: boolean;
+}
+
+export function validateProfileLikelihoodConfig(raw: {
+  nGrid: string;
+  rangeFactor: string;
+}): ProfileLikelihoodConfigValidation {
+  const trimmedGrid = raw.nGrid.trim();
+  const parsedGrid = Number(trimmedGrid);
+  const nGridError =
+    trimmedGrid === '' || !Number.isFinite(parsedGrid) || !Number.isInteger(parsedGrid) || parsedGrid < 3 || parsedGrid > 200
+      ? 'Enter a whole number between 3 and 200 (e.g. 15).'
+      : null;
+
+  const trimmedRange = raw.rangeFactor.trim();
+  const parsedRange = Number(trimmedRange);
+  const rangeFactorError =
+    trimmedRange === '' || !Number.isFinite(parsedRange) || parsedRange <= 1 || parsedRange > 1000
+      ? 'Enter a factor greater than 1 (up to 1000, e.g. 10).'
+      : null;
+
+  return {
+    nGrid: nGridError ? 15 : parsedGrid,
+    rangeFactor: rangeFactorError ? 10 : parsedRange,
+    nGridError,
+    rangeFactorError,
+    isValid: nGridError === null && rangeFactorError === null,
+  };
+}
+
 export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ model, bnglText }) => {
   const [theme] = useTheme();
   const isDark = theme === 'dark';
@@ -47,13 +82,20 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [error, setError] = useState<string | null>(null);
 
   // Configuration
-  const [nGrid, setNGrid] = useState(15);
-  const [rangeFactor, setRangeFactor] = useState(10);
+  const [nGridInput, setNGridInput] = useState('15');
+  const [rangeFactorInput, setRangeFactorInput] = useState('10');
   const [reoptimize, setReoptimize] = useState(true);
   const [dataInput, setDataInput] = useState(DEFAULT_DATA);
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<ExperimentalDataPoint[]>([]);
+
+  const configValidation = validateProfileLikelihoodConfig({
+    nGrid: nGridInput,
+    rangeFactor: rangeFactorInput,
+  });
+  const nGrid = configValidation.nGrid;
+  const rangeFactor = configValidation.rangeFactor;
 
   // Reset selected parameters whenever the model changes
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
@@ -86,11 +128,16 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const handleRun = async () => {
     if (!model || selectedParams.length === 0) return;
 
+    if (!configValidation.isValid) {
+      setError(configValidation.nGridError || configValidation.rangeFactorError || 'Fix invalid profiling settings before running.');
+      return;
+    }
+
     let parsedData: ExperimentalDataPoint[];
     try {
       parsedData = parseExperimentalData(dataInput);
       if (parsedData.length === 0) {
-        throw new Error("No data points found. Use the 'Generate Synthetic Data' button to create a baseline if you don't have experimental data.");
+        throw new Error("No data points found. Click 'Auto-Generate' in the Experimental Data Editor to create synthetic data, or paste your own CSV.");
       }
     } catch (err: any) {
       setError(err.message);
@@ -191,7 +238,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         n_steps: 50,
         method: 'ode'
       });
-      
+
       const expData = parseExperimentalData(dataInput);
       const expMap = new Map();
       for (const e of expData) {
@@ -291,38 +338,62 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       <div className="w-full xl:w-80 xl:max-w-80 flex-shrink-0 flex flex-col gap-6 overflow-y-auto pr-2 min-h-0">
         <Card className="p-5 border-t-4 border-t-teal-500 shadow-sm">
           <h3 className="font-bold text-slate-800 dark:text-slate-100 mb-4 text-xs uppercase tracking-widest">Profiling Settings</h3>
-          
+
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="pl-grid-resolution" className="text-xs font-bold text-slate-500 dark:text-slate-400">Grid Resolution</label>
-              <input 
+              <input
                 id="pl-grid-resolution"
-                type="number" 
-                value={nGrid} 
-                onChange={e => setNGrid(Number(e.target.value))}
-                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 outline-none transition-all"
+                type="number"
+                min={3}
+                max={200}
+                step={1}
+                value={nGridInput}
+                onChange={e => setNGridInput(e.target.value)}
+                aria-invalid={configValidation.nGridError ? 'true' : 'false'}
+                className={`bg-white dark:bg-slate-900 dark:bg-slate-800 border rounded-lg px-3 py-2 text-sm focus:ring-2 outline-none transition-all ${
+                  configValidation.nGridError
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:ring-teal-500'
+                }`}
                 disabled={isAnalyzing}
               />
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of points per parameter profile.</p>
+              {configValidation.nGridError ? (
+                <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{configValidation.nGridError}</p>
+              ) : (
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">Number of points per parameter profile (3–200).</p>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="pl-range-factor" className="text-xs font-bold text-slate-500 dark:text-slate-400">Range Factor</label>
-              <input 
+              <input
                 id="pl-range-factor"
-                type="number" 
-                value={rangeFactor} 
-                onChange={e => setRangeFactor(Number(e.target.value))}
-                className="bg-white dark:bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 outline-none transition-all"
+                type="number"
+                min={1.1}
+                max={1000}
+                step="any"
+                value={rangeFactorInput}
+                onChange={e => setRangeFactorInput(e.target.value)}
+                aria-invalid={configValidation.rangeFactorError ? 'true' : 'false'}
+                className={`bg-white dark:bg-slate-900 dark:bg-slate-800 border rounded-lg px-3 py-2 text-sm focus:ring-2 outline-none transition-all ${
+                  configValidation.rangeFactorError
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:ring-teal-500'
+                }`}
                 disabled={isAnalyzing}
               />
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Scan range: [val/{rangeFactor} to val*{rangeFactor}]</p>
+              {configValidation.rangeFactorError ? (
+                <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{configValidation.rangeFactorError}</p>
+              ) : (
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">Scan range: [val/{rangeFactor} to val*{rangeFactor}]</p>
+              )}
             </div>
 
             <label className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800/50 cursor-pointer border border-transparent hover:border-slate-200 dark:border-slate-700 transition-all">
-              <input 
-                type="checkbox" 
-                checked={reoptimize} 
+              <input
+                type="checkbox"
+                checked={reoptimize}
                 onChange={e => setReoptimize(e.target.checked)}
                 disabled={isAnalyzing}
                 className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500"
@@ -333,9 +404,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               </div>
             </label>
 
-            <Button 
-              onClick={handleRun} 
-              disabled={isAnalyzing || selectedParams.length === 0}
+            <Button
+              onClick={handleRun}
+              disabled={isAnalyzing || selectedParams.length === 0 || !configValidation.isValid}
               className="w-full h-10 font-bold bg-teal-700 hover:bg-teal-800 active:scale-[0.98] transition-all shadow-md mt-2"
             >
               {isAnalyzing ? (
@@ -366,16 +437,16 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
           </div>
           <div className="overflow-y-auto flex-1 -mr-2 pr-2 space-y-1">
             {Object.keys(model.parameters).map(name => (
-              <label 
-                key={name} 
+              <label
+                key={name}
                 className={`flex items-center gap-3 p-2.5 rounded-lg border transition-all cursor-pointer ${
                   selectedParams.includes(name)
                     ? 'border-teal-200 bg-teal-50/20 dark:border-teal-800/30'
                     : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/50 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <input 
-                  type="checkbox" 
+                <input
+                  type="checkbox"
                   checked={selectedParams.includes(name)}
                   onChange={e => {
                     if (e.target.checked) setSelectedParams(prev => [...prev, name]);
@@ -401,9 +472,9 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                 Experimental Data Editor
               </h3>
               <div className="flex gap-2">
-                <Button 
-                  variant="subtle" 
-                  className="h-6 px-2 text-[10px]" 
+                <Button
+                  variant="subtle"
+                  className="h-6 px-2 text-[10px]"
                   onClick={async () => {
                     if (!model) return;
                     setIsAnalyzing(true);
@@ -416,14 +487,14 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                         t_end: (model.simulationOptions ?? {}).t_end || 10,
                         n_steps: (model.simulationOptions ?? {}).n_steps || 100,
                       });
-                      
+
                       const obsNames = model.observables.map(o => o.name);
                       let csv = `time, ${obsNames.join(', ')}\n`;
-                      
+
                       // We want 10 points
                       const totalPoints = res.data.length;
                       const step = Math.max(1, Math.floor((totalPoints - 1) / 9));
-                      
+
                       const selectedIndices = [];
                       for (let i = 0; i < totalPoints; i += step) selectedIndices.push(i);
                       // Ensure the last point is always included if we didn't perfectly hit it
@@ -431,7 +502,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                          if (selectedIndices.length >= 10) selectedIndices[selectedIndices.length - 1] = totalPoints - 1;
                          else selectedIndices.push(totalPoints - 1);
                       }
-                      
+
                       for (const idx of selectedIndices) {
                         const row = res.data[idx];
                         const rowVals = [row.time.toFixed(4)];
@@ -443,7 +514,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                         }
                         csv += rowVals.join(', ') + '\n';
                       }
-                      
+
                       setDataInput(csv);
                     } catch (e: any) {
                       console.error("Auto-generate failed", e);
@@ -490,7 +561,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
           {!results && !isAnalyzing && (
              <Card className="h-full min-h-[300px] flex items-center justify-center bg-slate-50/50 dark:bg-slate-800/30 border-dashed">
-               <EmptyState 
+               <EmptyState
                   icon={<div className="text-4xl text-teal-500">🔍</div>}
                   title="Waiting for Analysis"
                   description="Profile likelihood evaluates the sensitivity of the loss function to each parameter individually. Select parameters and click Start Analysis."
@@ -498,10 +569,12 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                      label: "Start Analysis",
                      onClick: () => handleRun(),
                      icon: <span>⚡</span>,
-                     disabled: selectedParams.length === 0,
+                     disabled: selectedParams.length === 0 || !configValidation.isValid,
                      title: selectedParams.length === 0
                        ? 'Select at least one parameter to run profile likelihood'
-                       : undefined,
+                       : !configValidation.isValid
+                         ? configValidation.nGridError || configValidation.rangeFactorError || 'Fix invalid profiling settings'
+                         : undefined,
                   }}
                   className="w-full h-full p-2"
                />
@@ -522,7 +595,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                     <p className="text-xs text-slate-600 dark:text-slate-400 font-medium tracking-tight">Likelihood threshold at SSR = <span className="text-teal-700 dark:text-teal-400 font-bold">{formatValue(results.threshold)}</span></p>
                   </div>
                </div>
-               
+
               <div className="flex flex-wrap gap-3">
                 <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700 text-center min-w-[96px]">
                      <div className="text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase">Identifiable</div>

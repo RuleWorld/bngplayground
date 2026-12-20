@@ -161,12 +161,6 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
   }, [onTextChange, text]);
 
   useEffect(() => {
-    if (activeTab === 'grammar' && lastGeneratedCode) {
-      onCodeChange(lastGeneratedCode);
-    }
-  }, [activeTab, lastGeneratedCode, onCodeChange]);
-
-  useEffect(() => {
     if ((activeTab === 'indra-nlp' || activeTab === 'indra-db') && indraAvailable === null && !checkingIndraAvailability) {
       void checkIndraAvailability();
     }
