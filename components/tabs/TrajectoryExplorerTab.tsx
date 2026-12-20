@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { UMAP } from 'umap-js';
 import {
     ScatterChart,
@@ -106,6 +106,29 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
     const [ensembleExportSettings, setEnsembleExportSettings] = useState<Record<string, unknown> | null>(null);
 
     const abortControllerRef = useRef<AbortController | null>(null);
+    const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+
+    if (prevModel !== model) {
+        setPrevModel(model);
+        setEnsembleResults(null);
+        setRuns([]);
+        setSelectedRunIdx(null);
+        setVisibleObservables(new Set());
+        setEmbeddingObservables(new Set());
+        setObservableWeights({});
+        setError(null);
+        setEnsembleModelSource(null);
+        setEnsembleExportSettings(null);
+        setProgress(0);
+        setIsSimulating(false);
+    }
+
+    useEffect(() => {
+        return () => {
+            abortControllerRef.current?.abort();
+            abortControllerRef.current = null;
+        };
+    }, [model]);
 
     const runEnsemble = async () => {
         if (!model) return;
@@ -155,6 +178,10 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
                 controller.signal,
             );
 
+            if (controller.signal.aborted) {
+                return;
+            }
+
             const runCount = isSharedEnsembleResultsHandle(ensembleResults)
                 ? ensembleResults.runCount
                 : ensembleResults.length;
@@ -183,13 +210,15 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({ mo
             setObservableWeights(Object.fromEntries(resultObservables.map(name => [name, 1])));
             setRuns(results);
         } catch (err: any) {
-            if (err.name !== 'AbortError') {
+            if (!controller.signal.aborted && err?.name !== 'AbortError') {
                 console.error('Ensemble failed:', err);
-                setError(err.message || String(err) || 'Simulation failed');
+                setError(err?.message || String(err) || 'Simulation failed');
             }
         } finally {
-            setIsSimulating(false);
-            abortControllerRef.current = null;
+            if (abortControllerRef.current === controller) {
+                setIsSimulating(false);
+                abortControllerRef.current = null;
+            }
         }
     };
 
