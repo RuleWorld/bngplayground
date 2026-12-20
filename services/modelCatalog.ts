@@ -1,5 +1,5 @@
 import type { Example } from '../types';
-import { EXAMPLES, MODEL_CATEGORIES } from '../src/constants';
+import type { ModelCategory } from '../src/generated/gallery-data';
 import { getManifest, getManifestSync, type ManifestEntry, type ModelManifest } from './modelLoader';
 import { getEnvString } from './envUtils';
 import {
@@ -31,8 +31,29 @@ export interface ModelCatalog {
   defaultModelId: string | null;
 }
 
+type GalleryDataModule = {
+  EXAMPLES: Example[];
+  MODEL_CATEGORIES: ModelCategory[];
+};
+
 let catalogCache: ModelCatalog | null = null;
 let catalogPromise: Promise<ModelCatalog> | null = null;
+let galleryDataCache: GalleryDataModule | null = null;
+let galleryDataPromise: Promise<GalleryDataModule> | null = null;
+
+async function loadGalleryData(): Promise<GalleryDataModule> {
+  if (galleryDataCache) return galleryDataCache;
+  if (!galleryDataPromise) {
+    galleryDataPromise = import('../src/generated/gallery-data').then((mod) => {
+      galleryDataCache = {
+        EXAMPLES: mod.EXAMPLES,
+        MODEL_CATEGORIES: mod.MODEL_CATEGORIES,
+      };
+      return galleryDataCache;
+    });
+  }
+  return galleryDataPromise;
+}
 
 function normalizeLookupValue(value: string): string {
   return value.trim().toLowerCase().replace(/\.bngl$/i, '');
@@ -148,11 +169,11 @@ function dedupeModels(models: CatalogExample[]): CatalogExample[] {
   return out;
 }
 
-function buildCategories(manifest: ModelManifest): CatalogCategory[] {
+function buildCategories(manifest: ModelManifest, modelCategories: ModelCategory[]): CatalogCategory[] {
   const manifestIndex = buildManifestIndex(manifest);
   const rawById = new Map<string, { name: string; description: string; models: CatalogExample[] }>();
 
-  for (const category of MODEL_CATEGORIES) {
+  for (const category of modelCategories) {
     // Drop the 1-model "multistage" execution-pattern tab (Hat 2016 stays in Published Models & domains)
     if (category.id === 'multistage') continue;
 
@@ -288,9 +309,9 @@ function findInExamples(examples: CatalogExample[], query: string): CatalogExamp
   return null;
 }
 
-function buildCatalog(manifest: ModelManifest): ModelCatalog {
+function buildCatalog(manifest: ModelManifest, galleryData: GalleryDataModule): ModelCatalog {
   const manifestIndex = buildManifestIndex(manifest);
-  const examples = EXAMPLES
+  const examples = galleryData.EXAMPLES
     .map((example) => {
       const entry = resolveManifestEntry(manifestIndex, example);
       return entry ? mergeExample(example, entry) : null;
@@ -298,7 +319,7 @@ function buildCatalog(manifest: ModelManifest): ModelCatalog {
     .filter((example): example is CatalogExample => example !== null);
 
   const visibleExamples = examples;
-  const categories = buildCategories(manifest);
+  const categories = buildCategories(manifest, galleryData.MODEL_CATEGORIES);
 
   const preferredDefault = getEnvString('VITE_RULEHUB_DEFAULT_MODEL_ID') ?? getEnvString('VITE_DEFAULT_MODEL_ID');
   const defaultExample =
@@ -321,8 +342,8 @@ export async function loadModelCatalog(): Promise<ModelCatalog> {
 
   if (!catalogPromise) {
     catalogPromise = (async () => {
-      const manifest = await getManifest();
-      catalogCache = buildCatalog(manifest);
+      const [manifest, galleryData] = await Promise.all([getManifest(), loadGalleryData()]);
+      catalogCache = buildCatalog(manifest, galleryData);
       return catalogCache;
     })();
   }
@@ -334,9 +355,9 @@ export function getModelCatalogSync(): ModelCatalog | null {
   if (catalogCache) return catalogCache;
 
   const manifest = getManifestSync();
-  if (!manifest) return null;
+  if (!manifest || !galleryDataCache) return null;
 
-  catalogCache = buildCatalog(manifest);
+  catalogCache = buildCatalog(manifest, galleryDataCache);
   return catalogCache;
 }
 

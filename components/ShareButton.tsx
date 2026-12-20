@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useId } from 'react';
+import React, { useState, useCallback, useId, useMemo } from 'react';
 import { Button } from './ui/Button';
 import { generateShareUrl } from '../src/utils/shareUrl';
 
@@ -13,24 +13,37 @@ interface ShareButtonProps {
 export const ShareButton: React.FC<ShareButtonProps> = ({ code, className, modelName, modelId, onModelNameChange }) => {
     const [copied, setCopied] = useState(false);
     const [showModal, setShowModal] = useState(false);
-    const [shareUrl, setShareUrl] = useState('');
     const [nameInput, setNameInput] = useState(modelName ?? '');
+    const [prevModelName, setPrevModelName] = useState(modelName);
 
+    if (modelName !== prevModelName) {
+        setPrevModelName(modelName);
+        setNameInput(modelName ?? '');
+    }
+
+    const titleId = useId();
     const nameInputId = useId();
     const shareUrlId = useId();
     const embedCodeId = useId();
 
     React.useEffect(() => {
-        setNameInput(modelName ?? '');
-    }, [modelName]);
-
-    React.useEffect(() => {
         if (!showModal) return;
-        const url = generateShareUrl(code, {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setShowModal(false);
+                setCopied(false);
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [showModal]);
+
+    const shareUrl = useMemo(() => {
+        if (!showModal) return '';
+        return generateShareUrl(code, {
             name: nameInput.trim() || undefined,
             modelId: modelId ?? undefined,
         });
-        setShareUrl(url);
     }, [showModal, code, nameInput, modelId]);
 
     const handleShare = useCallback(() => {
@@ -73,14 +86,14 @@ export const ShareButton: React.FC<ShareButtonProps> = ({ code, className, model
                     <div
                         role="dialog"
                         aria-modal="true"
-                        aria-label="Share model"
+                        aria-labelledby={titleId}
                         className="bg-white dark:bg-slate-900 dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex justify-between items-center mb-4">
-                            <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
+                            <h2 id={titleId} className="text-lg font-semibold text-slate-800 dark:text-slate-100">
                                 Share Model
-                            </h3>
+                            </h2>
                             <button
                                 onClick={handleClose}
                                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
