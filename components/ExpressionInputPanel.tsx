@@ -3,7 +3,6 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { CHART_COLORS } from '../src/utils/chartColors';
 import { evaluateExpressionText } from '../services/bngl/expressionEval';
-import { validatePattern } from '../services/bngl/core/SpeciesGraphParser';
 import { isSafeObjectKey } from '../services/bngl/safeObjectKey';
 
 export interface CustomExpression {
@@ -96,12 +95,16 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
     setShowSuggestions(false);
   };
 
-  const addExpression = useCallback(() => {
+  const addExpression = useCallback(async () => {
     const input = newExpr.trim();
     if (!input) {
       setError('Provide an expression.');
       return;
     }
+
+    const validatePatternFn = mode === 'bngl'
+      ? (await import('../services/bngl/core/SpeciesGraphParser')).validatePattern
+      : null;
 
     // Split input by newlines to support bulk add
     const lines = input.split('\n').filter(line => line.trim());
@@ -144,7 +147,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           continue;
         }
       } else {
-        const validationError = validatePattern(expression);
+        const validationError = validatePatternFn?.(expression);
         if (validationError) {
           lastError = `Invalid BNGL pattern "${expression}": ${validationError}`;
           continue;

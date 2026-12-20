@@ -1,8 +1,6 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { BNGLModel, SimulationOptions, SimulationResults } from '../types';
 import { ResultsChart } from './ResultsChart';
-import { buildRuleOverlays } from '../services/visualization/buildRuleOverlays';
-import { computeInfluenceGraph } from '../services/visualization/computeInfluence';
 import type { InfluenceEdge, InfluenceGraphData } from '../services/visualization/influenceGraph';
 import { bnglService } from '../services/bnglService';
 import { evaluateExpressionText, getSeedParameters } from '../services/bngl/expressionEval';
@@ -252,13 +250,43 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
   // Map activeTab to a group for UI highlighting
   const isAnalysisTab = (activeTab >= 2 && activeTab <= 9) || activeTab >= 11;
 
-  const localInfluenceGraphData = React.useMemo<InfluenceGraphData>(() => {
-    if (activeTab !== 1 || networkViewMode !== 'influence' || !model || reactionRules.length === 0) {
-      return { nodes: [], edges: [] };
-    }
-    const overlays = buildRuleOverlays(reactionRules);
-    return computeInfluenceGraph(overlays, reactionRules);
-  }, [activeTab, model, networkViewMode, reactionRules]);
+  const [localInfluenceGraphState, setLocalInfluenceGraphState] = useState<{
+    key: string;
+    data: InfluenceGraphData;
+  } | null>(null);
+
+  const localInfluenceKey =
+    activeTab === 1 && networkViewMode === 'influence' && model && reactionRules.length > 0
+      ? `${modelIdentity}:${reactionRules.length}`
+      : null;
+
+  React.useEffect(() => {
+    if (!localInfluenceKey) return;
+    let cancelled = false;
+    void Promise.all([
+      import('../services/visualization/buildRuleOverlays'),
+      import('../services/visualization/computeInfluence'),
+    ])
+      .then(([{ buildRuleOverlays }, { computeInfluenceGraph }]) => {
+        if (cancelled) return;
+        const overlays = buildRuleOverlays(reactionRules);
+        setLocalInfluenceGraphState({
+          key: localInfluenceKey,
+          data: computeInfluenceGraph(overlays, reactionRules),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setLocalInfluenceGraphState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [localInfluenceKey, reactionRules]);
+
+  const localInfluenceGraphData: InfluenceGraphData =
+    localInfluenceKey && localInfluenceGraphState?.key === localInfluenceKey
+      ? localInfluenceGraphState.data
+      : { nodes: [], edges: [] };
 
   const influenceRequestKey =
     activeTab === 1 && networkViewMode === 'influence' && model && bnglCode
