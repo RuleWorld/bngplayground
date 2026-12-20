@@ -7,6 +7,7 @@
  */
 
 import { chi2Quantile } from '../bngl/mathUtils';
+import { parameterRange } from './fitDiagnostics';
 import { nelderMead } from './optimization/nelderMead';
 import { AnalysisDataError } from './AnalysisErrors';
 
@@ -25,12 +26,16 @@ export interface ProfileLikelihoodConfig {
   nGrid?: number;
   /** Range factor: grid spans [value/factor, value*factor] (default: 10) */
   rangeFactor?: number;
+  /** Optional explicit per-parameter bounds (defaults to parameterRange(val, rangeFactor)). */
+  bounds?: Record<string, { min: number; max: number }>;
   /** Re-optimize other parameters at each grid point (default: true) */
   reoptimize?: boolean;
   /** Confidence level (default: 0.95) */
   alpha?: number;
   /** Max optimizer evaluations per grid point (default: 50) */
   maxReoptEval?: number;
+  /** Bisection refinement iterations per threshold crossing (default: 10, 0 disables). */
+  crossingBisectionSteps?: number;
   /**
    * Parameters to re-optimize while profiling. When omitted, every baseline
    * parameter other than the profiled parameter is treated as a nuisance
@@ -297,9 +302,11 @@ export async function profileLikelihood(
     experimentalData,
     nGrid = 20,
     rangeFactor = 10,
+    bounds,
     reoptimize = true,
     alpha = 0.95,
     maxReoptEval = 50,
+    crossingBisectionSteps = 10,
     signal,
     onProgress,
   } = config;
@@ -317,7 +324,7 @@ export async function profileLikelihood(
   );
   const observables = collectObservables(experimentalData);
 
-  // 1. Baseline SSR
+  // 1. Baseline SSR at the MLE
   let baseResult: { data: Array<Record<string, number>> };
   try {
     baseResult = await simulate(parameters);
@@ -328,99 +335,226 @@ export async function profileLikelihood(
   const baseData = validateSimulationData(baseResult?.data, observables, 'baseline');
   const baselineSSR = computeSSR(baseData, experimentalData, observables);
 
-  // Chi-squared threshold
-  const threshold = baselineSSR + chi2Quantile(alpha, 1);
+  // Chi-squared threshold: chi2(MLE) + chi2_{1, 1 - alpha}
+  const chi2Delta = chi2Quantile(alpha, 1);
+  const threshold = baselineSSR + chi2Delta;
 
   const total = parameterNames.length * nGrid;
   let completed = 0;
 
   const profiles: ProfileLikelihoodResult['profiles'] = {};
 
+  const resolveBound = (name: string): { min: number; max: number } => {
+    const explicit = bounds?.[name];
+    if (explicit && Number.isFinite(explicit.min) && Number.isFinite(explicit.max) && explicit.min < explicit.max) {
+      return explicit;
+    }
+    return parameterRange(parameters[name], rangeFactor);
+  };
+
+  const makeBranchGrid = (from: number, to: number, count: number): number[] => {
+    if (count <= 0 || from === to) return [];
+    const useLog = from > 0 && to > 0;
+    const pts: number[] = [];
+    for (let i = 1; i <= count; i++) {
+      const frac = i / count;
+      if (useLog) {
+        pts.push(Math.exp(Math.log(from) + frac * (Math.log(to) - Math.log(from))));
+      } else {
+        pts.push(from + frac * (to - from));
+      }
+    }
+    pts[pts.length - 1] = to;
+    return pts;
+  };
+
   for (const paramName of parameterNames) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     const baseValue = parameters[paramName];
+    const { min: loBound, max: hiBound } = resolveBound(paramName);
     const otherParams = nuisanceParameterNames.filter((n) => n !== paramName);
+    const otherBounds = otherParams.map((n) => resolveBound(n));
 
-    // Create log-spaced grid. Keep the historical small-positive clamp for
-    // zero/negative baselines so the analysis can still return diagnostics;
-    // callers should use positive kinetic-rate baselines for interpretable
-    // profiles.
-    const grid: number[] = [];
-    const logBase = Math.log(Math.max(baseValue, 1e-30));
-    const logFactor = Math.log(rangeFactor);
-    for (let i = 0; i < nGrid; i++) {
-      const logVal = logBase - logFactor + (2 * logFactor * i) / (nGrid - 1);
-      grid.push(Math.exp(logVal));
-    }
-
-    const ssr: number[] = [];
-
-    for (const gridVal of grid) {
+    const evaluateAt = async (
+      fixedVal: number,
+      warmStart: Record<string, number>,
+    ): Promise<{ cost: number; optParams: Record<string, number> }> => {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-      if (reoptimize && otherParams.length > 0) {
-        // Re-optimize remaining parameters at this grid point
-        const otherValues = otherParams.map((n) => parameters[n]);
-
-        const objective = async (x: number[]): Promise<number> => {
-          const overrides = { ...parameters };
-          overrides[paramName] = gridVal;
-          otherParams.forEach((n, i) => {
-            const v0 = parameters[n];
-            if (v0 > 0) {
-              overrides[n] = Math.exp(x[i]);
-            } else {
-              overrides[n] = x[i]; // Linear space for non-positive params
-            }
-          });
-          try {
-            const result = await simulate(overrides);
-            const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
-            return computeSSR(data, experimentalData, observables);
-          } catch (error) {
-            if (signal?.aborted || isAbortError(error)) throw error;
-            return 1e12;
-          }
-        };
-
-        const x0 = otherValues.map((v) => (v > 0 ? Math.log(v) : v));
-        try {
-          const optResult = await nelderMead(objective, x0, {
-            maxEval: maxReoptEval,
-            ftol: 1e-6,
-            signal,
-          });
-          ssr.push(optResult.value);
-        } catch (error) {
-          if (signal?.aborted || isAbortError(error)) throw error;
-          // Use non-optimized value if the optimizer itself cannot finish.
-          const overrides = { ...parameters, [paramName]: gridVal };
-          try {
-            const result = await simulate(overrides);
-            const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
-            ssr.push(computeSSR(data, experimentalData, observables));
-          } catch (fallbackError) {
-            if (signal?.aborted || isAbortError(fallbackError)) throw fallbackError;
-            ssr.push(Infinity);
-          }
-        }
-      } else {
-        // No re-optimization: just evaluate
-        const overrides = { ...parameters, [paramName]: gridVal };
+      if (!reoptimize || otherParams.length === 0) {
+        const overrides = { ...parameters, [paramName]: fixedVal };
         try {
           const result = await simulate(overrides);
           const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
-          ssr.push(computeSSR(data, experimentalData, observables));
+          return { cost: computeSSR(data, experimentalData, observables), optParams: overrides };
         } catch (error) {
           if (signal?.aborted || isAbortError(error)) throw error;
-          ssr.push(Infinity);
+          return { cost: Infinity, optParams: overrides };
         }
       }
 
+      const decode = (x: number[]): Record<string, number> => {
+        const overrides = { ...parameters, [paramName]: fixedVal };
+        otherParams.forEach((n, i) => {
+          const b = otherBounds[i];
+          const raw = b.min > 0 && b.max > 0 ? Math.exp(x[i]) : x[i];
+          overrides[n] = Math.min(b.max, Math.max(b.min, raw));
+        });
+        return overrides;
+      };
+
+      const objective = async (x: number[]): Promise<number> => {
+        let penalty = 0;
+        const overrides = { ...parameters, [paramName]: fixedVal };
+        otherParams.forEach((n, i) => {
+          const b = otherBounds[i];
+          const raw = b.min > 0 && b.max > 0 ? Math.exp(x[i]) : x[i];
+          if (!Number.isFinite(raw)) {
+            penalty += 1e12;
+            overrides[n] = warmStart[n];
+          } else if (raw < b.min) {
+            penalty += 1e6 * (1 + (b.min - raw) ** 2);
+            overrides[n] = b.min;
+          } else if (raw > b.max) {
+            penalty += 1e6 * (1 + (raw - b.max) ** 2);
+            overrides[n] = b.max;
+          } else {
+            overrides[n] = raw;
+          }
+        });
+        if (penalty > 0) return penalty;
+        try {
+          const result = await simulate(overrides);
+          const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
+          return computeSSR(data, experimentalData, observables);
+        } catch (error) {
+          if (signal?.aborted || isAbortError(error)) throw error;
+          return 1e12;
+        }
+      };
+
+      const x0 = otherParams.map((n, i) => {
+        const b = otherBounds[i];
+        const v = Math.min(b.max, Math.max(b.min, warmStart[n]));
+        return b.min > 0 && b.max > 0 ? Math.log(v) : v;
+      });
+      try {
+        const optResult = await nelderMead(objective, x0, {
+          maxEval: maxReoptEval,
+          ftol: 1e-6,
+          signal,
+        });
+        return { cost: optResult.value, optParams: decode(optResult.x) };
+      } catch (error) {
+        if (signal?.aborted || isAbortError(error)) throw error;
+        const fallback = { ...warmStart, [paramName]: fixedVal };
+        try {
+          const result = await simulate(fallback);
+          const data = validateSimulationData(result?.data, observables, `profile for "${paramName}"`);
+          return { cost: computeSSR(data, experimentalData, observables), optParams: fallback };
+        } catch (fallbackError) {
+          if (signal?.aborted || isAbortError(fallbackError)) throw fallbackError;
+          return { cost: Infinity, optParams: fallback };
+        }
+      }
+    };
+
+    // Anchor at the MLE and walk outward along left & right branches with warm-starting
+    // (matches ProfileLikelihood.jl / LikelihoodProfiler.jl continuation semantics).
+    const nLeft = baseValue > loBound ? Math.max(1, Math.floor((nGrid - 1) / 2)) : 0;
+    const nRight = baseValue < hiBound ? Math.max(1, nGrid - 1 - nLeft) : 0;
+    const leftVals = makeBranchGrid(baseValue, loBound, nLeft);
+    const rightVals = makeBranchGrid(baseValue, hiBound, nRight);
+
+    const points: Array<{ val: number; cost: number }> = [{ val: baseValue, cost: baselineSSR }];
+    completed++;
+    onProgress?.(Math.min(completed, total), total);
+
+    const bisectCrossing = async (
+      inVal: number,
+      outVal: number,
+      inParams: Record<string, number>,
+    ): Promise<{ val: number; cost: number }> => {
+      let lo = inVal;
+      let hi = outVal;
+      let warm = inParams;
+      let lastCost = threshold;
+      const tol = 1e-4 * Math.max(1e-12, Math.abs(baseValue));
+      const useLog = lo > 0 && hi > 0;
+      for (let step = 0; step < crossingBisectionSteps; step++) {
+        if (Math.abs(hi - lo) <= tol) break;
+        const mid = useLog ? Math.exp(0.5 * (Math.log(lo) + Math.log(hi))) : 0.5 * (lo + hi);
+        const res = await evaluateAt(mid, warm);
+        lastCost = res.cost;
+        if (Number.isFinite(res.cost) && res.cost <= threshold) {
+          lo = mid;
+          warm = res.optParams;
+        } else {
+          hi = mid;
+        }
+      }
+      const crossingVal = useLog ? Math.exp(0.5 * (Math.log(lo) + Math.log(hi))) : 0.5 * (lo + hi);
+      return { val: crossingVal, cost: Number.isFinite(lastCost) ? lastCost : threshold };
+    };
+
+    let ciLow: number | null = null;
+    let warmLeft: Record<string, number> = { ...parameters };
+    let prevLeftVal = baseValue;
+    let prevLeftBelow = true;
+    for (const val of leftVals) {
+      const res = await evaluateAt(val, warmLeft);
+      points.push({ val, cost: res.cost });
+      if (ciLow === null && prevLeftBelow && (!Number.isFinite(res.cost) || res.cost > threshold)) {
+        if (crossingBisectionSteps > 0) {
+          const crossing = await bisectCrossing(prevLeftVal, val, warmLeft);
+          ciLow = crossing.val;
+          points.push(crossing);
+        } else {
+          ciLow = prevLeftVal;
+        }
+      }
+      if (Number.isFinite(res.cost) && res.cost <= threshold) {
+        warmLeft = res.optParams;
+        prevLeftVal = val;
+        prevLeftBelow = true;
+      } else {
+        prevLeftBelow = false;
+      }
       completed++;
-      onProgress?.(completed, total);
+      onProgress?.(Math.min(completed, total), total);
     }
+
+    let ciHigh: number | null = null;
+    let warmRight: Record<string, number> = { ...parameters };
+    let prevRightVal = baseValue;
+    let prevRightBelow = true;
+    for (const val of rightVals) {
+      const res = await evaluateAt(val, warmRight);
+      points.push({ val, cost: res.cost });
+      if (ciHigh === null && prevRightBelow && (!Number.isFinite(res.cost) || res.cost > threshold)) {
+        if (crossingBisectionSteps > 0) {
+          const crossing = await bisectCrossing(prevRightVal, val, warmRight);
+          ciHigh = crossing.val;
+          points.push(crossing);
+        } else {
+          ciHigh = prevRightVal;
+        }
+      }
+      if (Number.isFinite(res.cost) && res.cost <= threshold) {
+        warmRight = res.optParams;
+        prevRightVal = val;
+        prevRightBelow = true;
+      } else {
+        prevRightBelow = false;
+      }
+      completed++;
+      onProgress?.(Math.min(completed, total), total);
+    }
+
+    points.sort((a, b) => a.val - b.val);
+    const grid = points.map((p) => p.val);
+    const ssr = points.map((p) => p.cost);
 
     const finiteSsr = ssr.filter(Number.isFinite);
     if (finiteSsr.length === 0) {
@@ -428,42 +562,35 @@ export async function profileLikelihood(
     }
     const minSSR = Math.min(...finiteSsr);
     const maxSSR = Math.max(...finiteSsr);
-    // Relative-to-minimum scaling is unstable when the best fit is nearly
-    // perfect. Compare profile variation to the same chi-square increment
-    // used for the confidence threshold instead.
-    const flatTolerance = Math.max(chi2Quantile(alpha, 1) * 0.01, 1e-12);
+    const flatTolerance = Math.max(chi2Delta * 0.01, 1e-12);
     const flat = maxSSR - minSSR <= flatTolerance;
 
-    // CI: threshold-compatible grid region. If it reaches a grid edge, the
-    // interval is censored by the scan window rather than a finite CI.
+    const lowerCrossed = ciLow !== null;
+    const upperCrossed = ciHigh !== null;
+    const lowerVal = lowerCrossed ? ciLow! : loBound;
+    const upperVal = upperCrossed ? ciHigh! : hiBound;
+    const ciGridRange = { lower: lowerVal, upper: upperVal };
+
     let ci: { lower: number; upper: number } | null = null;
-    let ciGridRange: { lower: number; upper: number } | null = null;
-    const belowThreshold = grid.filter((_, i) => Number.isFinite(ssr[i]) && ssr[i] <= threshold);
-    let ciStatus: ProfileCIStatus = 'no_threshold_crossing';
-    if (belowThreshold.length > 0) {
-      ciGridRange = {
-        lower: Math.min(...belowThreshold),
-        upper: Math.max(...belowThreshold),
-      };
-      const lowerGridLimited = belowThreshold.includes(grid[0]);
-      const upperGridLimited = belowThreshold.includes(grid[grid.length - 1]);
-      if (lowerGridLimited && upperGridLimited) ciStatus = 'both_grid_limited';
-      else if (lowerGridLimited) ciStatus = 'lower_grid_limited';
-      else if (upperGridLimited) ciStatus = 'upper_grid_limited';
-      else {
-        ciStatus = 'bounded';
-        ci = ciGridRange;
-      }
+    let ciStatus: ProfileCIStatus;
+    if (lowerCrossed && upperCrossed) {
+      ciStatus = 'bounded';
+      ci = ciGridRange;
+    } else if (!lowerCrossed && upperCrossed) {
+      ciStatus = 'lower_grid_limited';
+    } else if (lowerCrossed && !upperCrossed) {
+      ciStatus = 'upper_grid_limited';
+    } else {
+      ciStatus = 'both_grid_limited';
     }
 
-    // Classification
     let identifiability: 'identifiable' | 'practically_unidentifiable' | 'structurally_unidentifiable';
-    if (flat) {
-      identifiability = 'structurally_unidentifiable';
-    } else if (ciGridRange && ciStatus !== 'bounded') {
-      identifiability = 'practically_unidentifiable';
-    } else {
+    if (ciStatus === 'bounded') {
       identifiability = 'identifiable';
+    } else if (flat) {
+      identifiability = 'structurally_unidentifiable';
+    } else {
+      identifiability = 'practically_unidentifiable';
     }
 
     profiles[paramName] = { grid, ssr, minSSR, ci, ciGridRange, ciStatus, flat, identifiability };

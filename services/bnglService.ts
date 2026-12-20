@@ -456,6 +456,13 @@ class BnglService {
     return this.resolveModelSource(model) ?? getRegisteredModelSource(model) ?? this.retainedSource;
   }
 
+  /** Return only slider changes belonging to the requested BNGL source. */
+  public getParameterOverridesForSource(source?: string): Record<string, number> | undefined {
+    return source === this.retainedSource && this.retainedParameterOverrides
+      ? { ...this.retainedParameterOverrides }
+      : undefined;
+  }
+
   private resolveModelSource(model: BNGLModel): string | undefined {
     const inline = (model as { bnglSource?: unknown; source?: unknown }).bnglSource
       ?? (model as { source?: unknown }).source;
@@ -489,9 +496,9 @@ class BnglService {
       return Promise.reject(err);
     }
     const inferredOverrides = this.resolveInferredParameterOverrides(model);
-    this.retainedModel = model;
     const resolvedSrc = this.resolveModelSource(model);
-    if (resolvedSrc) this.retainedSource = resolvedSrc;
+    this.retainedModel = model;
+    this.retainedSource = resolvedSrc;
     this.retainedParameterOverrides = inferredOverrides ? { ...inferredOverrides } : undefined;
     return this.prepareModel(model, requestOptions).then((modelId) =>
       this.simulateCached(modelId, inferredOverrides, options, requestOptions)
@@ -578,7 +585,7 @@ class BnglService {
         ...(typeof modelId === 'number' ? { modelId } : {}),
         pattern,
         observableType,
-        parameterOverrides: overrides ?? this.retainedParameterOverrides,
+        parameterOverrides: overrides ?? this.getParameterOverridesForSource(source),
       } as unknown as WorkerRequest['payload'],
       {
         ...requestOptions,
@@ -623,7 +630,7 @@ class BnglService {
     const source = bnglSource ?? this.retainedSource;
     const modelId = this.lastCachedModelId;
     const outputFormat = requestOptions?.outputFormat;
-    const parameterOverrides = requestOptions?.parameterOverrides ?? this.retainedParameterOverrides;
+    const parameterOverrides = requestOptions?.parameterOverrides ?? this.getParameterOverridesForSource(source);
     return this.postMessage<{ format: SessionTextExportFormat; text: string }>(
       'bng3_export_text' as WorkerRequest['type'],
       {
@@ -661,7 +668,7 @@ class BnglService {
         ...(typeof modelId === 'number' ? { modelId } : {}),
         ...(options?.sourceName ? { sourceName: options.sourceName } : {}),
         format,
-        parameterOverrides: options?.parameterOverrides ?? this.retainedParameterOverrides,
+        parameterOverrides: options?.parameterOverrides ?? this.getParameterOverridesForSource(source),
         ...(options?.speciesOverrides ? { speciesOverrides: options.speciesOverrides } : {}),
         ...(options?.compartmentOverrides ? { compartmentOverrides: options.compartmentOverrides } : {}),
         ...(options?.exportOptions ? { options: options.exportOptions } : {}),
@@ -694,7 +701,7 @@ class BnglService {
         ...(source ? { source } : {}),
         ...(typeof modelId === 'number' ? { modelId } : {}),
         ...(options?.sourceName ? { sourceName: options.sourceName } : {}),
-        parameterOverrides: options?.parameterOverrides ?? this.retainedParameterOverrides,
+        parameterOverrides: options?.parameterOverrides ?? this.getParameterOverridesForSource(source),
         ...(options?.speciesOverrides ? { speciesOverrides: options.speciesOverrides } : {}),
         ...(options?.compartmentOverrides ? { compartmentOverrides: options.compartmentOverrides } : {}),
         ...(options?.analysisOptions ? { options: options.analysisOptions } : {}),
@@ -839,7 +846,8 @@ class BnglService {
     } catch (err) {
       return Promise.reject(err);
     }
-    this.retainedParameterOverrides = parameterOverrides ? { ...parameterOverrides } : undefined;
+    // A cached scan point is transient. Only simulate and explicit slider
+    // updates own the overrides retained for analysis and export.
     return this.postMessage<SimulationResultPayload>('simulate', { modelId, parameterOverrides, options }, {
       ...requestOptions,
       description: requestOptions?.description ?? `Simulation (${options.method}) (cached)`,

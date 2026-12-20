@@ -46,11 +46,8 @@ describe('FIM Math Services', () => {
         it('should be 3.84 for p=0.95, df=1', () => {
             expect(chi2Quantile(0.95, 1)).toBeCloseTo(3.841, 2);
         });
-        // Test approximation validity for higher df
-        it('should scale roughly with df (approximation)', () => {
-            const q1 = chi2Quantile(0.95, 1);
-            const q2 = chi2Quantile(0.95, 2);
-            expect(q2).toBeCloseTo(q1 * 2, 0); // Logic says t * df/1
+        it('matches the exponential median for df=2', () => {
+            expect(chi2Quantile(0.5, 2)).toBeCloseTo(2 * Math.log(2), 12);
         });
     });
 

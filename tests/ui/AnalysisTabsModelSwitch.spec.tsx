@@ -5,10 +5,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BNGLModel } from '../../types';
 
 const analyzeMock = vi.fn();
+const runActionsMock = vi.fn();
 
 vi.mock('../../services/bnglService', () => ({
   bnglService: {
     analyze: (...args: any[]) => analyzeMock(...args),
+    runActions: (...args: unknown[]) => runActionsMock(...args),
+    getParameterOverridesForSource: () => ({ fixed: 2 }),
     prepareModel: vi.fn(),
     simulateCached: vi.fn(),
     releaseModel: vi.fn(),
@@ -29,6 +32,7 @@ class MockResizeObserver {
 }
 
 import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
+import { ParameterEstimationTab } from '../../components/tabs/ParameterEstimationTab';
 import { FIMTab } from '../../components/tabs/FIMTab';
 import { ProfileLikelihoodTab } from '../../components/tabs/ProfileLikelihoodTab';
 import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
@@ -60,6 +64,51 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('replays irregular times with fixed parameters and displays negative R² without fictional intervals', async () => {
+    const model = makeModel('Fit', { k: 1 }, ['A']);
+    analyzeMock.mockResolvedValue({ result: { bestParams: [2], bestCost: 6, converged: true, evaluations: 40 } });
+    runActionsMock.mockResolvedValue({ data: [{ time: 2, A: 1 }, { time: 2.01, A: 1 }, { time: 5, A: 1 }] });
+    render(<ParameterEstimationTab model={model} bnglText="fit" />);
+    fireEvent.change(screen.getByLabelText('Experimental data CSV'), { target: { value: 'time,A\n2,2\n2.01,3\n5,2' } });
+    fireEvent.change(screen.getByLabelText('Algorithm'), { target: { value: 'de' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run Estimation' }));
+    expect(await screen.findByText('-8.0000')).toBeTruthy();
+    expect(screen.queryByText(/Hessian|95% CI/)).toBeNull();
+    expect(analyzeMock.mock.calls[0][1].analysisOptions).toMatchObject({ method: 'differential_evolution', max_generations: 24 });
+    const replay = runActionsMock.mock.calls[0][1];
+    expect(replay.parameterOverrides).toEqual({ k: 2, fixed: 2 });
+    expect(replay.phaseOptions.sample_times).toEqual([2, 2.01, 5]);
+    expect(replay.phaseOptions).not.toHaveProperty('n_steps');
+  });
+
+  it('withholds individual FIM claims for confounded nonzero columns', async () => {
+    analyzeMock.mockResolvedValue({ result: {
+      parameterNames: ['a', 'b'], rank: 1, nullspaceDim: 1, unidentifiableParameters: [], paramStdErrors: [123, 123],
+    } });
+    render(<FIMTab model={makeModel('Confounded', { a: 1, b: 1 }, ['A'])} bnglText="model" />);
+    fireEvent.click(screen.getAllByRole('button', { name: /Run Local Sensitivity Analysis/i })[0]);
+    expect(await screen.findAllByText('Unresolved')).toHaveLength(2);
+    expect(screen.queryByText('1.230e+2')).toBeNull();
+  });
+
+  it('rejects incomplete ABC summaries instead of substituting prior midpoints', async () => {
+    analyzeMock.mockResolvedValue({ result: { posteriorMean: [null], numParticles: 20, totalEvaluations: 40 } });
+    render(<ABCSMCTab model={makeModel('ABC', { ka: 2 }, ['A', 'B'])} bnglText="abc" />);
+    fireEvent.click(screen.getByRole('button', { name: /Start Inference/i }));
+    expect(await screen.findByText(/invalid posterior/)).toBeTruthy();
+    expect(screen.queryByText('BNG3 Posterior Means')).toBeNull();
+  });
+
+  it('uses the model horizon and rejects undefined Sobol indices', async () => {
+    analyzeMock.mockResolvedValue({ result: { s1: [0], sT: [0], outputVariance: 0, totalEvaluations: 768 } });
+    const model = makeModel('Constant', { k: 1 }, ['A']);
+    model.simulationOptions = { t_end: 37, n_steps: 100, method: 'ode' };
+    render(<SobolSensitivityTab model={model} bnglText="constant" />);
+    fireEvent.click(screen.getAllByRole('button', { name: /Start Analysis/i })[0]);
+    expect(await screen.findByText(/indices are undefined/)).toBeTruthy();
+    expect(analyzeMock.mock.calls[0][1].analysisOptions.t_end).toBe(37);
   });
 
   it('SobolSensitivityTab resets parameters, bounds (including <=0), and focus observable when switching models', async () => {
@@ -165,18 +214,22 @@ describe('Interactive analysis tabs reset state on model switch', () => {
   });
 
   it('ProfileLikelihoodTab resets selected parameters when switching models', async () => {
-    analyzeMock.mockResolvedValue({
-      analysis: 'profile_likelihood',
-      result: {
-        bestChi2: 0.1,
-        chi2Threshold: 3.94,
-        profiles: [
-          { name: 'gamma', identifiability: 'identifiable', ciLow: 1, ciHigh: 5 },
-          { name: 'delta', identifiability: 'identifiable', ciLow: 2, ciHigh: 6 },
+    analyzeMock.mockResolvedValueOnce({
+      result: { bestParams: [2.5, 3.5], bestCost: 0.1, converged: true },
+    });
+    runActionsMock.mockImplementation(async (_src: string, req: { parameterOverrides?: Record<string, number> }) => {
+      const g = req.parameterOverrides?.gamma ?? 2.5;
+      const d = req.parameterOverrides?.delta ?? 3.5;
+      const shift = (g - 2.5) * 5 + (d - 3.5) * 5;
+      return {
+        data: [
+          { time: 0, A: 100 + shift, B: 0 },
+          { time: 10, A: 60 + shift, B: 40 },
+          { time: 20, A: 36 + shift, B: 64 },
+          { time: 30, A: 22 + shift, B: 78 },
+          { time: 50, A: 8 + shift, B: 92 },
         ],
-      },
-      warnings: [],
-      diagnostics: [],
+      };
     });
 
     const modelA = makeModel('ModelA', { alpha: 1, beta: 2 }, ['A', 'B']);
@@ -189,13 +242,17 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     fireEvent.click(startButtons[0]);
 
     await waitFor(() => {
-      expect(analyzeMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Analysis Complete')).toBeTruthy();
     });
 
+    expect(analyzeMock).toHaveBeenCalledTimes(1);
     const [kind, opts] = analyzeMock.mock.calls[0];
-    expect(kind).toBe('profile_likelihood');
+    expect(kind).toBe('fit_parameters');
     expect(opts.bnglSource).toBe('model B');
     expect(opts.analysisOptions.parameter_names).toEqual(['gamma', 'delta']);
+    expect(runActionsMock).toHaveBeenCalled();
+    expect(runActionsMock.mock.calls[0][0]).toBe('model B');
+    expect(runActionsMock.mock.calls[0][1].parameterOverrides).toMatchObject({ gamma: 2.5, delta: 3.5 });
   });
 
   it('ABCSMCTab resets priors (including <=0 bounds) when switching models', async () => {

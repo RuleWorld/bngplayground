@@ -1,3 +1,5 @@
+import { measurementNumber } from '../services/data/experimentalData';
+
 /**
  * Experimental data point for overlaying on simulation results
  */
@@ -67,12 +69,16 @@ export function parseExperimentalCSV(csvText: string): ExperimentalData {
 
     // Build dataset map
     const datasetMap = new Map<string, ExperimentalDataPoint[]>();
-    const errorMap = new Map<string, number[]>(); // Maps base column name to error values
+    const errorMap = new Map<string, number>();
 
     // Initialize datasets for non-error, non-time columns
     headers.forEach((header, idx) => {
         if (idx === timeColIndex) return;
-        if (isErrorColumn(header)) return;
+        if (isErrorColumn(header)) {
+            errorMap.set(getBaseColumnName(header), idx);
+            return;
+        }
+        if (!header || datasetMap.has(header)) throw new Error('Expected unique observable names');
         datasetMap.set(header, []);
     });
 
@@ -82,42 +88,22 @@ export function parseExperimentalCSV(csvText: string): ExperimentalData {
         if (!line) continue;
 
         const values = line.split(',').map(v => v.trim());
-        const time = parseFloat(values[timeColIndex]);
+        const time = measurementNumber(values[timeColIndex]);
         if (isNaN(time)) continue;
 
         headers.forEach((header, idx) => {
             if (idx === timeColIndex) return;
 
-            const value = parseFloat(values[idx]);
-            if (isNaN(value)) return;
-
-            if (isErrorColumn(header)) {
-                const baseName = getBaseColumnName(header);
-                if (!errorMap.has(baseName)) {
-                    errorMap.set(baseName, []);
-                }
-                errorMap.get(baseName)!.push(value);
-            } else {
-                const dataset = datasetMap.get(header);
-                if (dataset) {
-                    dataset.push({ time, value });
-                }
-            }
+            const dataset = datasetMap.get(header);
+            const value = measurementNumber(values[idx]);
+            if (!dataset || !Number.isFinite(value)) return;
+            const errorIndex = errorMap.get(header);
+            const error = errorIndex === undefined ? NaN : measurementNumber(values[errorIndex]);
+            dataset.push(Number.isFinite(error) && error >= 0 ? { time, value, error } : { time, value });
         });
     }
 
-    // Merge error values into datasets
-    const datasets: ExperimentalDataset[] = [];
-    datasetMap.forEach((points, name) => {
-        const errors = errorMap.get(name);
-        if (errors && errors.length === points.length) {
-            points.forEach((point, idx) => {
-                point.error = errors[idx];
-            });
-        }
-        datasets.push({ name, points });
-    });
-
+    const datasets = Array.from(datasetMap, ([name, points]) => ({ name, points }));
     return { datasets };
 }
 

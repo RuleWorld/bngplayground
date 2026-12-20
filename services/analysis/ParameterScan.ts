@@ -36,6 +36,7 @@ export interface RunParameterScanResult {
 
 export const roundForInput = (value: number): string => {
     if (!Number.isFinite(value)) return '';
+    if (Math.abs(value) < 1 || Math.abs(value) > 1e300) return Number(value.toPrecision(12)).toString();
     const rounded = Math.round(value * 1e6) / 1e6;
     return rounded.toString();
 };
@@ -58,14 +59,13 @@ export const formatNumber = (value: number): string => {
 // provides explicit start/end editable by the user, so keeping the logic
 // uniform avoids unexpected surprises if we tweak it later.
 export const computeDefaultBounds = (value: number): [number, number] => {
-    if (!Number.isFinite(value) || value < 0) return [0, 0];
+    if (!Number.isFinite(value)) return [0, 0];
 
     if (value === 0) {
         return [0, DEFAULT_ZERO_DELTA];
     }
-    const lower = Math.max(0, value * 0.9);  // p1 - 10%
-    const upper = value * 1.1;               // p1 + 10%
-    return [lower, upper];
+    const delta = Math.abs(value) * 0.1;
+    return [value - delta, value + delta];
 };
 
 export const generateRange = (start: number, end: number, steps: number, isLog = false): number[] => {
@@ -82,12 +82,12 @@ export const generateRange = (start: number, end: number, steps: number, isLog =
             const logStart = Math.log10(start);
             const logEnd = Math.log10(end);
             const delta = (logEnd - logStart) / (steps - 1);
-            return Array.from({ length: steps }, (_, index) => Number(Math.pow(10, logStart + index * delta).toPrecision(12)));
+            return Array.from({ length: steps }, (_, index) => index === 0 ? start : index === steps - 1 ? end : Math.pow(10, logStart + index * delta));
         }
     }
 
     const delta = (end - start) / (steps - 1);
-    return Array.from({ length: steps }, (_, index) => Number((start + index * delta).toPrecision(12)));
+    return Array.from({ length: steps }, (_, index) => index === steps - 1 ? end : start + index * delta);
 };
 
 export const validateScanSettings = (
@@ -104,7 +104,7 @@ export const validateScanSettings = (
 
     if (start === '' || end === '' || steps === '') return false;
     if (!Number.isFinite(s) || !Number.isFinite(e) || !Number.isFinite(st)) return false;
-    if (st < 1) return false;
+    if (!Number.isSafeInteger(st) || st < 1) return false;
     if (isLog && (s <= 0 || e <= 0)) return false;
     return true;
 };

@@ -374,12 +374,11 @@ export interface SessionGenerateNetworkRequest {
   max_stoich?: number | Record<string, number>;
 }
 
-export interface FinitePhaseOptions {
+export type FinitePhaseOptions = {
   method?: 'default' | 'ode' | 'ssa' | 'pla' | 'psa';
   solver?: 'auto' | 'cvode' | 'cvode_sparse' | 'rk4' | 'euler';
   t_start?: number;
   t_end: number;
-  n_steps: number;
   rtol?: number;
   atol?: number;
   sparse?: boolean;
@@ -390,12 +389,15 @@ export interface FinitePhaseOptions {
   stop_if?: string;
   steady_state?: boolean;
   steady_state_tol?: number;
-  sample_times?: number[];
   poplevel?: number;
   continue?: boolean;
   print_functions?: boolean;
   suffix?: string;
-}
+} & (
+  // BNG3 gives n_steps precedence, silently discarding simultaneous sample_times.
+  | { n_steps: number; sample_times?: never }
+  | { sample_times: number[]; n_steps?: never }
+);
 
 export interface SessionRunActionsRequest {
   op: 'session_run_actions';

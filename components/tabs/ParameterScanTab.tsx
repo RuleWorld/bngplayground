@@ -349,19 +349,23 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
     const start1 = Number(effectiveParam1Start);
     const end1 = Number(effectiveParam1End);
-    const steps1 = Math.max(1, Math.floor(Number(param1Steps)));
-    if (!Number.isFinite(start1) || !Number.isFinite(end1) || Number.isNaN(steps1) || steps1 < 1) {
+    const steps1 = Number(param1Steps);
+    if (!Number.isFinite(start1) || !Number.isFinite(end1) || !Number.isSafeInteger(steps1) || steps1 < 1) {
       setError('Please provide valid numeric settings for the primary parameter.');
       return;
     }
 
     const tEndValue = Number(tEnd);
-    const nStepsValue = Math.max(1, Math.floor(Number(nSteps)));
-    if (!Number.isFinite(tEndValue) || tEndValue <= 0 || Number.isNaN(nStepsValue) || nStepsValue < 1) {
+    const nStepsValue = Number(nSteps);
+    if (!Number.isFinite(tEndValue) || tEndValue <= 0 || !Number.isSafeInteger(nStepsValue) || nStepsValue < 1) {
       setError('Simulation settings must have positive numeric values for t_end and steps.');
       return;
     }
 
+    if (steps1 > 400 || (scanType === '2d' && steps1 * Number(param2Steps) > 400)) {
+      setError('Please reduce the number of combinations (limit 400) to keep the scan responsive.');
+      return;
+    }
     const range1 = generateRange(start1, end1, steps1, isLogScale);
     let totalRuns = range1.length;
     let range2: number[] = [];
@@ -369,8 +373,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     if (scanType === '2d') {
       const start2 = Number(effectiveParam2Start);
       const end2 = Number(effectiveParam2End);
-      const steps2 = Math.max(1, Math.floor(Number(param2Steps)));
-      if (!Number.isFinite(start2) || !Number.isFinite(end2) || Number.isNaN(steps2) || steps2 < 1) {
+      const steps2 = Number(param2Steps);
+      if (!Number.isFinite(start2) || !Number.isFinite(end2) || !Number.isSafeInteger(steps2) || steps2 < 1) {
         setError('Please provide valid numeric settings for the second parameter.');
         return;
       }
@@ -380,11 +384,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       }
       range2 = generateRange(start2, end2, steps2, isLogScale);
       totalRuns = range1.length * range2.length;
-    }
-
-    if (totalRuns > 400) {
-      setError('Please reduce the number of combinations (limit 400) to keep the scan responsive.');
-      return;
     }
 
     if (method === 'ode') {
@@ -455,6 +454,10 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           { signal: controller.signal, description: `BNG3 ${scanType.toUpperCase()} parameter scan` },
         );
 
+        if (scanResult.statusCodes.some(code => code !== 0) ||
+            scanResult.points.some(point => observableNames.some(name => !Number.isFinite(point.observables[name])))) {
+          throw new Error('At least one scan point failed or was truncated. No complete scan is available.');
+        }
         if (scanType === '1d' && scanResult.oneD) {
           if (isMountedRef.current) {
             setOneDResult(scanResult.oneD);
@@ -478,6 +481,14 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       modelId = await bnglService.prepareModel(model, { signal: controller.signal });
       cachedModelIdRef.current = modelId;
 
+      const endpoint = (simulation: Awaited<ReturnType<typeof bnglService.simulateCached>>) => {
+        const last = simulation.data.at(-1);
+        if (simulation.truncated || !last || observableNames.some(name => !Number.isFinite(last[name]))) {
+          throw new Error('Incomplete or non-finite scan endpoint.');
+        }
+        return Object.fromEntries(observableNames.map(name => [name, last[name]]));
+      };
+
       if (scanType === '1d') {
         const result: OneDResult = { parameterName: effectiveParameter1, values: [] };
         let completed = 0;
@@ -490,13 +501,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             signal: controller.signal,
             description: `Parameter scan (${effectiveParameter1}=${value})`,
           });
-          const lastPoint = simResults.data.at(-1) ?? {};
-          const observables = observableNames.reduce<Record<string, number>>((acc, name) => {
-            const raw = lastPoint[name];
-            const numeric = typeof raw === 'number' ? raw : Number(raw ?? 0);
-            acc[name] = Number.isFinite(numeric) ? numeric : 0;
-            return acc;
-          }, {});
+          const observables = endpoint(simResults);
           result.values.push({ parameterValue: value, observables });
           completed += 1;
           if (isMountedRef.current) setProgress({ current: completed, total: totalRuns });
@@ -522,12 +527,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
               signal: controller.signal,
               description: `2D parameter scan (${effectiveParameter1}, ${effectiveParameter2})`,
             });
-            const lastPoint = simResults.data.at(-1) ?? {};
-            observableNames.forEach((name) => {
-              const raw = lastPoint[name];
-              const numeric = typeof raw === 'number' ? raw : Number(raw ?? 0);
-              grid[name][yi][xi] = Number.isFinite(numeric) ? numeric : 0;
-            });
+            const last = endpoint(simResults);
+            observableNames.forEach(name => { grid[name][yi][xi] = last[name]; });
             completed += 1;
             if (isMountedRef.current) setProgress({ current: completed, total: totalRuns });
           }

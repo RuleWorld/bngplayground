@@ -109,7 +109,7 @@ describe('ProfileLikelihoodTab validation and beginner copy', () => {
 
     const invalid = validateProfileLikelihoodConfig({ nGrid: '0', rangeFactor: '-5' });
     expect(invalid.isValid).toBe(false);
-    expect(invalid.nGridError).toMatch(/whole number between 3 and 200/i);
+    expect(invalid.nGridError).toMatch(/whole number between 5 and 200/i);
     expect(invalid.rangeFactorError).toMatch(/greater than 1/i);
 
     expect(validateProfileLikelihoodConfig({ nGrid: '10.5', rangeFactor: '1' }).isValid).toBe(false);

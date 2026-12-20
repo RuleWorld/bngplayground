@@ -22,6 +22,7 @@
  *   17(1): e1008646.
  */
 
+import { measurementNumber } from '../../src/services/data/experimentalData';
 import type { ParamBounds, ExperimentalDataPoint } from '../analysis/paramFitter';
 
 export interface PEtabProblem {
@@ -169,17 +170,26 @@ function parseParameters(files: Map<string, string>): PEtabParameter[] {
 
   for (const row of paramRows) {
     const parameterId = row.parameterId ?? row.parameterID ?? row.id ?? '';
-    if (!parameterId) continue;
+    if (!parameterId || parameters.some(p => p.parameterId === parameterId)) {
+      throw new Error('Expected unique PEtab parameter IDs.');
+    }
 
     const estimate = row.estimate === '1' || row.estimate === 'true' || row.estimate === 'True';
     const scale = (row.parameterScale ?? 'lin') as 'lin' | 'log' | 'log10';
 
+    const lowerBound = measurementNumber(row.lowerBound);
+    const upperBound = measurementNumber(row.upperBound);
+    const nominalValue = measurementNumber(row.nominalValue);
+    if (![lowerBound, upperBound, nominalValue].every(Number.isFinite) ||
+        lowerBound > nominalValue || nominalValue > upperBound || (estimate && lowerBound === upperBound)) {
+      throw new Error(`Invalid PEtab bounds or nominal value for ${parameterId}.`);
+    }
     parameters.push({
       parameterId,
       parameterScale: scale,
-      lowerBound: parseFloat(row.lowerBound) || 1e-10,
-      upperBound: parseFloat(row.upperBound) || 1e6,
-      nominalValue: parseFloat(row.nominalValue) || 1,
+      lowerBound,
+      upperBound,
+      nominalValue,
       estimate,
       priorType: row.objectivePriorType || row.initializationPriorType,
       priorParameters: row.objectivePriorParameters || row.initializationPriorParameters,
@@ -203,9 +213,14 @@ function parseMeasurements(files: Map<string, string>): ExperimentalDataPoint[] 
 
   for (const row of measRows) {
     const observableId = row.observableId ?? row.observableID ?? '';
-    const time = parseFloat(row.time);
-    const measurement = parseFloat(row.measurement);
-    if (!observableId || Number.isNaN(time) || Number.isNaN(measurement)) continue;
+    const time = measurementNumber(row.time);
+    const measurement = measurementNumber(row.measurement);
+    if (!observableId || !Number.isFinite(time) || !Number.isFinite(measurement)) {
+      throw new Error('Invalid PEtab observable, measurement or time.');
+    }
+    if (row.preequilibrationConditionId || row.observableParameters || row.noiseParameters) {
+      throw new Error('PEtab row-specific conditions, observable and noise parameters are unsupported.');
+    }
 
     rawMeasurements.push({
       observableId,
@@ -216,25 +231,18 @@ function parseMeasurements(files: Map<string, string>): ExperimentalDataPoint[] 
     });
   }
 
-  const timeMap = new Map<number, Record<string, number[]>>();
+  const timeMap = new Map<number, Map<string, number>>();
   for (const m of rawMeasurements) {
-    if (!timeMap.has(m.time)) timeMap.set(m.time, {});
-    const entry = timeMap.get(m.time)!;
-    if (!entry[m.observableId]) entry[m.observableId] = [];
-    entry[m.observableId].push(m.measurement);
-  }
-
-  const measurements: ExperimentalDataPoint[] = [];
-  const sortedTimes = [...timeMap.keys()].sort((a, b) => a - b);
-  for (const t of sortedTimes) {
-    const obsValues = timeMap.get(t)!;
-    const values: Record<string, number> = {};
-    for (const [obs, vals] of Object.entries(obsValues)) {
-      values[obs] = vals.reduce((a, b) => a + b, 0) / vals.length;
+    if (m.simulationConditionId !== rawMeasurements[0].simulationConditionId) {
+      throw new Error('Fit one PEtab simulation condition at a time.');
     }
-    measurements.push({ time: t, values });
+    const entry = timeMap.get(m.time) ?? new Map<string, number>();
+    if (entry.has(m.observableId)) throw new Error('PEtab replicate measurements require explicit aggregation.');
+    entry.set(m.observableId, m.measurement);
+    timeMap.set(m.time, entry);
   }
-  return measurements;
+  return Array.from(timeMap, ([time, entry]) => ({ time, values: Object.fromEntries(entry) }))
+    .sort((a, b) => a.time - b.time);
 }
 
 function parseConditions(files: Map<string, string>): Map<string, Record<string, number>> {
@@ -249,8 +257,7 @@ function parseConditions(files: Map<string, string>): Map<string, Record<string,
       const overrides: Record<string, number> = {};
       for (const [key, val] of Object.entries(row)) {
         if (key === 'conditionId' || key === 'conditionID' || key === 'conditionName') continue;
-        const numVal = parseFloat(val);
-        if (!Number.isNaN(numVal)) overrides[key] = numVal;
+        if (val) throw new Error('PEtab condition overrides cannot be applied by this fitter.');
       }
       conditions.set(condId, overrides);
     }
@@ -294,6 +301,14 @@ export function parsePEtab(files: Map<string, string>): PEtabProblem {
   const measurements = parseMeasurements(files);
   const conditions = parseConditions(files);
   const observables = parseObservables(files);
+
+  if (observables.some(o => o.observableFormula !== o.observableId || o.observableTransformation !== 'lin' ||
+      o.noiseDistribution !== 'normal' || Number(o.noiseFormula) !== 1)) {
+    throw new Error('This fitter supports direct observables and unweighted least squares only.');
+  }
+  if (parameters.some(p => p.priorType || p.parameterScale !== 'lin')) {
+    throw new Error('This fitter supports linear PEtab parameter scales without priors only.');
+  }
 
   const paramBounds: ParamBounds[] = parameters
     .filter((p) => p.estimate)

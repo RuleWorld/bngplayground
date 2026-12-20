@@ -9,7 +9,11 @@ describe('ParameterScan Analysis Service', () => {
         it('should handle integers', () => expect(roundForInput(10)).toBe('10'));
         it('should handle zero', () => expect(roundForInput(0)).toBe('0'));
         it('should handle small numbers', () => expect(roundForInput(0.000001)).toBe('0.000001'));
-        it('should handle very small numbers (rounding to 0)', () => expect(roundForInput(0.0000001)).toBe('0'));
+        it('keeps small kinetic scan bounds distinct', () => {
+            const [lo, hi] = computeDefaultBounds(1e-10).map(roundForInput).map(Number);
+            expect(lo).toBe(9e-11);
+            expect(hi).toBe(1.1e-10);
+        });
         it('should handle negative numbers', () => expect(roundForInput(-5.5555555)).toBe('-5.555555')); // Math.round(-5.5) is -5 in JS
         it('should return empty string for NaN', () => expect(roundForInput(NaN)).toBe(''));
         it('should return empty string for Infinity', () => expect(roundForInput(Infinity)).toBe(''));
@@ -34,7 +38,7 @@ describe('ParameterScan Analysis Service', () => {
             expect(u).toBeCloseTo(1.1);
         });
         it('should return 0,0 for NaN', () => expect(computeDefaultBounds(NaN)).toEqual([0, 0]));
-        it('should return 0,0 for negative', () => expect(computeDefaultBounds(-10)).toEqual([0, 0]));
+        it('brackets negative parameters', () => expect(computeDefaultBounds(-10)).toEqual([-11, -9]));
         it('should handle large values', () => {
             const [l, u] = computeDefaultBounds(1e6);
             expect(l).toBeCloseTo(900000);
