@@ -4,6 +4,7 @@ import { render, fireEvent, screen, waitFor, cleanup } from '@testing-library/re
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BNGLModel } from '../../types';
 
+const simulateMock = vi.fn();
 const analyzeMock = vi.fn();
 const runActionsMock = vi.fn();
 
@@ -15,7 +16,7 @@ vi.mock('../../services/bnglService', () => ({
     prepareModel: vi.fn(),
     simulateCached: vi.fn(),
     releaseModel: vi.fn(),
-    simulate: vi.fn(),
+    simulate: (...args: unknown[]) => simulateMock(...args),
     getModelSource: vi.fn(),
   },
 }));
@@ -64,6 +65,24 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('fits the edited PEtab text after generation and disables fitting when erased', async () => {
+    simulateMock.mockResolvedValueOnce({ data: [{ time: 0, A: 1 }, { time: 1, A: 2 }] });
+    render(<ParameterEstimationTab model={makeModel('Fit', { k: 1 }, ['A'])} bnglText="fit" />);
+    fireEvent.click(screen.getByLabelText('Set import mode to PEtab'));
+    fireEvent.click(screen.getByText('Auto-Generate'));
+    const input = screen.getByLabelText<HTMLTextAreaElement>('PEtab combined input');
+    await waitFor(() => expect(input.value).toContain('[measurements]'));
+    const edited = input.value.replace(/^A\tdefault\t0\t.+$/m, 'A\tdefault\t0\t42');
+    const run = screen.getByRole<HTMLButtonElement>('button', { name: 'Run Estimation' });
+    fireEvent.change(input, { target: { value: '' } });
+    expect(run.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: edited } });
+    analyzeMock.mockRejectedValueOnce(new Error('Test worker unavailable'));
+    fireEvent.click(run);
+    expect(await screen.findByText(/Test worker unavailable/)).toBeTruthy();
+    expect(analyzeMock.mock.calls[0][1].analysisOptions.observed_values[0]).toEqual([42]);
   });
 
   it('replays irregular times with fixed parameters and displays negative R² without fictional intervals', async () => {

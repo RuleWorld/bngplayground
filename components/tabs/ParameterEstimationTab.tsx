@@ -322,12 +322,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const measurementsTsv = measRows.join('\n');
       const conditionsTsv = condRows.join('\n');
 
-      setPetabFiles({
-        parameters: { name: 'parameters.tsv', content: parametersTsv },
-        measurements: { name: 'measurements.tsv', content: measurementsTsv },
-        conditions: { name: 'conditions.tsv', content: conditionsTsv },
-      });
-
+      // Uploaded files take precedence over combined text in preview and fitting.
+      // Keep generated data in the editable text only.
+      setPetabFiles({});
       setPetabText(
         `[parameters]\n${parametersTsv}\n\n[measurements]\n${measurementsTsv}\n\n[conditions]\n${conditionsTsv}`,
       );
