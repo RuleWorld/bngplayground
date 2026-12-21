@@ -126,8 +126,10 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
   const cyRef = useRef<cytoscape.Core | null>(null);
   const onSelectRuleRef = useRef(onSelectRule);
   const onSelectAtomRef = useRef(onSelectAtom);
-  onSelectRuleRef.current = onSelectRule;
-  onSelectAtomRef.current = onSelectAtom;
+  useEffect(() => {
+    onSelectRuleRef.current = onSelectRule;
+    onSelectAtomRef.current = onSelectAtom;
+  }, [onSelectRule, onSelectAtom]);
 
   const isDark = document.documentElement.classList.contains('dark');
 
@@ -399,7 +401,7 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
       </div>
 
       <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-        <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-300 uppercase">Legend</h4>
+        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</div>
         <div className="flex items-center gap-4 text-xs flex-wrap">
            <div className="flex items-center gap-2">
              <div className="w-4 h-3 rounded-full bg-[#CC99FF] dark:bg-[#581c87] border border-[#999999] dark:border-slate-400" />

@@ -306,8 +306,8 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                 <div 
                   key={name} 
                   className={`group flex flex-col gap-2 p-3 rounded-lg border transition-all ${
-                    b.active 
-                      ? 'border-amber-200 bg-amber-50/20 dark:border-amber-800/30' 
+                    b.active
+                      ? 'border-amber-200 bg-amber-50/20 dark:bg-amber-950/30 dark:border-amber-800/40'
                       : 'border-transparent opacity-60 hover:bg-slate-50 dark:bg-slate-900/50'
                   }`}
                 >
@@ -322,7 +322,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       />
                       <span className="text-xs font-mono font-bold truncate max-w-[120px]">{name}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">{formatValue(value)}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300">{formatValue(value)}</span>
                   </label>
                   
                   {b.active && (
@@ -335,7 +335,7 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                         disabled={isAnalyzing}
                         aria-label={`${name} min`}
                       />
-                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">→</span>
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">→</span>
                       <input 
                         type="number" 
                         value={b.max}

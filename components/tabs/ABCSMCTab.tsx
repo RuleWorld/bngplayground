@@ -480,8 +480,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                   className={`group flex flex-col gap-2 p-3 rounded-lg border transition-all ${
                     spec.active
                       ? priorError
-                        ? 'border-red-300 bg-red-50/30 dark:border-red-800/60'
-                        : 'border-indigo-200 bg-indigo-50/20 dark:border-indigo-800/30'
+                        ? 'border-red-300 bg-red-50/30 dark:bg-red-950/30 dark:border-red-800/60'
+                        : 'border-indigo-200 bg-indigo-50/20 dark:bg-indigo-950/30 dark:border-indigo-800/40'
                       : 'border-transparent opacity-60 grayscale hover:grayscale-0 hover:bg-slate-50 dark:bg-slate-900/50'
                   }`}
                 >
@@ -496,7 +496,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                       />
                       <span className="text-xs font-mono font-bold truncate max-w-[120px]">{name}</span>
                     </label>
-                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">cur: {formatValue(value)}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300">cur: {formatValue(value)}</span>
                   </div>
 
                   {spec.active && (
@@ -516,7 +516,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                             aria-label={`${name} min`}
                           />
                         </div>
-                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">to</span>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">to</span>
                         <div className="flex-1">
                           <input
                             type="number"

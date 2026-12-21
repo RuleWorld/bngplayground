@@ -43,11 +43,12 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
   const svgRef = useRef<SVGSVGElement>(null);
 
   const firingLog = results?.firingLog;
-
-  React.useEffect(() => {
+  const [prevResults, setPrevResults] = useState(results);
+  if (results !== prevResults) {
+    setPrevResults(results);
     setTemporalResult(null);
     setZoom(null);
-  }, [results]);
+  }
 
   const handleRunSSA = useCallback(() => {
     if (!model) return;
@@ -416,7 +417,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       )}
 
       {!firingLog && !isSimulating && (
-        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-300 text-sm">
+        <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
           Run an SSA simulation with firing log to begin temporal analysis.
         </div>
       )}

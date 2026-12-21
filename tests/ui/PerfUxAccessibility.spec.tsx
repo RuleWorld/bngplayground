@@ -21,6 +21,11 @@ import { ResultsExportControl } from '../../components/ResultsExportDialog';
 import { CheatsheetModal } from '../../components/CheatsheetModal';
 import { ParameterPanel } from '../../components/ParameterPanel';
 import { RuleChangeBadges } from '../../components/RuleChangeBadges';
+import { BifurcationTab } from '../../components/tabs/BifurcationTab';
+import { TemporalAnalysisTab } from '../../components/tabs/TemporalAnalysisTab';
+import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
+import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
+import { PKPDTab } from '../../components/tabs/PKPDTab';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -296,5 +301,56 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const revBadge = within(badgeContainer).getByText('↔ reversible');
     expect(revBadge.className).toContain('dark:bg-slate-800');
     expect(container).toBeTruthy();
+  });
+
+  it('uses WCAG AA contrast in light and dark modes across Bifurcation, Temporal, Sobol, ABC-SMC, and PKPD tabs', () => {
+    const bif = render(
+      <BifurcationTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const bifEmpty = within(bif.container).getByText(/Select a continuation parameter/i);
+    expect(bifEmpty.className).toContain('text-slate-600');
+    expect(bifEmpty.className).not.toContain('text-slate-400');
+
+    const temp = render(
+      <TemporalAnalysisTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const tempEmpty = within(temp.container).getByText(/Run an SSA simulation with firing log/i);
+    expect(tempEmpty.className).toContain('text-slate-600');
+    expect(tempEmpty.className).not.toContain('text-slate-400');
+
+    const sobol = render(<SobolSensitivityTab model={sampleModel} />);
+    const sobolVal = within(sobol.container).getByText('0.1');
+    expect(sobolVal.className).toContain('dark:text-slate-300');
+    expect(sobol.container.innerHTML).toContain('dark:bg-amber-950/30');
+
+    const abc = render(<ABCSMCTab model={sampleModel} />);
+    const abcCur = within(abc.container).getByText('cur: 0.1');
+    expect(abcCur.className).toContain('dark:text-slate-300');
+    expect(abc.container.innerHTML).toContain('dark:bg-indigo-950/30');
+
+    const pkpd = render(
+      <PKPDTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCodeChange={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const minLabel = within(pkpd.container).getByText('Min:');
+    expect(minLabel.className).toContain('text-slate-600');
+    expect(minLabel.className).toContain('dark:text-slate-300');
   });
 });
