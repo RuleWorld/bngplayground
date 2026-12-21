@@ -105,6 +105,42 @@ describe('BnglWorkerPool.runParameterSweep abort handling', () => {
     pool.terminate();
   });
 
+  it.each([
+    ['sweep', 'cache_model'],
+    ['ensemble', 'cache_model'],
+    ['sweep', 'release_model'],
+    ['ensemble', 'release_model'],
+  ])('cancels a %s blocked on %s and allows the next run', async (operation, blocked) => {
+    const pool = new BnglWorkerPool(1);
+    await pool.initialize();
+    const worker = spawnedWorkers[0];
+    const controller = new AbortController();
+    const options = { method: 'ode' as const, t_end: 1, n_steps: 1 };
+    const result = { headers: ['time'], data: [{ time: 0 }] };
+    worker.postMessage.mockImplementation(({ id, type }) => {
+      if (type === blocked) return;
+      if (type === 'cache_model') worker.triggerMessage({ id, type: 'cache_model_success', payload: { modelId: 1 } });
+      if (type === 'simulate') worker.triggerMessage({ id, type: 'simulate_success', payload: result });
+    });
+    const run = operation === 'sweep'
+      ? pool.runParameterSweep(minimalModel(), [{ k: 1 }], options, controller.signal)
+      : pool.runEnsemble(minimalModel(), options, 1, undefined, controller.signal);
+    await vi.waitFor(() => {
+      expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: blocked }));
+    });
+    controller.abort();
+    await expect(Promise.race([run, new Promise(resolve => setTimeout(resolve, 300, 'hung'))]))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(worker.terminate).toHaveBeenCalledOnce();
+
+    const replacement = spawnedWorkers[1];
+    replacement.postMessage.mockImplementation(({ id }) => {
+      replacement.triggerMessage({ id, type: 'simulate_success', payload: result });
+    });
+    await expect(pool.simulate(minimalModel(), options)).resolves.toEqual(result);
+    pool.terminate();
+  });
+
   it('replaces stuck workers instead of hanging on release_model when aborted mid-sweep', async () => {
     const pool = new BnglWorkerPool(2);
     const controller = new AbortController();

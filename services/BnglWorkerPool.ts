@@ -416,27 +416,7 @@ export class BnglWorkerPool {
         if (this.workers.length < desiredWorkers) await this.initialize(desiredWorkers);
         const workers = this.workers.slice(0, desiredWorkers);
 
-        // Prepare model on ALL workers for cached simulation using Promise.allSettled to avoid leaking on partial failures
-        const preparationResults = await Promise.allSettled(
-            workers.map(w => this.prepareModelOnWorker(w, model))
-        );
-
-        const failures = preparationResults.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
-        if (failures.length > 0) {
-            // Release the successfully prepared models to prevent memory leaks in the workers
-            await Promise.all(
-                preparationResults.map((res, i) => {
-                    if (res.status === 'fulfilled') {
-                        return this.releaseModelOnWorker(workers[i], res.value).catch(() => {});
-                    }
-                    return Promise.resolve();
-                })
-            );
-            throw failures[0].reason;
-        }
-
-        const modelIds = preparationResults.map((r) => (r as PromiseFulfilledResult<number>).value);
-        try {
+        return this.withPreparedModels(workers, model, signal, async (modelIds) => {
             const initialWaveCount = Math.min(count, workers.length);
             const initialResults: SimulationResults[] = new Array(initialWaveCount);
             let completed = 0;
@@ -530,13 +510,7 @@ export class BnglWorkerPool {
             });
 
             return results;
-        } finally {
-            if (signal?.aborted) {
-                workers.forEach((w, idx) => this.replaceWorker(w, idx));
-            } else {
-                await Promise.all(workers.map((w, i) => this.releaseModelOnWorker(w, modelIds[i]).catch(() => undefined)));
-            }
-        }
+        });
     }
 
     /** Run parameter perturbations across a bounded set of prepared workers. */
@@ -555,20 +529,11 @@ export class BnglWorkerPool {
         const workerCount = Math.min(overrides.length, estimateSimulationWorkerCount(model, this.poolSize));
         if (this.workers.length < workerCount) await this.initialize(workerCount);
         const workers = this.workers.slice(0, workerCount);
-        const preparation = await Promise.allSettled(workers.map((worker) => this.prepareModelOnWorker(worker, model)));
-        const failedPreparation = preparation.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-        if (failedPreparation) {
-            await Promise.all(preparation.map((result, index) => result.status === 'fulfilled'
-                ? this.releaseModelOnWorker(workers[index], result.value).catch(() => undefined)
-                : Promise.resolve()));
-            throw failedPreparation.reason;
-        }
 
-        const modelIds = preparation.map((result) => (result as PromiseFulfilledResult<number>).value);
-        const results = new Array<SimulationResults>(overrides.length);
-        let nextIndex = 0;
-        let completed = 0;
-        try {
+        return this.withPreparedModels(workers, model, signal, async (modelIds) => {
+            const results = new Array<SimulationResults>(overrides.length);
+            let nextIndex = 0;
+            let completed = 0;
             const settled = await Promise.allSettled(workers.map(async (worker, workerIndex) => {
                 while (nextIndex < overrides.length) {
                     if (signal?.aborted) {
@@ -588,15 +553,47 @@ export class BnglWorkerPool {
             const failure = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
             if (failure) throw failure.reason;
             return results;
+        });
+    }
+
+    private async withPreparedModels<T>(
+        workers: Worker[],
+        model: BNGLModel,
+        signal: AbortSignal | undefined,
+        run: (modelIds: number[]) => Promise<T>,
+    ): Promise<T> {
+        const preparation = await Promise.allSettled(
+            workers.map(worker => this.prepareModelOnWorker(worker, model, signal)),
+        );
+        let result: T;
+        try {
+            const modelIds = preparation.map(entry => {
+                if (entry.status === 'rejected') throw entry.reason;
+                return entry.value;
+            });
+            result = await run(modelIds);
         } finally {
+            // A worker busy in synchronous WASM may never read cache or release messages.
+            if (!signal?.aborted) {
+                const releases = await Promise.allSettled(preparation.map((entry, index) =>
+                    entry.status === 'fulfilled'
+                        ? this.releaseModelOnWorker(workers[index], entry.value, signal)
+                        : undefined,
+                ));
+                for (const release of releases) {
+                    if (release.status === 'rejected' && !signal?.aborted) {
+                        console.warn('[Pool] Failed to release cached model', release.reason);
+                    }
+                }
+            }
             if (signal?.aborted) {
                 workers.forEach((worker, index) => this.replaceWorker(worker, index));
-            } else {
-                await Promise.all(workers.map((worker, index) =>
-                    this.releaseModelOnWorker(worker, modelIds[index]).catch(() => undefined),
-                ));
             }
         }
+        if (signal?.aborted) {
+            throw new DOMException(signal.reason ?? 'The operation was aborted.', 'AbortError');
+        }
+        return result;
     }
 
     private async runBoundedEnsembleTasks(
@@ -626,7 +623,7 @@ export class BnglWorkerPool {
         if (failure) throw failure.reason;
     }
 
-    private prepareModelOnWorker(worker: Worker, model: BNGLModel): Promise<number> {
+    private prepareModelOnWorker(worker: Worker, model: BNGLModel, signal?: AbortSignal): Promise<number> {
         const source = getRegisteredModelSource(model);
         return this.requestOnWorker(
             worker,
@@ -639,7 +636,8 @@ export class BnglWorkerPool {
             'cache_model_error',
             'Failed to cache model',
             (payload) => (payload as { modelId: number }).modelId,
-            'cache_model_error'
+            'cache_model_error',
+            signal,
         );
     }
 
@@ -685,14 +683,16 @@ export class BnglWorkerPool {
         );
     }
 
-    private releaseModelOnWorker(worker: Worker, modelId: number): Promise<void> {
+    private releaseModelOnWorker(worker: Worker, modelId: number, signal?: AbortSignal): Promise<void> {
         return this.requestOnWorker(
             worker,
             (messageId) => ({ id: messageId, type: 'release_model', payload: { modelId } }),
             'release_model_success',
             'release_model_error',
             'Failed to release model',
-            () => undefined
+            () => undefined,
+            undefined,
+            signal,
         );
     }
 
