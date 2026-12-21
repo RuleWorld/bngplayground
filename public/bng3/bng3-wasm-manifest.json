@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "010523840955a9f77a1e02fe8d09f512b664a33d",
+  "bng3_commit": "a9beab2ac56587ed9fe2297fd9b4f70ed754bcd8",
   "abi_version": 65536,
   "emsdk_version": "6.0.10",
   "ci_emsdk_pin": "6.0.10",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-20T05:58:56.143Z",
+  "built_at": "2026-12-20T17:17:09.236Z",
   "modules": {
     "bng3_finite": {
       "js": {
@@ -18,9 +18,9 @@
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "a24f94e19c691bcbecd0a7cbcaca833761ff98863002a3e02c789b9a8beccd2f",
-        "bytes": 2272104,
-        "gzip_bytes": 849089
+        "sha256": "2b0a2c3221af9e97e3f0784153c002fd38328c8f085f51df628bb2bd7bea4ee3",
+        "bytes": 2261967,
+        "gzip_bytes": 849264
       },
       "capabilities": [
         "hello",
@@ -34,7 +34,7 @@
         "session_eval_observable",
         "session_export_text"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 268435456
     },
     "bng3_nf": {
@@ -46,29 +46,29 @@
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "59a2d30f3b49c8fcbf99d04c4f7ed554516b270bc0c7292361bafcc7821675d3",
-        "bytes": 2067581,
-        "gzip_bytes": 780552
+        "sha256": "a71ead432786945661ccc85c7fd55f911d5f018a8eaee0be79a96ea276927ae1",
+        "bytes": 2029688,
+        "gzip_bytes": 774685
       },
       "capabilities": [
         "hello",
         "nf_run"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 536870912
     },
     "bng3_interchange": {
       "js": {
         "path": "bng3_interchange.mjs",
-        "sha256": "604b1411d766a9e37568fd42b5896d55b78cc0745cc874213d78cef3fb7ec978",
+        "sha256": "88d2702683bfa0f493403fb6ea2bcb1504c18bccc402d1575fa80934108adbe7",
         "bytes": 6371,
         "gzip_bytes": 3051
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "21e0cf47517a8a680885753c9db3353b4ebaa587e2786d6b4a7e13a3a49cfa7d",
-        "bytes": 4673748,
-        "gzip_bytes": 1764562
+        "sha256": "e7d9216b339b19a5119e19afc225c430beecfc881a7f73082a24c32c4448343e",
+        "bytes": 4669439,
+        "gzip_bytes": 1769588
       },
       "capabilities": [
         "hello",
@@ -76,7 +76,7 @@
         "bngl_to_export",
         "analyze"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 268435456
     }
   }
