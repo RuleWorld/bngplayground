@@ -93,6 +93,23 @@ describe('BnglService model cache', () => {
     expect(FakeWorker.messages.at(-1)?.payload).not.toHaveProperty('parameterOverrides.k');
   });
 
+  it('retains overrides with their explicit source across a worker restart', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const first = createModel();
+    const second = createModel();
+    bnglService.registerModelSource(first, 'source A');
+    bnglService.registerModelSource(second, 'source B');
+    const options = { method: 'ode' as const, t_end: 1, n_steps: 1 };
+    await bnglService.simulate(first, options);
+    await bnglService.simulatePreparedWithOverrides({ k: 2 }, options, undefined, second);
+    bnglService.restart();
+    await bnglService.getPreparedNetwork();
+
+    expect(bnglService.getParameterOverridesForSource('source A')).toBeUndefined();
+    expect(bnglService.getParameterOverridesForSource('source B')).toEqual({ k: 2 });
+    expect(FakeWorker.messages.at(-2)?.payload).toMatchObject({ source: 'source B' });
+  });
+
   it('runs prepared overrides without retransferring the model', async () => {
     const { bnglService } = await import('../../services/bnglService');
     const model = createModel();

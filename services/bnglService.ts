@@ -866,11 +866,16 @@ class BnglService {
     } catch (err) {
       return Promise.reject(err);
     }
-    this.retainedParameterOverrides = { ...parameterOverrides };
     const prepared = this.resolvePreparedModel(sourceModel, requestOptions);
     if (!prepared) {
       return Promise.reject(new Error('No prepared model is available for parameter update'));
     }
+    if (sourceModel) {
+      const source = this.resolveModelSource(sourceModel);
+      this.retainedModel = sourceModel;
+      this.retainedSource = source;
+    }
+    this.retainedParameterOverrides = { ...parameterOverrides };
     return prepared.then((modelId) =>
       this.simulateCached(modelId, parameterOverrides, options, requestOptions),
     );
