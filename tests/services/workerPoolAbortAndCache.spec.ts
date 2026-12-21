@@ -83,6 +83,28 @@ describe('BnglWorkerPool.runParameterSweep abort handling', () => {
     pool.terminate();
   });
 
+  it('settles concurrent work when an aborted sweep retires its worker', async () => {
+    const pool = new BnglWorkerPool(1);
+    const controller = new AbortController();
+    const options = { method: 'ode' as const, t_end: 1, n_steps: 1 };
+    const sweep = pool.runParameterSweep(minimalModel(), [{ k: 1 }], options, controller.signal);
+    const worker = spawnedWorkers[0];
+    await vi.waitFor(() => {
+      expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'simulate' }));
+    });
+    const concurrent = pool.simulate(minimalModel(), options);
+    const outcome = Promise.allSettled([sweep, concurrent]);
+    controller.abort();
+
+    await expect(Promise.race([outcome, new Promise(resolve => setTimeout(resolve, 300, 'hung'))]))
+      .resolves.toMatchObject([
+        { status: 'rejected', reason: { name: 'AbortError' } },
+        { status: 'rejected', reason: { message: expect.stringMatching(/worker.*replaced/i) } },
+      ]);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    pool.terminate();
+  });
+
   it('replaces stuck workers instead of hanging on release_model when aborted mid-sweep', async () => {
     const pool = new BnglWorkerPool(2);
     const controller = new AbortController();

@@ -216,13 +216,12 @@ export class BnglWorkerPool {
                     this.removePendingRequest(worker, id);
                     req.reject(err);
                     if (/wasm|oom|out of memory|unreachable|trap|memory/i.test(err.message)) {
-                        this.replaceWorker(worker, workerIdx);
+                        this.replaceWorker(worker, workerIdx, err);
                     }
                     return;
                 }
             }
-            this.rejectAllPendingOnWorker(worker, err);
-            this.replaceWorker(worker, workerIdx);
+            this.replaceWorker(worker, workerIdx, err);
             return;
         }
 
@@ -333,21 +332,20 @@ export class BnglWorkerPool {
         worker.addEventListener('error', (err) => {
             console.error(`[Pool] Worker ${workerIdx} global error:`, err);
             const errorMsg = err instanceof Error ? err.message : (err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err));
-            this.rejectAllPendingOnWorker(worker, new Error(`Worker global error: ${errorMsg}`));
-            this.replaceWorker(worker, workerIdx);
+            this.replaceWorker(worker, workerIdx, new Error(`Worker global error: ${errorMsg}`));
         });
 
         worker.addEventListener('messageerror', (event) => {
             console.error(`[Pool] Worker ${workerIdx} deserialization error:`, event.data);
-            this.rejectAllPendingOnWorker(worker, new Error('Worker posted an unserializable message'));
-            this.replaceWorker(worker, workerIdx);
+            this.replaceWorker(worker, workerIdx, new Error('Worker posted an unserializable message'));
         });
 
         return worker;
     }
 
-    private replaceWorker(deadWorker: Worker, workerIdx: number): void {
+    private replaceWorker(deadWorker: Worker, workerIdx: number, reason = new Error('Worker was replaced')): void {
         if (this.workers[workerIdx] !== deadWorker) return;
+        this.rejectAllPendingOnWorker(deadWorker, reason);
         const responseHandler = this.workerResponseHandlers.get(deadWorker);
         if (responseHandler) {
             deadWorker.removeEventListener('message', responseHandler);
