@@ -5,7 +5,7 @@ import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { bnglService } from './services/bnglService';
-import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
+import { getVersionHistoryKey } from './services/versionHistoryKey';
 import pinnedBng3Manifest from './src/config/bng3-wasm-manifest.json';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
 import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
@@ -13,7 +13,6 @@ import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type 
 
 import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
 import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
-import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -30,6 +29,16 @@ const clearSharedModelHash = () => {
   if (hasSharedModelHash()) {
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
+};
+
+const recordModelSnapshotAsync = (key: string, source: string, label: string) => {
+  void import('./services/versionHistoryStore')
+    .then(({ recordModelSnapshot }) => {
+      recordModelSnapshot(key, source, label);
+    })
+    .catch(() => {
+      // Non-fatal: version history snapshot failure must not block parse/simulation
+    });
 };
 
 const normalizeCode = (value: string) => value.replace(/\r\n/g, '\n').trim();
@@ -334,6 +343,7 @@ function App() {
       setModel(parsedModel);
       const warnings = validateBNGLModel(parsedModel);
       setValidationWarnings(warnings);
+      const { lintBNGL, lintDiagnosticsToMarkers } = await import('./services/bnglLinter');
       const lintResult = lintBNGL(parsedModel, {}, source);
       const combinedMarkers = [
         ...validationWarningsToMarkers(source, warnings),
@@ -351,12 +361,8 @@ function App() {
         ? 'Model parsed with validation issues. Review the warnings panel.'
         : 'Model parsed successfully!';
       lastParsedCodeRef.current = normalizeCode(source);
-      try {
-        const vhKey = getVersionHistoryKey(parsedModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
-        recordModelSnapshot(vhKey, source, 'Parsed');
-      } catch {
-        // Non-fatal: version history snapshot failure must not block parsing
-      }
+      const vhKey = getVersionHistoryKey(parsedModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+      recordModelSnapshotAsync(vhKey, source, 'Parsed');
       setStatus({ type: statusType, message: `${baseMessage}${lintSummaryMessage}` });
       return parsedModel;
     } catch (error) {
@@ -454,12 +460,8 @@ function App() {
       setResults(simResults);
       setCompletedModelSource(executionModelSource || null);
       if (executionModelSource) {
-        try {
-          const vhKey = getVersionHistoryKey(targetModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
-          recordModelSnapshot(vhKey, executionModelSource, `Simulated (${effectiveMethod.toUpperCase()})`);
-        } catch {
-          // Non-fatal
-        }
+        const vhKey = getVersionHistoryKey(targetModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+        recordModelSnapshotAsync(vhKey, executionModelSource, `Simulated (${effectiveMethod.toUpperCase()})`);
       }
       const simulationWarning = simulationWarningRef.current;
       if (simulationWarning) {
@@ -558,11 +560,18 @@ function App() {
       paramPatchTimerRef.current = null;
       const warnings = validateBNGLModel(targetModel);
       setValidationWarnings(warnings);
-      const lintResult = lintBNGL(targetModel);
-      setEditorMarkers([
-        ...validationWarningsToMarkers(codeRef.current, warnings),
-        ...lintDiagnosticsToMarkers(codeRef.current, lintResult.diagnostics),
-      ]);
+      const snapshotCode = codeRef.current;
+      void import('./services/bnglLinter')
+        .then(({ lintBNGL, lintDiagnosticsToMarkers }) => {
+          const lintResult = lintBNGL(targetModel);
+          setEditorMarkers([
+            ...validationWarningsToMarkers(snapshotCode, warnings),
+            ...lintDiagnosticsToMarkers(snapshotCode, lintResult.diagnostics),
+          ]);
+        })
+        .catch(() => {
+          setEditorMarkers(validationWarningsToMarkers(snapshotCode, warnings));
+        });
     }, PARAM_DIAGNOSTICS_SETTLE_MS);
   };
 
@@ -1079,6 +1088,7 @@ function App() {
           // Validate
           const warnings = validateBNGLModel(parsedModel);
           setValidationWarnings(warnings);
+          const { lintBNGL, lintDiagnosticsToMarkers } = await import('./services/bnglLinter');
           const lintResult = lintBNGL(parsedModel);
           setEditorMarkers([
             ...validationWarningsToMarkers(code, warnings),

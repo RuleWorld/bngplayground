@@ -8,6 +8,7 @@ import type { ChartZoomDomain } from './charts/ResultsLineChart';
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
 import { getRegisteredModelSource } from '../services/modelSourceRegistry';
+import { bnglService } from '../services/bnglService';
 
 const ResultsLineChart = React.lazy(() => import('./charts/ResultsLineChart'));
 
@@ -283,7 +284,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
 
     let cancelled = false;
     void (async () => {
-      const { bnglService } = await import('../services/bnglService');
       if (typeof bnglService.evalObservable !== 'function') return;
       const next: Record<string, { indices: number[]; weights: number[] }> = {};
       for (const expr of bnglExpressions) {
