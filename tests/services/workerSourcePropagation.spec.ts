@@ -106,6 +106,23 @@ describe('BNGL source propagation for generateNetwork and BnglWorkerPool.simulat
     bnglService.terminate();
   });
 
+  it('uses the newly parsed source for prepared simulations and networks after a model switch', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const options = { method: 'ode' as const, t_end: 1, n_steps: 2 };
+    try {
+      const first = await bnglService.parse(SYMBOLIC_SEED_SOURCE);
+      await bnglService.simulate(first, options);
+      await bnglService.parse(SYMBOLIC_SEED_SOURCE.replace('A0 100', 'A0 37'));
+
+      const network = await bnglService.getPreparedNetwork();
+      const result = await bnglService.simulatePreparedWithOverrides({ k: 0.2 }, options);
+      expect([network.species[0].initialConcentration, result.data[0].A_tot]).toEqual([37, 37]);
+      expect(result.data.at(-1)?.A_tot).toBeCloseTo(37 * Math.exp(-0.2), 3);
+    } finally {
+      bnglService.terminate();
+    }
+  });
+
   it('BnglWorkerPool.simulate forwards registered BNGL source to bnglWorker', async () => {
     const { BnglWorkerPool } = await import('../../services/BnglWorkerPool');
     const { registerModelSource } = await import('../../services/modelSourceRegistry');

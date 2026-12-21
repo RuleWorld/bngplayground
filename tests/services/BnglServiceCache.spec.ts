@@ -110,6 +110,16 @@ describe('BnglService model cache', () => {
     expect(FakeWorker.messages.at(-2)?.payload).toMatchObject({ source: 'source B' });
   });
 
+  it('checks cache revisions before reusing a prepared network', async () => {
+    const { bnglService } = await import('../../services/bnglService');
+    const model = createModel();
+    await bnglService.simulate(model, { method: 'ode', t_end: 1, n_steps: 1 });
+    model.parameters.k = 2;
+    model.cacheRevision = 1;
+    await bnglService.getPreparedNetwork();
+    expect(FakeWorker.messages.at(-1)?.payload).toMatchObject({ modelId: 2 });
+  });
+
   it('runs prepared overrides without retransferring the model', async () => {
     const { bnglService } = await import('../../services/bnglService');
     const model = createModel();

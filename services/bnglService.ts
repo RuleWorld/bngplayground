@@ -897,9 +897,9 @@ class BnglService {
   }
 
   private resolvePreparedModel(model?: BNGLModel, requestOptions?: RequestOptions): Promise<number> | undefined {
-    if (model && this.lastCachedModel !== model) return this.prepareModel(model, requestOptions);
-    if (this.lastCachedModelPromise) return this.lastCachedModelPromise;
-    const target = model ?? this.retainedModel;
+    // A parse can change the active model while the worker still has its predecessor.
+    // Let prepareModel check both identity and revision before reusing a transfer.
+    const target = model ?? this.retainedModel ?? this.lastCachedModel;
     return target ? this.prepareModel(target, requestOptions) : undefined;
   }
 
