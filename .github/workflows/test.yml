@@ -106,17 +106,13 @@ jobs:
   browser-wasm-smoke:
     name: Browser WASM smoke (${{ matrix.browser }})
     runs-on: ubuntu-latest
-    # On PRs, run Chromium smoke only to conserve shared org runners; run the
-    # full 3-browser matrix on push, workflow_dispatch, or PRs labeled `full-matrix`.
-    if: >-
-      matrix.browser == 'chromium' ||
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'full-matrix')
     timeout-minutes: 20
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
+      # On PRs, run Chromium smoke only to conserve shared org runners; run the
+      # full 3-browser matrix on push, workflow_dispatch, or PRs labeled `full-matrix`.
       matrix:
-        browser: [chromium, firefox, webkit]
+        browser: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) && '["chromium","firefox","webkit"]' || '["chromium"]') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
