@@ -10,7 +10,7 @@ import {
     CartesianGrid
 } from 'recharts';
 import { BNGLModel, SimulationResults, SimulationOptions } from '../../types';
-import { resolveSimulationControlDefaults, sanitizeSimulationControlOptions } from '../SimulationControls';
+import { resolveSimulationControlDefaults } from '../SimulationControls';
 import { resolveAutoMethod } from '../../services/bngl/simulationOptions';
 import {
     bnglWorkerPool,
@@ -129,6 +129,69 @@ const getTrajectoryRuns = (
     }));
 };
 
+export interface TrajectoryExplorerValidation {
+    ensembleSize?: string;
+    tEnd?: string;
+    nSteps?: string;
+    seed?: string;
+    utl?: string;
+    poplevel?: string;
+}
+
+export function validateTrajectoryExplorerConfig(input: {
+    ensembleSize: string;
+    tEnd: string;
+    nSteps: string;
+    method: EnsembleMethod;
+    seed: string;
+    utl: string;
+    poplevel: string;
+}): TrajectoryExplorerValidation {
+    const errors: TrajectoryExplorerValidation = {};
+
+    const trimmedSize = input.ensembleSize.trim();
+    const parsedSize = Number(trimmedSize);
+    if (!trimmedSize || !Number.isFinite(parsedSize) || !Number.isInteger(parsedSize) || parsedSize < 1 || parsedSize > 1000) {
+        errors.ensembleSize = 'Enter a whole number of trajectories between 1 and 1000 (e.g., 50).';
+    }
+
+    const trimmedTEnd = input.tEnd.trim();
+    const parsedTEnd = Number(trimmedTEnd);
+    if (!trimmedTEnd || !Number.isFinite(parsedTEnd) || parsedTEnd <= 0) {
+        errors.tEnd = 'Enter an end time greater than 0 (e.g., 10).';
+    }
+
+    const trimmedSteps = input.nSteps.trim();
+    const parsedSteps = Number(trimmedSteps);
+    if (!trimmedSteps || !Number.isFinite(parsedSteps) || !Number.isInteger(parsedSteps) || parsedSteps < 1 || parsedSteps > 100000) {
+        errors.nSteps = 'Enter a whole number of output steps between 1 and 100000 (e.g., 200).';
+    }
+
+    const trimmedSeed = input.seed.trim();
+    if (trimmedSeed) {
+        const parsedSeed = Number(trimmedSeed);
+        if (!Number.isFinite(parsedSeed) || !Number.isInteger(parsedSeed) || parsedSeed < 0) {
+            errors.seed = 'Random seed must be a non-negative whole number (or leave blank for random).';
+        }
+    }
+
+    if (input.method === 'nf' && input.utl.trim()) {
+        const parsedUtl = Number(input.utl.trim());
+        if (!Number.isFinite(parsedUtl) || !Number.isInteger(parsedUtl) || parsedUtl < 1) {
+            errors.utl = 'UTL must be a whole number of at least 1 (or leave blank for auto).';
+        }
+    }
+
+    if (input.method === 'psa' && input.poplevel.trim()) {
+        const parsedPop = Number(input.poplevel.trim());
+        if (!Number.isFinite(parsedPop) || parsedPop <= 0) {
+            errors.poplevel = 'Pop Level must be a positive number (e.g., 100).';
+        }
+    }
+
+    return errors;
+}
+
 export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
     model,
     bnglText,
@@ -137,7 +200,7 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
 }) => {
     const initialMethod = resolveEnsembleMethodDefault(model, simulationMethod);
     const initialHorizon = resolveEnsembleHorizonDefaults(model, initialMethod, simulationOptions);
-    const [ensembleSize, setEnsembleSize] = useState(50);
+    const [ensembleSizeInput, setEnsembleSizeInput] = useState('50');
     const [method, setMethod] = useState<EnsembleMethod>(initialMethod);
     const [tEnd, setTEnd] = useState(initialHorizon.tEnd);
     const [nSteps, setNSteps] = useState(initialHorizon.nSteps);
@@ -200,17 +263,27 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
         };
     }, [model]);
 
-    const runEnsemble = async () => {
-        if (!model) return;
+    const validationErrors = useMemo(
+        () => validateTrajectoryExplorerConfig({
+            ensembleSize: ensembleSizeInput,
+            tEnd,
+            nSteps,
+            method,
+            seed,
+            utl,
+            poplevel,
+        }),
+        [ensembleSizeInput, tEnd, nSteps, method, seed, utl, poplevel],
+    );
+    const validationMessages = Object.values(validationErrors).filter((msg): msg is string => Boolean(msg));
+    const hasValidationError = validationMessages.length > 0;
 
-        const defaults = resolveEnsembleHorizonDefaults(model, method, simulationOptions);
-        const sanitizedHorizon = sanitizeSimulationControlOptions(
-            { tEnd, nSteps },
-            {
-                t_end: Number(defaults.tEnd) || 100,
-                n_steps: Number(defaults.nSteps) || 100,
-            },
-        );
+    const runEnsemble = async () => {
+        if (!model || hasValidationError) return;
+
+        const ensembleSize = Number(ensembleSizeInput.trim());
+        const parsedTEnd = Number(tEnd.trim());
+        const parsedNSteps = Number(nSteps.trim());
 
         setIsSimulating(true);
         setProgress(0);
@@ -230,17 +303,17 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
         try {
             const options: SimulationOptions = {
                 method,
-                t_end: sanitizedHorizon.t_end,
-                n_steps: sanitizedHorizon.n_steps,
+                t_end: parsedTEnd,
+                n_steps: parsedNSteps,
                 includeInfluence: false, // Disable DIN for maximum speed in explorer
                 includeSpeciesData: false,
                 includeExpandedNetwork: false,
                 // Stochastic seed (SSA, PLA, PSA, NFsim)
-                ...(seed ? { seed: parseInt(seed) } : {}),
+                ...(seed.trim() ? { seed: Number(seed.trim()) } : {}),
                 // NFsim-specific
-                ...(method === 'nf' && utl ? { utl: parseInt(utl) } : {}),
+                ...(method === 'nf' && utl.trim() ? { utl: Number(utl.trim()) } : {}),
                 // PSA-specific
-                ...(method === 'psa' ? { poplevel: poplevel ? parseInt(poplevel) : 100 } : {}),
+                ...(method === 'psa' ? { poplevel: poplevel.trim() ? Number(poplevel.trim()) : 100 } : {}),
             };
 
             // Run parallel ensemble using worker pool with original BNGL source + AbortSignal
@@ -478,10 +551,18 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                         <input
                             id="te-ensemble-size"
                             type="number"
-                            value={ensembleSize}
-                            onChange={(e) => setEnsembleSize(Math.max(1, parseInt(e.target.value) || 0))}
+                            min={1}
+                            max={1000}
+                            step={1}
+                            value={ensembleSizeInput}
+                            onChange={(e) => setEnsembleSizeInput(e.target.value)}
                             disabled={isSimulating}
-                            className="w-20 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 px-2 py-1 text-sm text-center"
+                            aria-invalid={Boolean(validationErrors.ensembleSize) || undefined}
+                            className={`w-20 rounded-md border bg-white dark:bg-slate-800 px-2 py-1 text-sm text-center ${
+                                validationErrors.ensembleSize
+                                    ? 'border-red-400 dark:border-red-600'
+                                    : 'border-slate-200 dark:border-slate-700'
+                            }`}
                         />
                     </div>
 
@@ -514,10 +595,17 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                             id="te-t-end"
                             type="number"
                             inputMode="decimal"
+                            min={0}
+                            step="any"
                             value={tEnd}
                             onChange={(e) => setTEnd(e.target.value)}
                             disabled={isSimulating}
-                            className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center"
+                            aria-invalid={Boolean(validationErrors.tEnd) || undefined}
+                            className={`w-24 rounded-md border bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center ${
+                                validationErrors.tEnd
+                                    ? 'border-red-400 dark:border-red-600'
+                                    : 'border-slate-200 dark:border-slate-700'
+                            }`}
                         />
                     </div>
 
@@ -533,10 +621,18 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                             id="te-n-steps"
                             type="number"
                             inputMode="numeric"
+                            min={1}
+                            max={100000}
+                            step={1}
                             value={nSteps}
                             onChange={(e) => setNSteps(e.target.value)}
                             disabled={isSimulating}
-                            className="w-20 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center"
+                            aria-invalid={Boolean(validationErrors.nSteps) || undefined}
+                            className={`w-20 rounded-md border bg-white dark:bg-slate-900 px-2 py-1 text-sm text-center ${
+                                validationErrors.nSteps
+                                    ? 'border-red-400 dark:border-red-600'
+                                    : 'border-slate-200 dark:border-slate-700'
+                            }`}
                         />
                     </div>
 
@@ -630,7 +726,8 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
                         {!isSimulating ? (
                             <Button
                                 onClick={runEnsemble}
-                                disabled={!model}
+                                disabled={!model || hasValidationError}
+                                title={hasValidationError ? validationMessages[0] : undefined}
                                 className="bg-indigo-600 hover:bg-indigo-500 text-white min-w-[140px]"
                             >
                                 ☄️ Run Ensemble
@@ -662,6 +759,14 @@ export const TrajectoryExplorerTab: React.FC<TrajectoryExplorerTabProps> = ({
 
                     {error && <div className="text-sm text-red-500 font-medium" role="alert">⚠️ {error}</div>}
                 </div>
+                {hasValidationError && (
+                    <div
+                        role="alert"
+                        className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+                    >
+                        {validationMessages.join(' ')}
+                    </div>
+                )}
             </Card>
 
             {ensembleResults && observables.length > 0 && (

@@ -77,6 +77,43 @@ function deduplicateBifurcations(points: BifurcationPointUI[]): BifurcationPoint
   return deduped;
 }
 
+export interface BifurcationConfigValidation {
+  startValue?: string;
+  endValue?: string;
+  maxSteps?: string;
+}
+
+export function validateBifurcationConfig(input: {
+  startValue: string;
+  endValue: string;
+  maxSteps: string;
+}): BifurcationConfigValidation {
+  const errors: BifurcationConfigValidation = {};
+
+  const trimmedStart = input.startValue.trim();
+  const trimmedEnd = input.endValue.trim();
+  const parsedStart = Number(trimmedStart);
+  const parsedEnd = Number(trimmedEnd);
+
+  if (!trimmedStart || !Number.isFinite(parsedStart)) {
+    errors.startValue = 'Enter a finite Start Value (e.g., 0.001).';
+  }
+  if (!trimmedEnd || !Number.isFinite(parsedEnd)) {
+    errors.endValue = 'Enter a finite End Value (e.g., 10).';
+  }
+  if (!errors.startValue && !errors.endValue && parsedStart >= parsedEnd) {
+    errors.endValue = 'Start Value must be less than End Value (e.g., 0.001 to 10).';
+  }
+
+  const trimmedSteps = input.maxSteps.trim();
+  const parsedSteps = Number(trimmedSteps);
+  if (!trimmedSteps || !Number.isFinite(parsedSteps) || !Number.isInteger(parsedSteps) || parsedSteps < 2 || parsedSteps > 5000) {
+    errors.maxSteps = 'Enter a whole number of Max Steps between 2 and 5000 (e.g., 500).';
+  }
+
+  return errors;
+}
+
 export const BifurcationTab: React.FC<BifurcationTabProps> = ({
   model, results: _results, onSimulate: _onSimulate, onCancelSimulation: _onCancelSimulation, isSimulating: _isSimulating, bnglText,
 }) => {
@@ -86,9 +123,9 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
   const [selectedSpecies1, setSelectedSpecies1] = useState<string>(() =>
     model ? model.observables?.[0]?.name || model.species?.[0]?.name || '' : '',
   );
-  const [startValue, setStartValue] = useState<number>(0.001);
-  const [endValue, setEndValue] = useState<number>(10);
-  const [maxSteps, setMaxSteps] = useState<number>(500);
+  const [startValueInput, setStartValueInput] = useState<string>('0.001');
+  const [endValueInput, setEndValueInput] = useState<string>('10');
+  const [maxStepsInput, setMaxStepsInput] = useState<string>('500');
   const [isRunning, setIsRunning] = useState(false);
   const [continuationResult, setContinuationResult] = useState<ContinuationResultUI | null>(null);
   const [selectedBifurcation, setSelectedBifurcation] = useState<BifurcationPointUI | null>(null);
@@ -139,6 +176,23 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
     return (model.species || []).map(s => ({ value: s.name, label: s.name }));
   }, [model]);
 
+  const validationErrors = useMemo(
+    () => validateBifurcationConfig({
+      startValue: startValueInput,
+      endValue: endValueInput,
+      maxSteps: maxStepsInput,
+    }),
+    [startValueInput, endValueInput, maxStepsInput],
+  );
+  const validationMessages = useMemo(
+    () => Object.values(validationErrors).filter((msg): msg is string => Boolean(msg)),
+    [validationErrors],
+  );
+  const hasValidationError = validationMessages.length > 0;
+  const startValue = Number(startValueInput.trim());
+  const endValue = Number(endValueInput.trim());
+  const maxSteps = Number(maxStepsInput.trim());
+
   const handleCancelContinuation = useCallback(() => {
     runGenerationRef.current += 1;
     abortControllerRef.current?.abort();
@@ -148,8 +202,8 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
 
   const handleRunContinuation = useCallback(async () => {
     if (!model || !selectedParam) return;
-    if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || startValue === endValue) {
-      setError('Start and end parameter values must be distinct finite numbers.');
+    if (hasValidationError) {
+      setError(validationMessages[0] ?? 'Enter valid continuation settings before running.');
       return;
     }
 
@@ -316,7 +370,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
         setIsRunning(false);
       }
     }
-  }, [bnglText, model, selectedParam, selectedSpecies1, startValue, endValue, maxSteps]);
+  }, [bnglText, model, selectedParam, selectedSpecies1, startValue, endValue, maxSteps, hasValidationError, validationMessages]);
 
   const forwardStablePoints = useMemo(() =>
     continuationResult?.points.filter(p => p.stable && p.branchId === 0) ?? [], [continuationResult]);
@@ -454,9 +508,12 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             <input
               id="bif-start-value"
               type="number"
-              value={startValue}
-              onChange={e => setStartValue(Number(e.target.value))}
-              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+              value={startValueInput}
+              onChange={e => setStartValueInput(e.target.value)}
+              aria-invalid={Boolean(validationErrors.startValue) || undefined}
+              className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-sm ${
+                validationErrors.startValue ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+              }`}
               step="any"
             />
           </div>
@@ -467,9 +524,12 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             <input
               id="bif-end-value"
               type="number"
-              value={endValue}
-              onChange={e => setEndValue(Number(e.target.value))}
-              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+              value={endValueInput}
+              onChange={e => setEndValueInput(e.target.value)}
+              aria-invalid={Boolean(validationErrors.endValue) || undefined}
+              className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-sm ${
+                validationErrors.endValue ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+              }`}
               step="any"
             />
           </div>
@@ -482,15 +542,23 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             <input
               id="bif-max-steps"
               type="number"
-              value={maxSteps}
-              onChange={e => setMaxSteps(Number(e.target.value))}
-              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-              min={10}
+              value={maxStepsInput}
+              onChange={e => setMaxStepsInput(e.target.value)}
+              aria-invalid={Boolean(validationErrors.maxSteps) || undefined}
+              className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-sm ${
+                validationErrors.maxSteps ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+              }`}
+              min={2}
               max={5000}
+              step={1}
             />
           </div>
           <div className="col-span-2 flex items-end gap-2">
-            <Button onClick={handleRunContinuation} disabled={isRunning || !selectedParam}>
+            <Button
+              onClick={handleRunContinuation}
+              disabled={isRunning || !selectedParam || hasValidationError}
+              title={hasValidationError ? validationMessages[0] : undefined}
+            >
               {isRunning && <LoadingSpinner className="w-4 h-4 mr-2" />}
               {isRunning ? 'Running Continuation...' : 'Run Continuation'}
             </Button>
@@ -499,6 +567,14 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
             )}
           </div>
         </div>
+        {hasValidationError && (
+          <div
+            role="alert"
+            className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+          >
+            {validationMessages.join(' ')}
+          </div>
+        )}
       </Card>
 
       {error && (

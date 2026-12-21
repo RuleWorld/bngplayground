@@ -33,9 +33,34 @@ function defaultFormats(artifacts: ResultExportArtifact[]): Record<string, strin
   return Object.fromEntries(artifacts.map((artifact) => [artifact.id, artifact.defaultFormat]));
 }
 
+function resolveInitialExportScope(descriptor: ResultsExportDescriptor): ExportScope {
+  if (
+    availableArtifacts(descriptor, 'current').length === 0
+    && availableArtifacts(descriptor, 'full').length > 0
+  ) {
+    return 'full';
+  }
+  return 'current';
+}
+
 const ResultsExportDialogBody: React.FC<ResultsExportDialogBodyProps> = ({ isOpen, onClose, descriptor }) => {
-  const [scope, setScope] = useState<ExportScope>('current');
+  const [scope, setScope] = useState<ExportScope>(() => resolveInitialExportScope(descriptor));
+  const [prevDescriptor, setPrevDescriptor] = useState(descriptor);
+
+  if (descriptor !== prevDescriptor) {
+    setPrevDescriptor(descriptor);
+    const nextScope = resolveInitialExportScope(descriptor);
+    if (availableArtifacts(descriptor, scope).length === 0 && availableArtifacts(descriptor, nextScope).length > 0) {
+      setScope(nextScope);
+    }
+  }
+
   const artifacts = useMemo(() => availableArtifacts(descriptor, scope), [descriptor, scope]);
+  const alternateScope: ExportScope = scope === 'current' ? 'full' : 'current';
+  const hasAlternateArtifacts = useMemo(
+    () => availableArtifacts(descriptor, alternateScope).length > 0,
+    [descriptor, alternateScope],
+  );
   const [selected, setSelected] = useState<Record<string, boolean>>(() => defaultSelection(artifacts));
   const [formats, setFormats] = useState<Record<string, string>>(() => defaultFormats(artifacts));
   const [isExporting, setIsExporting] = useState(false);
@@ -157,7 +182,11 @@ const ResultsExportDialogBody: React.FC<ResultsExportDialogBodyProps> = ({ isOpe
             </div>
           ) : (
             <p className="rounded-md border border-dashed border-slate-300 p-3 text-sm text-slate-600 dark:border-slate-600 dark:text-slate-300">
-              No completed result is available for this scope yet.
+              {hasAlternateArtifacts
+                ? (scope === 'current'
+                  ? 'No specific item is selected for the current view yet. Choose "Full result" above to export all completed output.'
+                  : 'No full-result bundle is available yet. Choose "Current view" above to export what is currently displayed.')
+                : 'No completed result is available for this scope yet.'}
             </p>
           )}
         </fieldset>

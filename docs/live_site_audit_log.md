@@ -92,3 +92,42 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 ### Live-Only Issues Already Fixed on `origin/main` (Not Re-Fixed)
 
 - `Share` modal ignoring `Escape`, `Export SED-ML`/`Export OMEX` failing on default `Auto` method, and invalid `T End`/`Steps` silently running with green toast were observed on the live GitHub Pages deploy but verified already fixed on `origin/main` preview.
+
+
+## 2026-12-21 — Live Site Exploratory Audit (`https://ruleworld.github.io/bngplayground/`)
+
+- **Base commit:** `origin/main` (`341cc5db`, no open `fix/live-audit-*` PRs; skipped items already covered by open PRs `#1197`, `#1198`, `#1199`, `#1200`).
+- **Random seed:** `2026-12-21-87127c32cf31`
+- **Random models tested from live Model Gallery (plus default `AB` and gallery `TLR4`/`LR` search hit):**
+  1. `Feature Synthesis Degradation Ss` (*Feature Demos & NFsim* — ODE): parsed, simulated (`1.5s`), Time Courses (Y Log/Linear, legend toggle/isolate/All, search filter, Custom Expressions, Reset View, Current View ZIP with 201 rows verified via `jszip`), all 6 Editor exports (`BNGL`, `SBML`, `SED-ML`, `OMEX` 4-entry archive, `NET`, `ODE`), and all 5 Network subtabs (`Contact Map`, `Regulatory`, `Rules`, `Influence`, `Analysis`).
+  2. `Ordyan 2020` / `CaMKII_holo` (*Published Models* — NFsim, `gml=>1000000, t_end=>600, n_steps=>100000`): loaded and parsed, then crashed Chromium tab (`Target crashed`) during simulation (logged for follow-up below).
+  3. `Organelle Transport Struct` (*Tutorials* — ODE): parsed and simulated cleanly (`chartVisible: true`).
+- **Controls & tabs exercised:**
+  - **Header & layout:** `1280x800` and cramped `1024x720` with Explorer open (0 horizontal overflow, 0 clipped buttons), Code <-> Designer Mode round-trip (code & model title preserved), inline rename (blank guard + valid rename), Theme toggle, Share / About / Syntax Guide modals (`Escape` check), Hide Editor -> Split restore.
+  - **Editor toolbar & careless inputs:** Blank editor (`Format`, `Parse`, `Run`), broken BNGL with unresolved parameter, Simulation Options popover (`T End = -5`, `Steps = 0` inline alerts), Parameter Sliders drag + Reset, BioModels invalid-ID check, all 6 Editor exports.
+  - **All 18 Analysis dropdown tabs (pre- and post-simulation + bad-input hammering):** Parameter Scan, Local Sensitivity, Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC (Inference), Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory (`Run SSA with Firing Log`), Trajectory Explorer (3-run ensemble + Export ZIP modal), Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer (`umap.html` iframe), Jupyter Export (`.ipynb` 20-cell JSON verified), Version History (snapshot save), PK/PD Framework.
+  - **Workspace (OPFS):** Opened Explorer, created Browser Project (`LiveAuditOPFS`), verified file/folder/archive/settings/close controls.
+
+### Findings Fixed in This PR
+
+1. **[HIGH] `SobolSensitivityTab` has no Cancel button and never aborts in-flight worker sweeps on tab switch or model switch, freezing subsequent simulations**
+   - **Repro:** Open `Analysis -> Global Sensitivity (Sobol)`, start a sweep (`N = 1024` or on a large model), then try to cancel or switch to `Steady State` -> `Run to Steady State`.
+   - **Observed:** `handleRun` created a local `AbortController` that was never stored in a ref or aborted on unmount/model change, and rendered no `Cancel` control. Switching tabs left heavy Sobol runs saturating the worker and locking subsequent actions behind a stuck `Simulation progress` overlay; inverted bounds also stayed clickable until submit.
+   - **Fix:** Added `abortControllerRef`, `runGenerationRef`, `useEffect(..., [model])` cleanup on unmount/model switch, a live `Cancel` button while running, and inline parameter-bound validation disabling both `Start Analysis` CTAs in `components/tabs/SobolSensitivityTab.tsx`.
+2. **[HIGH] `ResultsExportDialogBody` opens to an empty disabled `Current view` after running `Trajectory Explorer` (`<=3` runs / unselected run), and `TrajectoryExplorerTab` silently coerces invalid `Ensemble Size`, `T End`, and `Steps`**
+   - **Repro:** Open `Analysis -> Trajectory Explorer`, enter `Ensemble Size = 0`, `T End = -5`, `Steps = 0` (button stays enabled with no alert); then run 3 trajectories and click `📥 Export` -> modal opens on `Current view` displaying `"No completed result is available for this scope yet. 0 items selected"` with `Export current view` disabled.
+   - **Fix:** Updated `components/ResultsExportDialogBody.tsx` to default to `'full'` scope whenever `'current'` has 0 available artifacts and `'full'` has completed output (plus plain-English guidance if manually switching to an empty scope). Added `validateTrajectoryExplorerConfig` with raw string `Ensemble Size` state, `aria-invalid`, inline `role="alert"` feedback, and disabled `☄️ Run Ensemble` state in `components/tabs/TrajectoryExplorerTab.tsx`.
+3. **[HIGH] `PKPDTab` accepts negative/zero `Dose`, invalid `Drug Name`, non-positive `Infusion Duration`, and inverted `Therapeutic Window`, silently overwriting the editor with `Dose -100` and reporting `"Simulation (ode) completed"`**
+   - **Repro:** Open `Analysis -> PK/PD Framework`, set `Dose (mg) = -100`, click `Generate Model`.
+   - **Observed:** Generated `Dose -100 # mg` into the live BNGL editor and auto-ran ODE simulation with negative concentrations; changing `Dose` also left the Dosing Schedule card displaying stale `100mg` amounts.
+   - **Fix:** Added `validatePKPDConfig` in `components/tabs/PKPDTab.tsx` checking valid BNGL `Drug Name`, positive `Dose`, positive `Infusion Duration` (`iv_infusion`), and ordered non-negative `Therapeutic Window`, with inline `role="alert"` feedback, `aria-invalid`, disabled `Generate Model` when invalid, derived dosing event amounts synced to `Dose`, and guarded `<ReferenceArea>` + async NCA computation.
+4. **[HIGH] `BifurcationTab` accepts inverted `Start Value >= End Value` and `Max Steps <= 0` / blank (`NaN`), passing invalid `param_min > param_max` and `num_steps: 0`/`NaN` to BNG3**
+   - **Repro:** Open `Analysis -> Bifurcation Analysis`, set `Start Value = 50`, `End Value = 5`, `Max Steps = 0`.
+   - **Observed:** `Run Continuation` stayed enabled with no inline validation; `maxSteps` was never validated and blank input coerced to `NaN` (`Array.from({ length: NaN })`).
+   - **Fix:** Added `validateBifurcationConfig` (`Start Value < End Value`, integer `2 <= Max Steps <= 5000`) with raw string inputs, `aria-invalid`, inline `role="alert"` banner, and disabled `Run Continuation` button in `components/tabs/BifurcationTab.tsx`.
+
+### Remaining Observations Logged for Follow-Up
+
+- **[HIGH] `Ordyan 2020` (`CaMKII_holo`) NFsim action with `n_steps=>100000` crashed Chromium tab (`Target crashed`)** during live simulation (likely memory pressure from 100k output rows across many observables in WASM/worker serialization or chart rendering).
+- **[MEDIUM] Gallery models containing file-backed BNG2 actions (e.g., `writemfile` on TLR4/Toggle, `writesbml`/`writexml`/`readfile`) fail in hosted WASM mode with cryptic error `[RESUME_ERROR] (simulation) HOST_FS_UNSUPPORTED: file-backed action 'writemfile' is disabled in hosted mode`** — needs plain-English beginner recovery guidance or hosted-mode handling.
+- **[LOW] Model Gallery `Published Models` shows 6 cards all titled `"Mitra 2019"`** without differentiating variant subtitles in the card title, making them hard to distinguish at a glance.
