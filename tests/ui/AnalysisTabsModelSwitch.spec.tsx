@@ -57,6 +57,7 @@ function makeModel(
 describe('Interactive analysis tabs reset state on model switch', () => {
   beforeEach(() => {
     analyzeMock.mockReset();
+    simulateMock.mockReset();
     vi.stubGlobal('Worker', class {});
     vi.stubGlobal('ResizeObserver', MockResizeObserver);
   });
@@ -83,6 +84,57 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     fireEvent.click(run);
     expect(await screen.findByText(/Test worker unavailable/)).toBeTruthy();
     expect(analyzeMock.mock.calls[0][1].analysisOptions.observed_values[0]).toEqual([42]);
+  });
+
+  it.each([
+    ['CSV', 'Experimental data CSV', 'time, A'],
+    ['PEtab', 'PEtab combined input', '[measurements]'],
+  ])('drops generated %s on model change but preserves edits', async (mode, label, marker) => {
+    const a = makeModel('First', { k: 1 }, ['A']);
+    const b = makeModel('Second', { k: 2 }, ['A']);
+    simulateMock.mockResolvedValue({ data: [{ time: 0, A: 1 }, { time: 1, A: 2 }] });
+    const { rerender } = render(<ParameterEstimationTab model={a} />);
+    fireEvent.click(screen.getByLabelText(`Set import mode to ${mode}`));
+    const input = screen.getByLabelText<HTMLTextAreaElement>(label);
+    const generate = async () => {
+      fireEvent.click(screen.getByText('Auto-Generate'));
+      await waitFor(() => expect(input.value).toContain(marker));
+    };
+    await generate();
+    rerender(<ParameterEstimationTab model={b} />);
+    expect(input.value).not.toContain(marker);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Run Estimation' }).disabled).toBe(true);
+    await generate();
+    const edited = input.value + '\n# measured in lab';
+    fireEvent.change(input, { target: { value: edited } });
+    rerender(<ParameterEstimationTab model={a} />);
+    expect(input.value).toBe(edited);
+  });
+
+  it('cancels pending generation when switching models or entering measurements', () => {
+    simulateMock.mockReturnValue(new Promise(() => {}));
+    const { rerender } = render(<ParameterEstimationTab model={makeModel('First', { k: 1 }, ['A'])} />);
+    const start = () => {
+      fireEvent.click(screen.getByText('Auto-Generate'));
+      return simulateMock.mock.calls.at(-1)?.[2]?.signal;
+    };
+    const first = start();
+    rerender(<ParameterEstimationTab model={makeModel('Second', { k: 2 }, ['A'])} />);
+    expect(first?.aborted).toBe(true);
+    const second = start();
+    fireEvent.change(screen.getByLabelText('Experimental data CSV'), { target: { value: 'time,A\n0,42' } });
+    expect(second?.aborted).toBe(true);
+  });
+
+  it('preserves measurements and reports a failed generation', async () => {
+    simulateMock.mockRejectedValueOnce(new Error('Solver unavailable'));
+    render(<ParameterEstimationTab model={makeModel('First', { k: 1 }, ['A'])} />);
+    const input = screen.getByLabelText<HTMLTextAreaElement>('Experimental data CSV');
+    const measured = 'time,A\n0,42\n1,21';
+    fireEvent.change(input, { target: { value: measured } });
+    fireEvent.click(screen.getByText('Auto-Generate'));
+    expect(await screen.findByText(/Auto-generation failed: Solver unavailable/)).toBeTruthy();
+    expect(input.value).toBe(measured);
   });
 
   it('replays irregular times with fixed parameters and displays negative R² without fictional intervals', async () => {
