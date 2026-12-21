@@ -51,9 +51,9 @@ interface EstimationResult {
 }
 
 // Default data for testing - uses typical BNGL observable names
-const DEFAULT_TEST_DATA = `# Paste experimental data here (CSV format)
+const DEFAULT_TEST_DATA = `# Paste CSV or tab-delimited Playground GDAT here
 # Columns: time, observable1, observable2, ...
-# Or click "Generate from Simulation" to auto-populate
+# Or click "Auto-Generate" to auto-populate
 # from the current model's time course with ±2.5% noise.
 time`;
 
@@ -811,11 +811,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             <div className="flex gap-2 mb-2">
               <button
                 type="button"
-                aria-label="Set import mode to CSV"
+                aria-label="Set import mode to CSV or GDAT"
                 className={`text-xs px-2 py-1 rounded ${importMode === 'csv' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}
                 onClick={() => setImportMode('csv')}
               >
-                CSV
+                CSV / GDAT
               </button>
               <button
                 type="button"

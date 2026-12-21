@@ -94,7 +94,7 @@ describe('Interactive analysis tabs reset state on model switch', () => {
     const b = makeModel('Second', { k: 2 }, ['A']);
     simulateMock.mockResolvedValue({ data: [{ time: 0, A: 1 }, { time: 1, A: 2 }] });
     const { rerender } = render(<ParameterEstimationTab model={a} />);
-    fireEvent.click(screen.getByLabelText(`Set import mode to ${mode}`));
+    fireEvent.click(screen.getByLabelText(mode === 'CSV' ? 'Set import mode to CSV or GDAT' : 'Set import mode to PEtab'));
     const input = screen.getByLabelText<HTMLTextAreaElement>(label);
     const generate = async () => {
       fireEvent.click(screen.getByText('Auto-Generate'));
