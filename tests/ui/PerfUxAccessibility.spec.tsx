@@ -18,6 +18,9 @@ import { VisualizationPanel } from '../../components/VisualizationPanel';
 import { EditorPanel } from '../../components/EditorPanel';
 import { Dropdown, DropdownItem } from '../../components/ui/Dropdown';
 import { ResultsExportControl } from '../../components/ResultsExportDialog';
+import { CheatsheetModal } from '../../components/CheatsheetModal';
+import { ParameterPanel } from '../../components/ParameterPanel';
+import { RuleChangeBadges } from '../../components/RuleChangeBadges';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -249,5 +252,49 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(getDescriptor).toHaveBeenCalledTimes(1);
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Export Time Courses');
+  });
+
+  it('closes CheatsheetModal on Escape, makes body keyboard-scrollable, and uses AA heading contrast', () => {
+    const onClose = vi.fn();
+    render(<CheatsheetModal isOpen={true} onClose={onClose} />);
+    const scrollRegion = screen.getByRole('region', { name: 'Rule syntax cheatsheet' });
+    expect(scrollRegion.getAttribute('tabindex')).toBe('0');
+    const bindingHeading = screen.getByRole('heading', { name: /Binding/i });
+    expect(bindingHeading.className).toContain('text-green-700');
+    expect(bindingHeading.className).not.toContain('text-green-600');
+    const activationHeading = screen.getByRole('heading', { name: /Activation & Inhibition/i });
+    expect(activationHeading.className).toContain('text-amber-800');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses WCAG AA contrast on ParameterPanel slider tick labels and dark-mode RuleChangeBadges', () => {
+    const { container } = render(
+      <ParameterPanel
+        code={`begin model\nbegin parameters\n  k1 100\nend parameters\nend model`}
+        onCodeChange={vi.fn()}
+      />,
+    );
+    const initialTick = screen.getByText('100 (Initial)');
+    expect(initialTick.parentElement?.className).toContain('text-slate-600');
+    expect(initialTick.parentElement?.className).not.toContain('text-slate-400');
+
+    const { container: badgeContainer } = render(
+      <RuleChangeBadges
+        summary={{
+          ruleId: 'r1',
+          ruleName: 'r1',
+          kind: 'pure_binding',
+          reversibility: 'reversible',
+          complexChange: 'assoc_rev',
+          bondChanges: [],
+          stateChanges: [],
+          synthDegChanges: [],
+        }}
+      />,
+    );
+    const revBadge = within(badgeContainer).getByText('↔ reversible');
+    expect(revBadge.className).toContain('dark:bg-slate-800');
+    expect(container).toBeTruthy();
   });
 });
