@@ -10,6 +10,7 @@ import {
   normalizePath,
   sortWorkspaceNodes,
 } from '../types';
+import { isLocalDirectorySupported } from '../capabilities';
 
 type HandlePermissionMode = 'read' | 'readwrite';
 type HandlePermissionState = 'granted' | 'prompt' | 'denied';
@@ -29,10 +30,6 @@ interface WindowWithDirectoryPicker extends Window {
     mode?: HandlePermissionMode;
     startIn?: 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos';
   }) => Promise<FileSystemDirectoryHandle>;
-}
-
-export function isLocalDirectorySupported(): boolean {
-  return typeof window !== 'undefined' && typeof (window as WindowWithDirectoryPicker).showDirectoryPicker === 'function';
 }
 
 export async function queryDirectoryPermission(
@@ -90,7 +87,8 @@ export async function pickLocalDirectory(): Promise<{
       }
       if (err.name === 'SecurityError') {
         throw new Error(
-          'Your browser restricts access to system or home root folders. Please choose a specific project subfolder.'
+          'Your browser restricts access to system or home root folders. Please choose a specific project subfolder.',
+          { cause: err },
         );
       }
     }
