@@ -4,6 +4,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import type { BNGLModel } from '../../types';
+import * as resultsExport from '../../services/resultsExport';
 import { BifurcationTab } from '../../components/tabs/BifurcationTab';
 import { bnglService } from '../../services/bnglService';
 
@@ -130,6 +131,45 @@ describe('BifurcationTab observable selection, cancellation, and model-switch hy
       { parameterValue: 10, steadyState: 90, stable: true, branchId: 0 },
     ]);
     expect(screen.getByTestId('y-axis-label').textContent).toBe('ComplexAB');
+  });
+
+  it('exports the completed continuation even after editing the next run', async () => {
+    const descriptor = vi.spyOn(resultsExport, 'createStructuredAnalysisResultsExportDescriptor');
+    vi.spyOn(bnglService, 'analyze').mockResolvedValue({
+      analysis: 'bifurcation_stability',
+      result: { bifurcations: [] },
+    } as never);
+    vi.spyOn(bnglService, 'parameterScan').mockResolvedValue({
+      observableNames: ['FreeA', 'ComplexAB'],
+      oneD: {
+        parameterName: 'kf',
+        values: [{ parameterValue: 1, observables: { FreeA: 90, ComplexAB: 10 } }],
+      },
+    } as never);
+
+    render(
+      <BifurcationTab
+        model={{ ...MODEL_A, parameters: { kf: 0.5, kr: 0.1 } }}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+        bnglText={SOURCE_A}
+      />,
+    );
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    change('Max Steps', '16');
+    fireEvent.click(screen.getByRole('button', { name: /Run Continuation/i }));
+    await screen.findByTestId('scatter-chart');
+    change('Continuation Parameter', 'kr');
+    change('Observable (y-axis)', 'ComplexAB');
+    change('Start Value', '1');
+    change('End Value', '3');
+    change('Max Steps', '57');
+    expect(descriptor.mock.calls.at(-1)?.[0].settings).toEqual({
+      continuationParameter: 'kf', observable: 'FreeA', startValue: 0.001, endValue: 10, maxSteps: 16,
+    });
   });
 
   it('aborts in-flight worker requests when Cancel is clicked', async () => {
