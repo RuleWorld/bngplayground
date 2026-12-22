@@ -140,10 +140,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
   const observableNames = useMemo(() => (model ? model.observables.map((obs) => obs.name) : []), [model]);
 
-  useEffect(() => {
-    setSelectedObservable((current) => observableNames.includes(current) ? current : observableNames[0] ?? '');
-  }, [observableNames]);
-
   const speciesMap = useMemo(() => {
     const map = new Map<string, NonNullable<BNGLModel['species']>[number]>();
     if (model) {
@@ -172,7 +168,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     setParam2End('');
     setParameter1('');
     setParameter2('');
-    setSelectedObservable('');
+    setSelectedObservable(observableNames[0] ?? '');
     setOneDResult(null);
     setTwoDResult(null);
     setScanModelSource(null);
@@ -397,6 +393,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
     setError(null);
     setIsRunning(true);
+    setVisibleObservables(new Set([selectedObservable]));
     setProgress({ current: 0, total: totalRuns });
     setOneDResult(null);
     setTwoDResult(null);
@@ -461,7 +458,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         if (scanType === '1d' && scanResult.oneD) {
           if (isMountedRef.current) {
             setOneDResult(scanResult.oneD);
-            setVisibleObservables(new Set([selectedObservable]));
             setScanModelSource(scanSource);
             setScanProvenance(scanResult.provenance ?? null);
           }
@@ -508,7 +504,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         }
         if (isMountedRef.current) {
           setOneDResult(result);
-          setVisibleObservables(new Set([selectedObservable]));
           setScanModelSource(bnglText || null);
         }
       } else {
@@ -858,7 +853,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             <Select
               id="ps-observable"
               value={selectedObservable}
-              onChange={(event) => setSelectedObservable(event.target.value)}
+              onChange={(event) => {
+                const name = event.target.value;
+                setSelectedObservable(name);
+                setVisibleObservables(new Set(name ? [name] : []));
+              }}
               className="w-48"
             >
               <option value="">Choose an observable</option>
