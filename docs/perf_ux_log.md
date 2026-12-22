@@ -170,3 +170,51 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `1.7s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-DTVa1lxG.js` `458.59 kB` / `141.74 kB` gzip)
 - `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+
+## 2026-12-22
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-22` stacked on `perf-ux/daily-opt-2026-12-21` (`6fbf7eba`, PR `#1199`)
+- **Deduplication**: Avoided all files modified by open PRs `#1197`, `#1198`, `#1200`, `#1201`, `#1202`, and `#1203` (`public/bng3/*`, `services/BnglWorkerPool.ts`, `services/bnglService.ts`, `services/bnglWorker.ts`, `services/bng3Loader.ts`, `components/ComparisonPanel.tsx`, `components/ResultsExportDialogBody.tsx`, `components/tabs/{Bifurcation,ParameterScan,PKPD,SobolSensitivity,TrajectoryExplorer,ParameterEstimation,VersionHistory}Tab.tsx`, `vitest.config.ts`).
+
+### Bundle & Graph-Chunk Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-21`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Main entry chunk `index-*.js` (raw, Vite build) | 458.59 kB | 413.19 kB | **-45.40 kB (-9.9%)** |
+| Main entry chunk `index-*.js` (gzip, Vite build) | 141.74 kB | 127.07 kB | **-14.67 kB (-10.4%)** |
+| Initial app JS transferred before interactive (median) | 791.8 KiB | 772.0 KiB | **-19.8 KiB (-2.5%)** |
+| Cold-load `DOMContentLoaded` (5-round interleaved median) | 46.38 ms | 45.93 ms | **-0.45 ms (-1.0%)** |
+| Cytoscape core chunk (built-in layout views e.g. Influence `circle`) | 610.60 kB (192.03 kB gzip) | 440.40 kB (141.87 kB gzip) | **-170.20 kB (-27.9% raw / -26.1% gzip)** |
+| Cytoscape Regulatory/AR Graph (`core + dagre`, skips `fcose`) | 610.60 kB (192.03 kB gzip) | 486.21 kB (158.17 kB gzip) | **-124.39 kB (-20.4% raw / -17.6% gzip)** |
+| Cytoscape Network-tab transfer (Contact Map `fcose`, skips `dagre`, live median) | 596.3 KiB | 551.9 KiB | **-44.4 KiB (-7.4%)** |
+| Vite `>500 kB` chunk-size warnings | 1 (`cytoscape-fcose`) | **0** | **Eliminated** |
+
+#### Changes
+1. **Defer secondary visualization tabs, Monaco BNGL setup, and async model/validation loaders out of `index-*.js`** (`App.tsx`, `components/VisualizationPanel.tsx`, `components/VisualizationPanelSecondaryTabs.tsx`, `components/MonacoEditor.tsx`, `src/utils/monacoBnglSetup.ts`):
+   - Split all non-default (`activeTab !== 0`) Network and Analysis tab panels and their `HelpSection` copy (`24.60 kB` raw / `7.42 kB` gzip) into lazy-loaded `components/VisualizationPanelSecondaryTabs.tsx`, keeping the Time Courses tab and Network View Mode toolbar synchronous.
+   - Extracted the 270-line BNGL Monarch tokenizer, themes, and snippet completions (`5.38 kB` raw / `1.93 kB` gzip) into `src/utils/monacoBnglSetup.ts`, loaded in parallel with the async Monaco CDN loader.
+   - Dynamically imported `services/modelValidation.ts` (`2.60 kB` raw / `1.27 kB` gzip, including `UnreachableRules.ts`), `services/modelCatalog.ts` (`7.44 kB` raw / `3.15 kB` gzip), and `services/modelLoader.ts` at async call sites in `App.tsx`.
+2. **Lazy-load Cytoscape layout extensions (`cytoscape-fcose` and `cytoscape-dagre`) on demand** (`services/visualization/cytoscapeLayouts.ts`, `components/ARGraphViewer.tsx`, `components/InfluenceGraphViewer.tsx`, `components/ContactMapViewer.tsx`, `components/tabs/NetworkAnalysisTab.tsx`):
+   - Split the monolithic `610.60 kB` Cytoscape bundle into `cytoscape` core (`440.40 kB`), `cytoscape-fcose` (`124.75 kB`), and `cytoscape-dagre` (`45.81 kB`), eliminating Vite's last `>500 kB` chunk warning while keeping `ARGraphViewer`'s default `dagre` registration synchronous.
+   - Also replaced two cascading `setState`-in-`useEffect` resets in `NetworkAnalysisTab.tsx` with render-time derived-state syncing.
+
+### Playwright UX, Layout & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across 60 views & 28 modal keyboard lifecycles) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Broken trigger-focus restoration on `Modal` close (`AboutModal`, `ExampleGalleryModal`, `ResultsExportDialog`) | 12/12 failed | **0/12** | Fixed inverted Effect 1 / Effect 2 order via shared `src/hooks/useModalFocusTrap.ts` in `components/ui/Modal.tsx` (captures trigger before moving focus inside, hardens Tab wrap, restores focus on close). |
+| Missing focus entry, Tab trap & focus restoration in `ShareModal`, `CheatsheetModal`, and `INDRA Guide` | 8/8 failed (`INDRA Guide` lacked `Escape` too) | **0/12** (`28/28 KBD_CLEAN`) | Wired shared `useModalFocusTrap` into `components/ShareModal.tsx`, `components/CheatsheetModal.tsx`, and `INDRA Guide` in `components/DesignerPanelContent.tsx` (plus backdrop click close). |
+| `[serious] color-contrast` in Designer Mode Monaco editor (`.mtk7` comment `#608b4e` on `#1e1e1e`, `4.2:1`) | 8 views | **0** | Defined WCAG AA `bngl-designer-dark` theme (`comment: #86C166`, `8.3:1`) via `beforeMount` in `components/DesignerPanelContent.tsx` (and updated `bngl-dark` comment token in `src/utils/monacoBnglSetup.ts`). |
+| `[serious] color-contrast` in Designer INDRA `Generated BNGL` line count (`.text-slate-400` on `#ffffff`, `2.63:1`) | 1+ views | **0** | Raised line-count and heading contrast to `text-slate-600 dark:text-slate-300` in `components/DesignerPanelContent.tsx`. |
+| Console/page errors / horizontal overflow | 0 / 0 px | **0 / 0 px** | Verified `60/60 CLEAN` and `28/28 KBD_CLEAN` across `1440x900` & `1280x720` in light & dark themes. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 16 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 125`, `types: 144 -> 140`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`111/111` files, `1047/1047` tests, including `23/23` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `1.7s`)
+- `npm run build:quick && npm run build:verify`: PASS (`index-c2BtRS04.js` `413.19 kB` / `127.07 kB` gzip; 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-21` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
