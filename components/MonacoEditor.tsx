@@ -183,155 +183,25 @@ useEffect(() => {
   let editor: any = null;
   let contentListener: any = null;
 
+  let bnglSetupPromise: Promise<typeof import('../src/utils/monacoBnglSetup')> | null = null;
+  const ensureBnglSetup = () => {
+    if (!bnglSetupPromise) {
+      bnglSetupPromise = import('../src/utils/monacoBnglSetup');
+    }
+    return bnglSetupPromise;
+  };
+
+  if (typeof window !== 'undefined' && !window.monaco) {
+    void ensureBnglSetup();
+  }
+
   loadMonaco()
     .then(monaco => {
       if (isCancelled || !editorRef.current) return;
       monacoRef.current = monaco;
 
-      // Register BNGL language once
-      if (!monaco.languages.getLanguages().some(({ id }: { id: string }) => id === 'bngl')) {
-        monaco.languages.register({ id: 'bngl' });
-
-        // Enhanced Monarch tokenizer based on BNG VSCode extension TextMate grammar
-        monaco.languages.setMonarchTokensProvider('bngl', {
-          // Block begin/end keywords
-          blockKeywords: ['begin', 'end'],
-
-          // Block type names
-          blockNames: [
-            'model', 'parameters', 'compartments', 'molecule types', 'molecule', 'types',
-            'seed species', 'species', 'observables', 'functions', 'reaction rules',
-            'reactions', 'groups', 'population maps', 'energy patterns', 'actions'
-          ],
-
-          // Action command names (from TextMate grammar)
-          actions: [
-            'generate_network', 'generate_hybrid_model', 'simulate', 'simulate_ode',
-            'simulate_ssa', 'simulate_pla', 'simulate_nf', 'parameter_scan', 'bifurcate',
-            'readFile', 'writeFile', 'writeModel', 'writeNetwork', 'writeXML', 'writeSBML',
-            'writeMfile', 'writeMexfile', 'writeMDL', 'visualize', 'setConcentration',
-            'addConcentration', 'saveConcentrations', 'resetConcentrations', 'setParameter',
-            'saveParameters', 'resetParameters', 'quit', 'setModelName', 'substanceUnits',
-            'version', 'setOption'
-          ],
-
-          // Observable types
-          observableTypes: ['Molecules', 'Species'],
-
-          // Rule modifiers
-          ruleModifiers: ['DeleteMolecules', 'MoveConnected', 'TotalRate',
-            'exclude_reactants', 'include_reactants', 'exclude_products', 'include_products'],
-
-          // Operators
-          operators: ['->', '<->', '=>', '<=>', '!', '.', '+', ',', '~', '@', '%', '$'],
-
-          tokenizer: {
-            root: [
-              // Comments
-              [/#.*$/, 'comment'],
-
-              // Block begin/end with type
-              [/(begin|end)(\s+)(model|parameters|compartments|molecule\s+types|seed\s+species|species|observables|functions|reaction\s+rules|reactions|groups|population\s+maps|energy\s+patterns|actions)/,
-                ['keyword.control', 'white', 'keyword.type']],
-
-              // Simple begin/end
-              [/\b(begin|end)\b/, 'keyword.control'],
-
-              // Actions with parentheses
-              [/(generate_network|generate_hybrid_model|simulate|simulate_ode|simulate_ssa|simulate_pla|simulate_nf|parameter_scan|bifurcate|readFile|writeFile|writeModel|writeNetwork|writeXML|writeSBML|writeMfile|writeMexfile|writeMDL|visualize|setConcentration|addConcentration|saveConcentrations|resetConcentrations|setParameter|saveParameters|resetParameters|quit|setModelName|substanceUnits|version|setOption)(\s*)(\()/,
-                ['keyword.action', 'white', 'delimiter.parenthesis']],
-
-              // Observable type keywords
-              [/\b(Molecules|Species)\b/, 'keyword.observable'],
-
-              // Rule modifiers
-              [/\b(DeleteMolecules|MoveConnected|TotalRate|exclude_reactants|include_reactants|exclude_products|include_products)\b/, 'keyword.modifier'],
-
-              // Molecule names (capitalized identifier followed by parentheses)
-              [/[A-Z][A-Za-z0-9_]*(?=\()/, 'type.molecule'],
-
-              // Component/state within parentheses
-              [/[a-z][A-Za-z0-9_]*(?=[~!,)])/, 'variable.component'],
-
-              // State values after tilde
-              [/~([A-Za-z0-9_]+)/, 'string.state'],
-
-              // Bond index after exclamation
-              [/!([0-9]+|\?|\+)/, 'constant.bond'],
-
-              // Compartment annotation
-              [/@([A-Za-z][A-Za-z0-9_]*)/, 'variable.compartment'],
-
-              // Rule arrows
-              [/<->|->/, 'operator.arrow'],
-
-              // Action argument assignment
-              [/=>/, 'operator.assign'],
-
-              // Numbers (scientific notation supported)
-              [/\d+(\.\d+)?([eE][+-]?\d+)?/, 'number'],
-
-              // Quoted strings
-              [/"[^"]*"/, 'string'],
-
-              // Parameter/variable names (identifier = value pattern)
-              [/([A-Za-z_][A-Za-z0-9_]*)(\s*)(=)/, ['variable.parameter', 'white', 'operator']],
-
-              // Generic identifiers
-              [/[A-Za-z_][A-Za-z0-9_]*/, 'identifier'],
-
-              // Delimiters
-              [/[(){}[\],.]/, 'delimiter'],
-
-              // Whitespace
-              [/\s+/, 'white'],
-            ],
-          },
-        });
-
-        // Define custom theme colors for BNGL
-        monaco.editor.defineTheme('bngl-light', {
-          base: 'vs',
-          inherit: true,
-          rules: [
-            { token: 'keyword.control', foreground: '0000FF', fontStyle: 'bold' },
-            { token: 'keyword.type', foreground: '008080', fontStyle: 'bold' },
-            { token: 'keyword.action', foreground: '800080' },
-            { token: 'keyword.observable', foreground: '008080' },
-            { token: 'keyword.modifier', foreground: 'FF8C00' },
-            { token: 'type.molecule', foreground: '2E8B57', fontStyle: 'bold' },
-            { token: 'variable.component', foreground: '4169E1' },
-            { token: 'string.state', foreground: 'DAA520' },
-            { token: 'constant.bond', foreground: 'DC143C' },
-            { token: 'variable.compartment', foreground: '9370DB' },
-            { token: 'operator.arrow', foreground: 'FF4500', fontStyle: 'bold' },
-            { token: 'variable.parameter', foreground: '2F4F4F' },
-          ],
-          colors: {},
-        });
-
-        monaco.editor.defineTheme('bngl-dark', {
-          base: 'vs-dark',
-          inherit: true,
-          rules: [
-            { token: 'keyword.control', foreground: '3B82F6', fontStyle: 'bold' }, // Blue
-            { token: 'keyword.type', foreground: '14B8A6', fontStyle: 'bold' }, // Teal
-            { token: 'keyword.action', foreground: 'A855F7' }, // Purple
-            { token: 'keyword.observable', foreground: '14B8A6' }, // Teal
-            { token: 'keyword.modifier', foreground: 'F97316' }, // Orange
-            { token: 'type.molecule', foreground: '10B981', fontStyle: 'bold' }, // Green
-            { token: 'variable.component', foreground: '60A5FA' }, // Light Blue
-            { token: 'string.state', foreground: 'EAB308' }, // Yellow
-            { token: 'constant.bond', foreground: 'EF4444' }, // Red
-            { token: 'variable.compartment', foreground: 'C084FC' }, // Light Purple
-            { token: 'operator.arrow', foreground: 'EF4444', fontStyle: 'bold' }, // Red
-            { token: 'variable.parameter', foreground: 'CBD5E1' }, // Light Slate
-          ],
-          colors: {
-            'editor.background': '#0f172a', // Deep slate to match the dark app backdrop seamlessly
-          },
-        });
-      }
+      const isDarkInitially = document.documentElement.classList.contains('dark');
+      const hasBnglLanguage = monaco.languages.getLanguages().some(({ id }: { id: string }) => id === 'bngl');
 
       const canUseMultiModel = Boolean(
         modelUriRef.current &&
@@ -358,7 +228,9 @@ useEffect(() => {
         ...(initialModel
           ? { model: initialModel }
           : { value: valueRef.current, language: languageRef.current }),
-        theme: document.documentElement.classList.contains('dark') ? 'bngl-dark' : 'bngl-light',
+        theme: hasBnglLanguage
+          ? (isDarkInitially ? 'bngl-dark' : 'bngl-light')
+          : (isDarkInitially ? 'vs-dark' : 'vs'),
         readOnly: Boolean(readOnlyRef.current),
         automaticLayout: true,
         minimap: { enabled: false },
@@ -375,97 +247,61 @@ useEffect(() => {
         });
       }
 
-      // Configure BNGL comment style so toggle-comment uses '#'
-      monaco.languages.setLanguageConfiguration('bngl', {
-        comments: {
-          lineComment: '#',
-        },
-      });
-
       // Keyboard shortcut: Ctrl+Shift+/ or Shift+Enter → Toggle line comment
-      editor.addAction({
-        id: 'bngl-toggle-line-comment',
-        label: 'Toggle Line Comment',
-        keybindings: [
-          monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Slash,
-          monaco.KeyMod.Shift | monaco.KeyCode.Enter,
-        ],
-        run: (ed: any) => {
-          ed.trigger('keyboard', 'editor.action.commentLine', null);
-        },
-      });
-
-      // Keyboard shortcut: Ctrl+Enter → Run simulation
-      editor.addAction({
-        id: 'bngl-run-simulation',
-        label: 'Run Simulation',
-        keybindings: [
-          monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
-        ],
-        run: () => {
-          if (onRunRef.current) onRunRef.current();
-        },
-      });
-
-      // Keyboard shortcut: Ctrl/Cmd+S → Immediate save flush
-      editor.addAction({
-        id: 'bngl-save-file',
-        label: 'Save File',
-        keybindings: [
-          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
-        ],
-        run: () => {
-          if (onSaveRef.current) onSaveRef.current();
-        },
-      });
-
-      // Register a completion provider for BNGL language (snippets & basic templates)
-      if (!monaco.languages.registerCompletionItemProvider.__bngl_registered) {
-        monaco.languages.registerCompletionItemProvider('bngl', {
-          provideCompletionItems: (model, position) => {
-            const suggestions = [
-              {
-                label: 'begin model',
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                insertText: ['begin model', '  begin parameters', '    k1 1.0', '  end parameters', '', '  begin molecule types', '    A(b)', '  end molecule types', '', '  begin reaction rules', '    A() -> A() k1', '  end reaction rules', 'end model'].join('\n'),
-                documentation: 'Scaffold a minimal BNGL model with parameters and rules',
-              },
-              {
-                label: 'parameter',
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                insertText: 'k${1:rate} ${2:1.0}',
-                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-                documentation: 'Insert a parameter definition',
-              },
-              {
-                label: 'molecule type',
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                insertText: 'X(${1:site})',
-                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-                documentation: 'Create a molecule type',
-              },
-              {
-                label: 'reaction rule',
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                insertText: '${1:Reactants} -> ${2:Products} ${3:k1}',
-                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-                documentation: 'Insert a rule template',
-              },
-              {
-                label: 'simulate',
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                insertText: 'simulate_ode({ method => "ode", t_end => ${1:100}, n_steps => ${2:100} })',
-                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-                documentation: 'Add a simulate snippet (ODE/SSA)',
-              },
-            ];
-            return { suggestions } as any;
+      if (typeof editor.addAction === 'function') {
+        editor.addAction({
+          id: 'bngl-toggle-line-comment',
+          label: 'Toggle Line Comment',
+          keybindings: [
+            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Slash,
+            monaco.KeyMod.Shift | monaco.KeyCode.Enter,
+          ],
+          run: (ed: any) => {
+            ed.trigger('keyboard', 'editor.action.commentLine', null);
           },
         });
-        // mark to avoid double registration
-        monaco.languages.registerCompletionItemProvider.__bngl_registered = true;
+
+        // Keyboard shortcut: Ctrl+Enter → Run simulation
+        editor.addAction({
+          id: 'bngl-run-simulation',
+          label: 'Run Simulation',
+          keybindings: [
+            monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
+          ],
+          run: () => {
+            if (onRunRef.current) onRunRef.current();
+          },
+        });
+
+        // Keyboard shortcut: Ctrl/Cmd+S → Immediate save flush
+        editor.addAction({
+          id: 'bngl-save-file',
+          label: 'Save File',
+          keybindings: [
+            monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+          ],
+          run: () => {
+            if (onSaveRef.current) onSaveRef.current();
+          },
+        });
       }
+
       editorInstanceRef.current = editor;
+
+      void ensureBnglSetup()
+        .then(({ registerBnglMonacoSupport }) => {
+          if (isCancelled) return;
+          registerBnglMonacoSupport(monaco);
+          const model = editor.getModel?.();
+          if (model && typeof monaco.editor.setModelLanguage === 'function') {
+            monaco.editor.setModelLanguage(model, languageRef.current);
+          }
+          const isDarkNow = document.documentElement.classList.contains('dark');
+          monaco.editor.setTheme(isDarkNow ? 'bngl-dark' : 'bngl-light');
+        })
+        .catch(() => {
+          // Non-fatal: fallback to default Monaco theme/language
+        });
 
       contentListener = editor.onDidChangeModelContent(() => {
         if (isSwitchingModelRef.current) return;
