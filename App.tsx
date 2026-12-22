@@ -20,6 +20,7 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SolveCoordinator } from './src/lib/solveCoordinator';
 import { useWorkspace } from './src/hooks/useWorkspace';
 import { isBnglFile } from './services/workspace/types';
+import { formatSimulationErrorMessage } from './services/simulationErrorFormatter';
 
 const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
 const SimulationModal = lazy(() => import('./components/SimulationModal'));
@@ -488,7 +489,7 @@ function App() {
         setCompletedModelSource(null);
       }
       const message = error instanceof Error ? error.message : 'An unknown error occurred.';
-      setStatus({ type: 'error', message: `Simulation failed: ${message}` });
+      setStatus({ type: 'error', message: formatSimulationErrorMessage(message) });
     } finally {
       if (simulateAbortRef.current === controller) {
         simulateAbortRef.current = null;
