@@ -54,3 +54,15 @@ it('switches the displayed and exported scan curve with the observable selector'
   const rows = descriptor.mock.calls.at(-1)?.[0].currentTable?.rows;
   expect(rows?.map(row => row.observable)).toEqual(Array(5).fill('Bound'));
 });
+
+it('keeps scan settings tied to the completed run when the form changes', async () => {
+  const descriptor = await runScan();
+  const settings = descriptor.mock.calls.at(-1)?.[0].settings;
+  expect(settings).toMatchObject({ parameter1: 'A()', method: 'ode', tEnd: '12', scanType: '1d' });
+  fireEvent.change(screen.getByLabelText('Parameter or species amount'), { target: { value: 'kr' } });
+  fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'ssa' } });
+  fireEvent.change(screen.getByLabelText('t_end'), { target: { value: '72' } });
+  fireEvent.click(screen.getByLabelText('2D Scan'));
+  expect(descriptor.mock.calls.at(-1)?.[0].settings).toEqual(settings);
+  expect(screen.getByText(/previous scan/i)).toBeTruthy();
+});
