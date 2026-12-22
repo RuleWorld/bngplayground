@@ -1,10 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
+import dagre from 'cytoscape-dagre';
 import type { AtomRuleGraph } from '../types/visualization';
 import { exportArGraphToGraphML } from '../services/visualization/arGraphExporter';
-import { ensureCytoscapeLayout } from '../services/visualization/cytoscapeLayouts';
+import { ensureCytoscapeLayout, markCytoscapeLayoutRegistered } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
+
+// Register default hierarchical layout (dagre) synchronously; fcose loads lazily on demand.
+cytoscape.use(dagre);
+markCytoscapeLayoutRegistered('dagre');
 
 type LayoutType = 'hierarchical' | 'cose' | 'fcose' | 'grid' | 'concentric' | 'breadthfirst';
 
@@ -253,41 +258,30 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
 
     let cancelled = false;
     cy.ready(() => {
-      void ensureCytoscapeLayout(LAYOUT_CONFIGS.hierarchical.name)
-        .then(() => {
-          if (cancelled || cy.destroyed()) return;
-          // Execute true layout algorithm once Cytoscape is natively attached.
-          const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.hierarchical, animate: false });
-          initialLayout.on('layoutstop', () => {
-            if (cancelled || cy.destroyed()) return;
-            // Guarantee fit across React rendering paints and container resizing
-            const forceViewport = () => {
-              cyRef.current?.resize();
-              cyRef.current?.fit(undefined, 30);
-            };
+      // Execute default hierarchical (dagre) layout synchronously once Cytoscape is attached.
+      const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.hierarchical, animate: false });
+      initialLayout.on('layoutstop', () => {
+        if (cancelled || cy.destroyed?.()) return;
+        // Guarantee fit across React rendering paints and container resizing
+        const forceViewport = () => {
+          cyRef.current?.resize();
+          cyRef.current?.fit(undefined, 30);
+        };
 
-            requestAnimationFrame(() => {
-              forceViewport();
-              setTimeout(forceViewport, 50);
-              setTimeout(forceViewport, 150);
-              setTimeout(forceViewport, 300);
-              // Wait for 300ms layout-settling tick to fade canvas in, hiding layout pop
-              setTimeout(() => {
-                if (cancelled) return;
-                setLayoutDone(true);
-                setIsLayoutRunning(false);
-              }, 50);
-            });
-          });
-          initialLayout.run();
-        })
-        .catch((err) => {
-          console.error('Initial AR graph layout failed', err);
-          if (!cancelled) {
+        requestAnimationFrame(() => {
+          forceViewport();
+          setTimeout(forceViewport, 50);
+          setTimeout(forceViewport, 150);
+          setTimeout(forceViewport, 300);
+          // Wait for 300ms layout-settling tick to fade canvas in, hiding layout pop
+          setTimeout(() => {
+            if (cancelled) return;
             setLayoutDone(true);
             setIsLayoutRunning(false);
-          }
+          }, 50);
         });
+      });
+      initialLayout.run();
     });
 
     cy.on('tap', 'node[type = "rule"]', (e) => onSelectRuleRef.current?.(e.target.id()));
@@ -347,7 +341,7 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
     try {
       const config = LAYOUT_CONFIGS[type];
       await ensureCytoscapeLayout(config.name);
-      if (cyRef.current !== cy || cy.destroyed()) return;
+      if (cyRef.current !== cy || cy.destroyed?.()) return;
       const l = cy.layout(config);
       l.run();
       l.on('layoutstop', () => {

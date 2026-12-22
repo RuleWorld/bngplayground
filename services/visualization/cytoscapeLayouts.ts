@@ -5,10 +5,14 @@ type DynamicCytoscapeLayout = 'dagre' | 'fcose';
 const registeredLayouts = new Set<DynamicCytoscapeLayout>();
 const pendingRegistrations = new Map<DynamicCytoscapeLayout, Promise<void>>();
 
+export function markCytoscapeLayoutRegistered(layoutName: DynamicCytoscapeLayout): void {
+  registeredLayouts.add(layoutName);
+}
+
 /**
  * Lazily loads and registers optional Cytoscape layout extensions on first use
  * so graph viewers that default to built-in or alternative layouts do not pull
- * unused layout bundles (~215 kB raw combined) into their initial chunk.
+ * unused layout bundles (~170 kB raw combined) into their initial chunk.
  */
 export function ensureCytoscapeLayout(layoutName: string): Promise<void> {
   if (layoutName !== 'dagre' && layoutName !== 'fcose') {
