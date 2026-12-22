@@ -2,6 +2,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ComparisonPanel } from '../../components/ComparisonPanel';
 import { ParameterScanTab } from '../../components/tabs/ParameterScanTab';
 import * as resultsExport from '../../services/resultsExport';
 import type { BNGLModel } from '../../types';
@@ -15,6 +16,7 @@ vi.mock('../../services/bnglService', () => ({
   bnglService: {
     prepareModel: async () => 42,
     simulateCached: async () => trajectory,
+    simulateWithSourceOverrides: async () => trajectory,
     releaseModel: async () => undefined,
   },
 }));
@@ -65,4 +67,24 @@ it('keeps scan settings tied to the completed run when the form changes', async 
   fireEvent.click(screen.getByLabelText('2D Scan'));
   expect(descriptor.mock.calls.at(-1)?.[0].settings).toEqual(settings);
   expect(screen.getByText(/previous scan/i)).toBeTruthy();
+});
+
+it.each(['scan', 'comparison'])('never exports hidden %s series as the current view', async (view) => {
+  const descriptor = vi.spyOn(resultsExport, 'createStructuredAnalysisResultsExportDescriptor');
+  if (view === 'scan') {
+    await runScan();
+  } else {
+    render(<ComparisonPanel model={model} baseResults={trajectory} bnglText="source" />);
+    fireEvent.change(screen.getByLabelText('Parameter to modify'), { target: { value: 'kf' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    await screen.findByLabelText('Hide series Free (base)');
+  }
+  const latest = () => descriptor.mock.results.at(-1)?.value as resultsExport.ResultsExportDescriptor;
+  const full = latest().fullResult!.artifacts.map(item => item.id);
+  expect(full).toContain('analysis-table');
+  for (const toggle of screen.getAllByLabelText(/^Hide series/)) fireEvent.click(toggle);
+  expect(latest().currentView!.artifacts).toHaveLength(0);
+  expect(latest().fullResult!.artifacts.map(item => item.id)).toEqual(full);
+  fireEvent.click(screen.getAllByLabelText(/^Show series/)[0]);
+  expect(latest().currentView!.artifacts).toHaveLength(1);
 });

@@ -628,7 +628,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
     const currentRows = oneDResult
       ? oneDResult.values.flatMap((entry) => Object.entries(entry.observables)
-        .filter(([observable]) => visibleObservables.size === 0 || visibleObservables.has(observable))
+        .filter(([observable]) => visibleObservables.has(observable))
         .map(([observable, value]) => ({
           parameter_name: oneDResult.parameterName,
           parameter_value: entry.parameterValue,
@@ -666,13 +666,13 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         rows: fullRows,
         headers: fullHeaders,
       },
-      currentTable: {
+      currentTable: currentRows.length > 0 ? {
         path: 'data/current-view.csv',
         label: 'Current scan view',
         description: 'The currently selected observable or visible-observable subset.',
         rows: currentRows,
         headers: fullHeaders,
-      },
+      } : undefined,
     });
   }, [completedScan, oneDResult, twoDResult, selectedObservable, visibleObservables]);
 
@@ -957,6 +957,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                 data-testid="bng3-scan-provenance-badge"
               >
                 BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
+            {visibleObservables.size === 0 && (
+              <span role="status" className="text-xs text-slate-600 dark:text-slate-300">
+                Show a series to export the current view, or choose Full result.
               </span>
             )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}
