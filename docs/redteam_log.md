@@ -124,3 +124,34 @@ Branch `fix/daily-redteam-2026-12-21` targets `main` at `341cc5db`. No preceding
 - Type-check, fast suite (1,048 tests), full safe suite (899 tests), quick build, dist verification, Chromium WASM smoke and tool initialization (ODE, SSA, NF) passed.
 - Changed-file ESLint reported zero errors. Full lint reported 179 errors and 541 warnings on both base and candidate. The raw Knip report lists unused items. The dead-code and suppression ratchets passed.
 - [CI run 50766233153](https://github.com/akutuva21/julesplayground/actions/runs/50766233153) stalled before the summary twice after 111 green file results. [An earlier run](https://github.com/akutuva21/julesplayground/actions/runs/50749970626) showed the same fork-pool stall. Switched the fast suite to isolated threads. A verbose Node 22 run matched all 111 filenames and per-file test counts from both attempts and exited cleanly. The full suite retains its separate configuration.
+
+---
+
+## 2026-12-22
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-22` (base: `fix/daily-redteam-2026-12-21`, previous stacked PR: `#1200`; deduplicated against open PRs `#1197`–`#1204`)
+- **Hunted Lanes**:
+  1. **Lane 2 — BNGL Parser, Serialization & SBML/Export Round-Trip** (`services/parseBNGL.ts`, `src/utils/jupyterExport.ts`, `services/bngl/actionParser.ts`, `services/exportODE.ts`, `services/exportSedML.ts`, `services/bngl/petabImport.ts`)
+  2. **Lane 5 — Visualization & Graph Components** (`services/visualization/speciesGraphUtils.ts`, `services/visualization/contactMapBuilder.ts`, `services/visualization/regulatoryInsights.ts`, `services/visualization/buildRuleOverlays.ts`, `services/visualization/computeInfluence.ts`, `services/visualization/arGraphExporter.ts`)
+- **Verified Fixes (4)**:
+  1. **Compartment prefix hijacking and null-synthesis misparsing in `parseBNGL`** (`services/parseBNGL.ts`; regression test: `tests/parser/ruleLabelCompartment.spec.ts`):
+     - `labelMatch` matched `^([^:]+):\s*(.*)$`, causing unlabeled compartment-prefixed rules like `@EC:L(r) + @PM:R(l) -> ...` to lose `@EC:` as `ruleName: "@EC"` and rules with a product-side compartment prefix like `0 -> @EC:L(r) 1` or `L(r) -> @EC:L(r) 0.5` to be dropped entirely (`no arrow found`). Leading null synthesis `0 -> A() 1` was also stripped as `ruleName: "0"`.
+     - Aligned colon-label and numeric-index matching with `BNG2.pl`'s `RxnRule.pm` so compartment prefixes (`@COMP:`) and null-species tokens (`0 ->`, `0 +`) are preserved while valid rule labels and numeric rule indices remain supported.
+  2. **Unescaped Python string literals and trailing quotes in Jupyter notebook export** (`src/utils/jupyterExport.ts`; regression test: `tests/jupyterExport.spec.ts`):
+     - `escapeTripleQuoted` did not escape a trailing `"`, producing `""""` (`SyntaxError`) when exported BNGL ended with a double quote; `modelName` was interpolated raw into `model_name = "..."` and `plt.title(f'Session Results: ...')`, causing Python `SyntaxError`/`NameError` when names contained quotes, braces, backslashes, or newlines.
+     - Escaped trailing quotes in triple-quoted strings and added Python double-quoted and single-quoted f-string escaping while preserving byte-identical output for standard alphanumeric model names.
+  3. **Multi-pattern observable / null-token crashes in `parseSpeciesGraphs` and dropped `ruleIds` on reversed bond order in `buildContactMap`** (`services/visualization/speciesGraphUtils.ts`, `services/visualization/contactMapBuilder.ts`; regression test: `tests/visualization/contactMapAndInsights.spec.ts`):
+     - `parseSpeciesGraphs` split only on top-level commas and did not filter null-species `'0'` tokens, crashing `buildRegulatoryInsights` on multi-pattern observables (e.g., `A(y~p) B(y~p)`) and crashing both `buildRegulatoryInsights` and `buildContactMap` on synthesis/degradation rules containing `'0'`.
+     - `buildContactMap` keyed `edgeMap` directionally (`A_b->>B_a` vs `B_a->>A_b`), causing the deduplication pass to silently drop the second rule's `ruleIds` and `ruleLabels` whenever two rules wrote the same bond in opposite molecule order.
+     - Updated `parseSpeciesGraphs` to split on top-level commas or whitespace and skip `'0'`, and canonicalized undirected bond keys in `buildContactMap` (using unambiguous `::` internal IDs and sanitized molecule names for component state keys).
+  4. **Missing state-change inhibition and inverted activation sign in `computeInfluenceGraph`** (`services/visualization/ruleOverlay.ts`, `services/visualization/buildRuleOverlays.ts`, `services/visualization/computeInfluence.ts`; regression test: `tests/visualization/computeInfluence.test.ts`):
+     - `RuleOverlay.center` discarded `fromState -> toState` directionality from `detectStateChanges`, and `computeInfluenceGraph` unconditionally emitted `activation` (with zero inhibition) whenever a rule modified a site tested by another rule—falsely reporting activation when a source rule destroyed a target's required state (e.g., `A(y~u) -> A(y~p)` inhibiting `A(y~u) + B(a) -> ...`).
+     - Preserved directed `stateTransitions` on `RuleOverlay.center` (reversed in `reverseCenter`) and classified produced states matching `context.testedStates` as definite activation (`1`) and consumed states matching `context.testedStates` as definite inhibition (`1`).
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+  - `npm run test:fast`: PASS (113/113 files, 1,055/1,055 tests)
+  - `npm run test:full:safe`: PASS (86/86 files, 905/905 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS (80 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
+  - Python `ast.parse` verification on generated `.ipynb` with quotes/braces/backslashes/newlines: PASS (10/10 code cells)
