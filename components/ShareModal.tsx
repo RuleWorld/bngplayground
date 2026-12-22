@@ -1,6 +1,7 @@
-import React, { useState, useCallback, useId, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useId, useMemo, useRef } from 'react';
 import { Button } from './ui/Button';
 import { generateShareUrl } from '../src/utils/shareUrl';
+import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
 interface ShareModalProps {
     code: string;
@@ -30,16 +31,14 @@ const ShareModal: React.FC<ShareModalProps> = ({
     const nameInputId = useId();
     const shareUrlId = useId();
     const embedCodeId = useId();
+    const dialogRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                onClose();
-            }
-        };
-        document.addEventListener('keydown', onKeyDown);
-        return () => document.removeEventListener('keydown', onKeyDown);
-    }, [onClose]);
+    useModalFocusTrap({
+        isOpen: true,
+        containerRef: dialogRef,
+        onClose,
+        preferInputFocus: true,
+    });
 
     const shareUrl = useMemo(() => {
         return generateShareUrl(code, {
@@ -63,9 +62,11 @@ const ShareModal: React.FC<ShareModalProps> = ({
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
+                tabIndex={-1}
                 className="bg-white dark:bg-slate-900 dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6"
                 onClick={(e) => e.stopPropagation()}
             >

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { render, fireEvent, screen, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { HelpSection } from '../../components/HelpSection';
+import { Modal } from '../../components/ui/Modal';
 import { SimulationControls } from '../../components/SimulationControls';
 import { Button } from '../../components/ui/Button';
 import { ContactMapTab } from '../../components/tabs/ContactMapTab';
@@ -33,7 +34,9 @@ vi.mock('../../components/ContactMapViewer', () => ({
 }));
 
 vi.mock('@monaco-editor/react', () => ({
-  default: () => <div data-testid="monaco-editor-stub" />,
+  default: ({ theme }: { theme?: string }) => (
+    <div data-testid="monaco-editor-stub" data-theme={theme ?? ''} />
+  ),
 }));
 
 const sampleModel: BNGLModel = {
@@ -352,5 +355,129 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     const minLabel = within(pkpd.container).getByText('Min:');
     expect(minLabel.className).toContain('text-slate-600');
     expect(minLabel.className).toContain('dark:text-slate-300');
+  });
+
+  it('captures trigger focus before moving focus into Modal, traps Tab, and restores trigger focus on Escape', () => {
+    const Harness: React.FC = () => {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open Test Modal
+          </button>
+          <Modal isOpen={open} onClose={() => setOpen(false)} title="Test Dialog">
+            <button type="button">Action One</button>
+            <button type="button">Action Two</button>
+          </Modal>
+        </div>
+      );
+    };
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Open Test Modal' });
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Tabbing from last focusable wraps back to first focusable inside dialog
+    const actionTwo = within(dialog).getByRole('button', { name: 'Action Two' });
+    const closeBtn = within(dialog).getByRole('button', { name: 'Close modal' });
+    actionTwo.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Pressing Escape closes modal and restores focus to trigger
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('moves focus into ShareModal, traps Tab, and restores trigger focus on Escape', async () => {
+    const { container } = render(<ShareButton code="begin model\nend model" modelName="Demo" />);
+    const trigger = within(container).getByRole('button', { name: /Share/i });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const textarea = within(dialog).getByLabelText('Embed Code');
+    const closeBtn = within(dialog).getByRole('button', { name: 'Close share modal' });
+    textarea.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('moves focus into CheatsheetModal, traps Tab, and restores trigger focus on Escape', () => {
+    const Harness: React.FC = () => {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open Cheatsheet
+          </button>
+          <CheatsheetModal isOpen={open} onClose={() => setOpen(false)} />
+        </div>
+      );
+    };
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Open Cheatsheet' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const doneBtn = within(dialog).getByRole('button', { name: 'Close' });
+    const closeBtn = within(dialog).getByRole('button', { name: 'Close cheatsheet' });
+    doneBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('uses AA contrast theme/labels in DesignerPanel and traps focus in INDRA Guide modal', async () => {
+    const { container } = render(
+      <DesignerPanel
+        text="Define A"
+        onTextChange={vi.fn()}
+        onCodeChange={vi.fn()}
+        onParse={vi.fn().mockResolvedValue(null)}
+        onSimulate={vi.fn()}
+      />,
+    );
+
+    const monacoStub = await within(container).findByTestId('monaco-editor-stub');
+    expect(monacoStub.getAttribute('data-theme')).toBe('bngl-designer-dark');
+
+    // Switch to INDRA NLP tab and verify Generated BNGL line count contrast + INDRA Guide focus trap
+    const indraTab = within(container).getByRole('tab', { name: 'INDRA NLP' });
+    fireEvent.click(indraTab);
+
+    const lineCount = within(container).getByText('No code generated');
+    expect(lineCount.className).toContain('text-slate-600');
+    expect(lineCount.className).not.toContain('text-slate-400');
+
+    const guideTrigger = within(container).getByRole('button', { name: 'INDRA Guide' });
+    guideTrigger.focus();
+    fireEvent.click(guideTrigger);
+
+    const guideDialog = screen.getByRole('dialog', { name: 'INDRA Guide' });
+    expect(guideDialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'INDRA Guide' })).toBeNull();
+    expect(document.activeElement).toBe(guideTrigger);
   });
 });

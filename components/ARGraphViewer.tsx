@@ -260,7 +260,7 @@ export const ARGraphViewer: React.FC<ARGraphViewerProps> = ({
           const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.hierarchical, animate: false });
           initialLayout.on('layoutstop', () => {
             if (cancelled || cy.destroyed()) return;
-            // Guarantee fit across React rendering paints and container resizing 
+            // Guarantee fit across React rendering paints and container resizing
             const forceViewport = () => {
               cyRef.current?.resize();
               cyRef.current?.fit(undefined, 30);
