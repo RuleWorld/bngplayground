@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -48,20 +48,24 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
   const [selectedObs, setSelectedObs] = useState<string>('');
 
   // Parameter selection
-  const [paramBounds, setParamBounds] = useState<Record<string, { min: number; max: number; active: boolean }>>({});
+  const [paramBounds, setParamBounds] = useState<Record<string, { min: string; max: string; active: boolean }>>({});
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
 
   // Reset parameter bounds and focus observable whenever the model changes
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
   if (model !== prevModel) {
     setPrevModel(model);
+    setIsAnalyzing(false);
     setResults(null);
     setError(null);
     setCompletedModelSource(null);
+    setProgress({ current: 0, total: 0 });
     if (!model) {
       setParamBounds({});
       setSelectedObs('');
     } else {
-      const initial: typeof paramBounds = {};
+      const initial: Record<string, { min: string; max: string; active: boolean }> = {};
       Object.entries(model.parameters).forEach(([name, value]) => {
         const safeMin = !Number.isFinite(value) || value === 0
           ? 0
@@ -70,8 +74,8 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
           ? 1
           : Number((value > 0 ? value * 10 : value * 0.1).toPrecision(6));
         initial[name] = {
-          min: safeMin,
-          max: safeMax,
+          min: String(safeMin),
+          max: String(safeMax),
           active: true
         };
       });
@@ -80,14 +84,52 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
     }
   }
 
+  // Abort any in-flight Sobol analysis when switching models or leaving the tab
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model]);
+
   const activeParams = useMemo(() => {
     return Object.entries(paramBounds)
-      .filter(([_, b]) => b.active)
-      .map(([name, b]) => ({ name, min: b.min, max: b.max }));
+      .filter(([, b]) => b.active)
+      .map(([name, b]) => ({
+        name,
+        min: b.min.trim() === '' ? Number.NaN : Number(b.min),
+        max: b.max.trim() === '' ? Number.NaN : Number(b.max),
+      }));
   }, [paramBounds]);
 
+  const boundsValidationError = useMemo(() => {
+    for (const { name, min, max } of activeParams) {
+      if (!Number.isFinite(min) || !Number.isFinite(max)) {
+        return `Enter finite min and max bounds for ${name}.`;
+      }
+      if (min >= max) {
+        return `Min bound must be less than max bound for ${name}.`;
+      }
+    }
+    return null;
+  }, [activeParams]);
+
+  const handleCancel = useCallback(() => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsAnalyzing(false);
+    setProgress({ current: 0, total: 0 });
+  }, []);
+
   const handleRun = async () => {
-    if (!model || activeParams.length === 0) return;
+    if (!model || activeParams.length === 0 || boundsValidationError) return;
+
+    abortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+    const runId = ++runGenerationRef.current;
 
     setIsAnalyzing(true);
     setError(null);
@@ -96,7 +138,6 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
     setProgress({ current: 0, total: 0 });
 
     try {
-      const abortController = new AbortController();
       const source = bnglText || getRegisteredModelSource(model);
       if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
         throw new Error('Sobol sensitivity requires the loaded BNGL source and BNG3 WASM worker.');
@@ -125,6 +166,10 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
         },
       }, { signal: abortController.signal });
 
+      if (abortController.signal.aborted || runGenerationRef.current !== runId) {
+        return;
+      }
+
       if (!Number.isFinite(sobol.outputVariance) || sobol.outputVariance <= 1e-30) {
         throw new Error('Variance is zero or below the BNG3 threshold. Sobol indices are undefined.');
       }
@@ -140,12 +185,21 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
         settings: { baseSamples: nSamples, endTime, parameterBounds: activeParams },
       });
       setCompletedModelSource(bnglText || source);
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        setError(err.message || 'Analysis failed');
+    } catch (err: unknown) {
+      if (abortController.signal.aborted || runGenerationRef.current !== runId) {
+        return;
+      }
+      const errName = err instanceof Error ? err.name : '';
+      if (errName !== 'AbortError') {
+        setError(err instanceof Error ? err.message : 'Analysis failed');
       }
     } finally {
-      setIsAnalyzing(false);
+      if (abortControllerRef.current === abortController) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -235,23 +289,41 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               </select>
             </div>
 
-            <Button 
-              onClick={handleRun} 
-              disabled={isAnalyzing || activeParams.length === 0}
-              className="w-full h-10 font-bold bg-amber-600 hover:bg-amber-700 active:scale-[0.98] transition-all shadow-md mt-2"
-            >
-              {isAnalyzing ? (
-                <div className="flex items-center gap-2">
-                  <LoadingSpinner className="w-4 h-4" />
-                  <span>{progress.total > 0 ? `${progress.current}/${progress.total}` : 'Running...'}</span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 mt-2">
+              <Button
+                onClick={handleRun}
+                disabled={isAnalyzing || activeParams.length === 0 || Boolean(boundsValidationError)}
+                className="flex-1 h-10 font-bold bg-amber-600 hover:bg-amber-700 active:scale-[0.98] transition-all shadow-md"
+              >
+                {isAnalyzing ? (
+                  <div className="flex items-center gap-2">
+                    <LoadingSpinner className="w-4 h-4" />
+                    <span>{progress.total > 0 ? `${progress.current}/${progress.total}` : 'Running...'}</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
                     <span>📊</span>
                     <span>Start Analysis</span>
-                </div>
+                  </div>
+                )}
+              </Button>
+              {isAnalyzing && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={handleCancel}
+                  className="h-10 shrink-0"
+                >
+                  Cancel
+                </Button>
               )}
-            </Button>
+            </div>
+
+            {boundsValidationError && (
+              <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300" role="alert">
+                {boundsValidationError}
+              </div>
+            )}
 
             {isAnalyzing && progress.total > 0 && (
               <div className="mt-4 p-4 bg-amber-50/50 dark:bg-amber-900/10 rounded-lg border border-amber-100 dark:border-amber-800/50" role="progressbar" aria-valuenow={progress.current} aria-valuemin={0} aria-valuemax={progress.total} aria-label="Sobol analysis progress">
@@ -301,14 +373,19 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
           </div>
           <div className="overflow-y-auto flex-1 -mr-2 pr-2 space-y-1">
             {Object.entries(model.parameters).map(([name, value]) => {
-              const b = paramBounds[name] || { min: 0, max: 0, active: false };
+              const b = paramBounds[name] || { min: '0', max: '1', active: false };
+              const minNum = b.min.trim() === '' ? Number.NaN : Number(b.min);
+              const maxNum = b.max.trim() === '' ? Number.NaN : Number(b.max);
+              const hasInvalidBound = b.active && (!Number.isFinite(minNum) || !Number.isFinite(maxNum) || minNum >= maxNum);
               return (
                 <div 
                   key={name} 
                   className={`group flex flex-col gap-2 p-3 rounded-lg border transition-all ${
-                    b.active
-                      ? 'border-amber-200 bg-amber-50/20 dark:bg-amber-950/30 dark:border-amber-800/40'
-                      : 'border-transparent opacity-60 hover:bg-slate-50 dark:bg-slate-900/50'
+                    hasInvalidBound
+                      ? 'border-red-300 bg-red-50/40 dark:border-red-800 dark:bg-red-950/20'
+                      : b.active
+                        ? 'border-amber-200 bg-amber-50/20 dark:bg-amber-950/30 dark:border-amber-800/40'
+                        : 'border-transparent opacity-60 hover:bg-slate-50 dark:bg-slate-900/50'
                   }`}
                 >
                   <label className="flex items-center justify-between cursor-pointer">
@@ -330,8 +407,13 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       <input 
                         type="number" 
                         value={b.min}
-                        onChange={e => setParamBounds(prev => ({...prev, [name]: {...prev[name], min: Number(e.target.value)}}))}
-                        className="w-full text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-1 focus:ring-1 focus:ring-amber-300 outline-none"
+                        onChange={e => setParamBounds(prev => ({...prev, [name]: {...prev[name], min: e.target.value}}))}
+                        aria-invalid={hasInvalidBound || undefined}
+                        className={`w-full text-[10px] bg-white dark:bg-slate-900 border rounded px-1.5 py-1 focus:ring-1 outline-none ${
+                          hasInvalidBound
+                            ? 'border-red-400 dark:border-red-600 focus:ring-red-400'
+                            : 'border-slate-200 dark:border-slate-700 focus:ring-amber-300'
+                        }`}
                         disabled={isAnalyzing}
                         aria-label={`${name} min`}
                       />
@@ -339,8 +421,13 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
                       <input 
                         type="number" 
                         value={b.max}
-                        onChange={e => setParamBounds(prev => ({...prev, [name]: {...prev[name], max: Number(e.target.value)}}))}
-                        className="w-full text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-1 focus:ring-1 focus:ring-amber-300 outline-none"
+                        onChange={e => setParamBounds(prev => ({...prev, [name]: {...prev[name], max: e.target.value}}))}
+                        aria-invalid={hasInvalidBound || undefined}
+                        className={`w-full text-[10px] bg-white dark:bg-slate-900 border rounded px-1.5 py-1 focus:ring-1 outline-none ${
+                          hasInvalidBound
+                            ? 'border-red-400 dark:border-red-600 focus:ring-red-400'
+                            : 'border-slate-200 dark:border-slate-700 focus:ring-amber-300'
+                        }`}
                         disabled={isAnalyzing}
                         aria-label={`${name} max`}
                       />
@@ -464,10 +551,10 @@ export const SobolSensitivityTab: React.FC<SobolSensitivityTabProps> = ({ model,
               label: "Start Analysis",
               onClick: () => handleRun(),
               icon: <span>⚡</span>,
-              disabled: isAnalyzing || activeParams.length === 0,
+              disabled: isAnalyzing || activeParams.length === 0 || Boolean(boundsValidationError),
               title: activeParams.length === 0
                 ? 'Select at least one parameter to run Sobol sensitivity analysis'
-                : undefined,
+                : boundsValidationError ?? undefined,
             }}
           />
         )}

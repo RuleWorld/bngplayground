@@ -67,47 +67,147 @@ const DOSING_PRESETS = [
   { name: 'Weekly × 4', interval: 168, nDoses: 4 },
 ];
 
+export interface PKPDValidation {
+  drugName?: string;
+  dose?: string;
+  infusionDuration?: string;
+  therapeuticWindow?: string;
+}
+
+const VALID_BNGL_IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+export function validatePKPDConfig(input: {
+  drugName: string;
+  dose: string;
+  route: RouteType;
+  infusionDuration: string;
+  therapeuticMin: string;
+  therapeuticMax: string;
+}): PKPDValidation {
+  const errors: PKPDValidation = {};
+
+  const trimmedName = input.drugName.trim();
+  if (!trimmedName || !VALID_BNGL_IDENTIFIER.test(trimmedName)) {
+    errors.drugName = 'Drug Name must start with a letter and use only letters, numbers, and underscores (e.g., Drug).';
+  }
+
+  const trimmedDose = input.dose.trim();
+  const parsedDose = Number(trimmedDose);
+  if (!trimmedDose || !Number.isFinite(parsedDose) || parsedDose <= 0) {
+    errors.dose = 'Enter a positive Dose in mg (greater than 0, e.g., 100).';
+  }
+
+  if (input.route === 'iv_infusion') {
+    const trimmedDuration = input.infusionDuration.trim();
+    const parsedDuration = Number(trimmedDuration);
+    if (!trimmedDuration || !Number.isFinite(parsedDuration) || parsedDuration <= 0) {
+      errors.infusionDuration = 'Enter an Infusion Duration greater than 0 hr (e.g., 1).';
+    }
+  }
+
+  const trimmedMin = input.therapeuticMin.trim();
+  const trimmedMax = input.therapeuticMax.trim();
+  const hasMin = trimmedMin !== '';
+  const hasMax = trimmedMax !== '';
+  const parsedMin = hasMin ? Number(trimmedMin) : null;
+  const parsedMax = hasMax ? Number(trimmedMax) : null;
+  if (hasMin && (!Number.isFinite(parsedMin) || (parsedMin as number) < 0)) {
+    errors.therapeuticWindow = 'Therapeutic window Min must be 0 or greater.';
+  } else if (hasMax && (!Number.isFinite(parsedMax) || (parsedMax as number) <= 0)) {
+    errors.therapeuticWindow = 'Therapeutic window Max must be greater than 0.';
+  } else if (hasMin && hasMax && (parsedMin as number) >= (parsedMax as number)) {
+    errors.therapeuticWindow = 'Therapeutic window Min must be less than Max.';
+  }
+
+  return errors;
+}
+
 export const PKPDTab: React.FC<PKPDTabProps> = ({
   model: _model, results, onSimulate, onCodeChange, isSimulating: _isSimulating, modelSource,
 }) => {
   const [modelType, setModelType] = useState<PKModelType>('one_compartment_iv');
   const [route, setRoute] = useState<RouteType>('iv_bolus');
   const [drugName, setDrugName] = useState('Drug');
-  const [dose, setDose] = useState(100);
+  const [doseInput, setDoseInput] = useState('100');
   const [dosingInterval, setDosingInterval] = useState(0);
-  const [_nDoses, setNDoses] = useState(1);
-  const [infusionDuration, setInfusionDuration] = useState(1);
-  const [dosingEvents, setDosingEvents] = useState<DosingEventUI[]>([{ time: 0, amount: 100 }]);
+  const [nDoses, setNDoses] = useState(1);
+  const [infusionDurationInput, setInfusionDurationInput] = useState('1');
   const [pkMetrics, setPkMetrics] = useState<PKMetricsUI | null>(null);
   const [logScale, setLogScale] = useState(true);
-  const [therapeutic_min, setTherapeuticMin] = useState<number | null>(null);
-  const [therapeutic_max, setTherapeuticMax] = useState<number | null>(null);
+  const [therapeuticMinInput, setTherapeuticMinInput] = useState('');
+  const [therapeuticMaxInput, setTherapeuticMaxInput] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  const validationErrors = useMemo(
+    () => validatePKPDConfig({
+      drugName,
+      dose: doseInput,
+      route,
+      infusionDuration: infusionDurationInput,
+      therapeuticMin: therapeuticMinInput,
+      therapeuticMax: therapeuticMaxInput,
+    }),
+    [drugName, doseInput, route, infusionDurationInput, therapeuticMinInput, therapeuticMaxInput],
+  );
+  const generationErrors = useMemo(
+    () => [
+      validationErrors.drugName,
+      validationErrors.dose,
+      validationErrors.infusionDuration,
+    ].filter((msg): msg is string => Boolean(msg)),
+    [validationErrors],
+  );
+  const hasGenerationError = generationErrors.length > 0;
+
+  const dose = useMemo(() => {
+    const parsed = Number(doseInput.trim());
+    return doseInput.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : Number.NaN;
+  }, [doseInput]);
+
+  const infusionDuration = useMemo(() => {
+    const parsed = Number(infusionDurationInput.trim());
+    return infusionDurationInput.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : Number.NaN;
+  }, [infusionDurationInput]);
+
+  const therapeutic_min = useMemo(() => {
+    if (validationErrors.therapeuticWindow || therapeuticMinInput.trim() === '') return null;
+    return Number(therapeuticMinInput.trim());
+  }, [therapeuticMinInput, validationErrors.therapeuticWindow]);
+
+  const therapeutic_max = useMemo(() => {
+    if (validationErrors.therapeuticWindow || therapeuticMaxInput.trim() === '') return null;
+    return Number(therapeuticMaxInput.trim());
+  }, [therapeuticMaxInput, validationErrors.therapeuticWindow]);
+
+  const dosingEvents = useMemo<DosingEventUI[]>(() => {
+    const amount = Number.isFinite(dose) ? dose : 0;
+    const duration = route === 'iv_infusion' && Number.isFinite(infusionDuration) ? infusionDuration : undefined;
+    return Array.from({ length: Math.max(1, nDoses) }, (_, i) => ({
+      time: i * (dosingInterval || 0),
+      amount,
+      duration,
+    }));
+  }, [dose, dosingInterval, infusionDuration, nDoses, route]);
 
   // Generate dosing events from preset
   const applyDosingPreset = useCallback((preset: typeof DOSING_PRESETS[0]) => {
     setDosingInterval(preset.interval);
     setNDoses(preset.nDoses);
-    const events: DosingEventUI[] = [];
-    for (let i = 0; i < preset.nDoses; i++) {
-      events.push({
-        time: i * (preset.interval || 0),
-        amount: dose,
-        duration: route === 'iv_infusion' ? infusionDuration : undefined,
-      });
-    }
-    setDosingEvents(events);
-  }, [dose, route, infusionDuration]);
+  }, []);
 
   // Generate PK model
   const handleGenerateModel = useCallback(async () => {
+    if (hasGenerationError || !Number.isFinite(dose)) {
+      setError(generationErrors[0] ?? 'Enter valid PK model parameters before generating.');
+      return;
+    }
     setError(null);
     try {
       const { generatePKModel } = await import('../../services/analysis/pkpd/PKTemplates');
       if (generatePKModel) {
         const result = generatePKModel({
           type: modelType,
-          drugName,
+          drugName: drugName.trim(),
           route,
           parameters: { Dose: dose },
         });
@@ -128,14 +228,17 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
           : 48;
         onSimulate({ method: 'ode', t_end: tEnd, n_steps: 500 }, parsedModel, result.bnglCode);
       }
-    } catch (err: any) {
-      setError(err.message || 'Model generation failed');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Model generation failed');
     }
-  }, [modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
+  }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
 
   // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
   React.useEffect(() => {
     if (!results || !results.data || results.data.length === 0) return;
+    if (!Number.isFinite(dose) || dose <= 0) {
+      return;
+    }
     const obsName =
       results.headers.find(h => h.toLowerCase().includes('plasma') || h.toLowerCase().includes('c_')) ||
       results.headers.find(h => h !== 'time') ||
@@ -190,7 +293,6 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         setError(err instanceof Error ? err.message : String(err));
       }
     });
-
     return () => {
       cancelled = true;
     };
@@ -212,6 +314,8 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
   const observableNames = useMemo(() =>
     results?.headers?.filter(h => h !== 'time') || [], [results]);
 
+  const displayedPkMetrics = Number.isFinite(dose) && dose > 0 ? pkMetrics : null;
+
   const exportDescriptor = useMemo(() => {
     if (!results || results.data.length === 0) return null;
     return createStructuredAnalysisResultsExportDescriptor({
@@ -219,7 +323,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
       filenamePrefix: 'pkpd-analysis',
       result: {
         simulation: results,
-        pkMetrics,
+        pkMetrics: displayedPkMetrics,
         dosingEvents,
         modelType,
         route,
@@ -253,7 +357,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         headers: results.headers,
       },
     });
-  }, [dose, dosingEvents, dosingInterval, infusionDuration, logScale, modelSource, modelType, pkMetrics, results, route, therapeutic_max, therapeutic_min]);
+  }, [dose, dosingEvents, dosingInterval, displayedPkMetrics, infusionDuration, logScale, modelSource, modelType, results, route, therapeutic_max, therapeutic_min]);
 
   return (
     <div className="space-y-4 h-full flex flex-col overflow-auto p-2">
@@ -283,22 +387,53 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
           </div>
           <div>
             <label htmlFor="pkpd-drug-name" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">Drug Name</label>
-            <input id="pkpd-drug-name" value={drugName} onChange={e => setDrugName(e.target.value)}
-              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm" />
+            <input
+              id="pkpd-drug-name"
+              value={drugName}
+              onChange={e => setDrugName(e.target.value)}
+              aria-invalid={Boolean(validationErrors.drugName) || undefined}
+              className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-sm ${
+                validationErrors.drugName ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+              }`}
+            />
           </div>
           <div>
             <label htmlFor="pkpd-dose" className="text-xs font-medium text-slate-600 dark:text-slate-300 mb-1 block">Dose (mg)</label>
-            <input id="pkpd-dose" type="number" value={dose} onChange={e => setDose(Number(e.target.value))}
-              className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm" step="any" />
+            <input
+              id="pkpd-dose"
+              type="number"
+              min={0}
+              value={doseInput}
+              onChange={e => setDoseInput(e.target.value)}
+              aria-invalid={Boolean(validationErrors.dose) || undefined}
+              className={`w-full px-2 py-1.5 rounded border bg-white dark:bg-slate-800 text-sm ${
+                validationErrors.dose ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+              }`}
+              step="any"
+            />
           </div>
           <div className="flex items-end">
-            <Button onClick={handleGenerateModel}>Generate Model</Button>
+            <Button
+              onClick={handleGenerateModel}
+              disabled={hasGenerationError}
+              title={hasGenerationError ? generationErrors[0] : undefined}
+            >
+              Generate Model
+            </Button>
           </div>
         </div>
+        {hasGenerationError && (
+          <div
+            role="alert"
+            className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+          >
+            {generationErrors.join(' ')}
+          </div>
+        )}
       </Card>
 
       {error && (
-        <div className="p-2 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs">{error}</div>
+        <div role="alert" className="p-2 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs">{error}</div>
       )}
 
       {/* Responsive layout: full-width chart above Dosing+Metrics in split panes, 3-column on 2xl */}
@@ -338,8 +473,12 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                       allowDataOverflow
                     />
                     <Tooltip cursor={CHART_TOOLTIP_CURSOR} formatter={(v) => (typeof v === 'number' ? v.toPrecision(4) : String(v ?? ''))} />
-                    {therapeutic_min !== null && therapeutic_max !== null && (
-                      <ReferenceArea y1={therapeutic_min} y2={therapeutic_max} fill="#10b98120" />
+                    {therapeutic_min !== null && therapeutic_max !== null && therapeutic_min < therapeutic_max && (
+                      <ReferenceArea
+                        y1={logScale ? Math.max(1e-10, therapeutic_min) : therapeutic_min}
+                        y2={logScale ? Math.max(1e-10, therapeutic_max) : therapeutic_max}
+                        fill="#10b98120"
+                      />
                     )}
                     {dosingEvents.map((ev, i) => (
                       <ReferenceLine key={i} x={ev.time} stroke="#ef444480" strokeDasharray="3 3" />
@@ -387,8 +526,18 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
             {route === 'iv_infusion' && (
               <div className="mb-3">
                 <label htmlFor="pkpd-infusion-duration" className="text-xs text-slate-500 block mb-1">Infusion Duration (hr)</label>
-                <input id="pkpd-infusion-duration" type="number" value={infusionDuration} onChange={e => setInfusionDuration(Number(e.target.value))}
-                  className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="0.1" />
+                <input
+                  id="pkpd-infusion-duration"
+                  type="number"
+                  min={0}
+                  value={infusionDurationInput}
+                  onChange={e => setInfusionDurationInput(e.target.value)}
+                  aria-invalid={Boolean(validationErrors.infusionDuration) || undefined}
+                  className={`w-full px-2 py-1 rounded border bg-white dark:bg-slate-800 text-xs ${
+                    validationErrors.infusionDuration ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+                  }`}
+                  step="0.1"
+                />
               </div>
             )}
             <div className="space-y-1">
@@ -410,17 +559,17 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
             <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wide">
               PK Metrics
             </h3>
-            {pkMetrics ? (
+            {displayedPkMetrics ? (
               <div className="space-y-2">
                 {([
-                  ['Cmax', pkMetrics.Cmax, 'mg/L'],
-                  ['Tmax', pkMetrics.Tmax, 'hr'],
-                  ['AUC₀₋ₜ', pkMetrics.AUC_0_t, 'mg·hr/L'],
-                  ['AUC₀₋∞', pkMetrics.AUC_0_inf, 'mg·hr/L'],
-                  ['t½', pkMetrics.halfLife, 'hr'],
-                  ['CL', pkMetrics.clearance, 'L/hr'],
-                  ['Vss', pkMetrics.Vss, 'L'],
-                  ['MRT', pkMetrics.MRT, 'hr'],
+                  ['Cmax', displayedPkMetrics.Cmax, 'mg/L'],
+                  ['Tmax', displayedPkMetrics.Tmax, 'hr'],
+                  ['AUC₀₋ₜ', displayedPkMetrics.AUC_0_t, 'mg·hr/L'],
+                  ['AUC₀₋∞', displayedPkMetrics.AUC_0_inf, 'mg·hr/L'],
+                  ['t½', displayedPkMetrics.halfLife, 'hr'],
+                  ['CL', displayedPkMetrics.clearance, 'L/hr'],
+                  ['Vss', displayedPkMetrics.Vss, 'L'],
+                  ['MRT', displayedPkMetrics.MRT, 'hr'],
                 ] as [string, number, string][]).map(([label, value, unit]) => (
                   <div key={label} className="flex items-baseline justify-between gap-2 text-xs">
                     <span className="text-slate-600 dark:text-slate-300 shrink-0">{label}</span>
@@ -438,16 +587,41 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
               <div className="space-y-1">
                 <div className="flex items-center gap-1">
                   <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Min:</label>
-                  <input id="pkpd-therapeutic-min" type="number" placeholder="Cmin_eff"
-                    onChange={e => setTherapeuticMin(e.target.value ? Number(e.target.value) : null)}
-                    className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+                  <input
+                    id="pkpd-therapeutic-min"
+                    type="number"
+                    min={0}
+                    placeholder="Cmin_eff"
+                    value={therapeuticMinInput}
+                    onChange={e => setTherapeuticMinInput(e.target.value)}
+                    aria-invalid={Boolean(validationErrors.therapeuticWindow) || undefined}
+                    className={`flex-1 min-w-0 px-1 py-0.5 rounded border bg-white dark:bg-slate-800 text-xs ${
+                      validationErrors.therapeuticWindow ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                    step="any"
+                  />
                 </div>
                 <div className="flex items-center gap-1">
                   <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Max:</label>
-                  <input id="pkpd-therapeutic-max" type="number" placeholder="Cmax_tox"
-                    onChange={e => setTherapeuticMax(e.target.value ? Number(e.target.value) : null)}
-                    className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
+                  <input
+                    id="pkpd-therapeutic-max"
+                    type="number"
+                    min={0}
+                    placeholder="Cmax_tox"
+                    value={therapeuticMaxInput}
+                    onChange={e => setTherapeuticMaxInput(e.target.value)}
+                    aria-invalid={Boolean(validationErrors.therapeuticWindow) || undefined}
+                    className={`flex-1 min-w-0 px-1 py-0.5 rounded border bg-white dark:bg-slate-800 text-xs ${
+                      validationErrors.therapeuticWindow ? 'border-red-400 dark:border-red-600' : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                    step="any"
+                  />
                 </div>
+                {validationErrors.therapeuticWindow && (
+                  <p role="alert" className="text-[11px] text-red-600 dark:text-red-400 pt-1">
+                    {validationErrors.therapeuticWindow}
+                  </p>
+                )}
               </div>
             </div>
           </Card>
