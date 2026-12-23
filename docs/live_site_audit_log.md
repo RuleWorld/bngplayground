@@ -131,3 +131,44 @@ Daily exploratory "first-time beginner" audit ledger for the live deployed BNG P
 - **[HIGH] `Ordyan 2020` (`CaMKII_holo`) NFsim action with `n_steps=>100000` crashed Chromium tab (`Target crashed`)** during live simulation (likely memory pressure from 100k output rows across many observables in WASM/worker serialization or chart rendering).
 - **[MEDIUM] Gallery models containing file-backed BNG2 actions (e.g., `writemfile` on TLR4/Toggle, `writesbml`/`writexml`/`readfile`) fail in hosted WASM mode with cryptic error `[RESUME_ERROR] (simulation) HOST_FS_UNSUPPORTED: file-backed action 'writemfile' is disabled in hosted mode`** — needs plain-English beginner recovery guidance or hosted-mode handling.
 - **[LOW] Model Gallery `Published Models` shows 6 cards all titled `"Mitra 2019"`** without differentiating variant subtitles in the card title, making them hard to distinguish at a glance.
+
+
+---
+
+## 2026-12-22 — Live Site Exploratory Audit (`https://ruleworld.github.io/bngplayground/`)
+
+- **Base commit:** `origin/fix/live-audit-2026-12-21` (`6fb34fe9`, stacked on open PR `#1201`; deduplicated against open PRs `#1197`–`#1205`).
+- **Random seed:** `2026-12-22-01b22788799d` (plus earlier crawl seed `2026-12-22-bb8a6aaf1fae`).
+- **Random models tested from live Model Gallery (plus default `AB`, `LR`, and multi-stage `writeMfile()` stress model):**
+  1. `P53 Mdm2 Oscillator` (*Cell Cycle*): loaded, parsed, simulated cleanly (`404ms`, chart rendered).
+  2. `Complement Activation Cascade` (*Example Models*): loaded, parsed, simulated cleanly (`404ms`, chart rendered).
+  3. `Feature Global Functions Scan` (*Feature Demos & NFsim*): loaded, parsed, simulated cleanly (`403ms`, chart rendered).
+  4. Earlier crawl models also verified: `Viral Sensing Innate Immunity` (*Immunology*), `Compartment Organelle Exchange` (*Feature Demos & NFsim*), and `Cs Regex Nfa` (*Example Models*) — all simulated cleanly.
+- **Controls & tabs exercised:**
+  - **Header & layout:** `1280x800` and cramped `1024x720` with Explorer closed and open, Code <-> Designer Mode (with plain-English clueless input), inline rename (blank guard + valid rename `CluelessTestModel`), Share modal + live Share URL round-trip in a second page (`title="CluelessTestModel"`, 0 errors), Syntax Guide, About, Theme toggle, Hide/Show Editor.
+  - **Editor toolbar & exports:** Models gallery (category switching + search), Load (`BioModels` invalid-ID check), all 6 Editor exports (`BNGL`, `SBML`, `SED-ML`, `OMEX` 4-entry archive, `NET`, `ODE`), Format, Parse, Run, Parameter Sliders (rapid drag + Reset).
+  - **Time Courses:** X/Y Linear & Log scales, Reset View, Custom Expressions (`1 / 0 + ???`, `NonExistentVar + 5`, `A / 0`), Results Export Dialog (`Current View` ZIP + `Full Result` ZIP verified via `jszip`: `manifest.json`, `observables.gdat`, `species.csv`, `model.bngl`, `settings.json`).
+  - **Network (all 5 subtabs):** Contact Map, Regulatory (`ARGraphViewer`), Rules, Influence (`InfluenceGraphViewer`), Analysis (`NetworkAnalysisTab`) — checked layout clipping with Explorer open at `1280x800` and `1024x720`.
+  - **Analysis dropdown (all 18 tabs, bad-input hammering + model-switch checks):** Parameter Scan (1D & 2D), Local Sensitivity (`FIMTab`), Global Sensitivity (Sobol), Parameter Estimation (VI), ABC-SMC, Profile Likelihood, Steady State, Bifurcation Analysis, Temporal Info Theory (`Run SSA with Firing Log`), Trajectory Explorer, Flux Analysis, Rule Cartoons, What-If Compare, Verification, Model Explorer, Jupyter Export, Version History, PK/PD Framework.
+  - **Workspace (OPFS):** Opened Explorer, created Browser Project (`AuditProjectDec22`), added file (`extra_model.bngl`), checked cramped layout and Explorer controls.
+
+### Findings Fixed in This PR
+
+1. **[HIGH] `ParameterEstimationTab` snaps cleared `Nominal`/`Min`/`Max` inputs to `0`, leaves `Run Estimation` enabled on invalid bounds/budget, references nonexistent `"Generate from Simulation"` button, and swallows `Auto-Generate` failures**
+   - **Repro:** Open `Analysis -> Parameter Estimation (VI)` -> default textarea says `"Click Generate from Simulation"` while `Run Estimation` is disabled with no hint; clear `Min` (`pe-min-*`) -> snaps to `0` (`Max` blank -> `0`, inverting bounds); enter `Evaluation budget = -5` -> `Run Estimation` stays enabled with no inline `role="alert"`.
+   - **Fix:** Added raw string bound drafts (`priorDrafts`) and exported `validateParameterEstimationConfig` in `components/tabs/ParameterEstimationTab.tsx` validating integer `50 <= Evaluation budget <= 5000`, finite `Min < Max` and `Min <= Nominal <= Max` per selected parameter, and PEtab preview errors, with `aria-invalid`, inline `role="alert"`, disabled-reason guidance below `Run Estimation`, corrected `"Auto-Generate"` placeholder copy, and visible error reporting if `Auto-Generate` fails.
+2. **[HIGH] `ParameterScanTab` leaves `Run Scan` enabled with zero inline alerts on invalid `Scan points` (`<= 0`, `> 400`, 2D product `> 400`), non-positive/blank `t_end`, and invalid `Steps`**
+   - **Repro:** Open `Analysis -> Parameter Scan`, enter `Scan points = 0`, `t_end = -5`, `Steps = ""` (or enable `Log scale` with `Start = 0`).
+   - **Observed:** `Run Scan` remained enabled on invalid `Scan points`/`t_end`/`Steps` with zero `aria-invalid` or `role="alert"` feedback until clicking Run.
+   - **Fix:** Added exported `validateParameterScanConfig` in `components/tabs/ParameterScanTab.tsx` (preserving intentional decreasing scan ranges `Start > End`), wired `aria-invalid` on range/step/horizon inputs, disabled `Run Scan` when invalid, rendered inline `role="alert"` messages directly beneath controls, and eliminated a cascading `setState`-in-`useEffect` on `selectedObservable`.
+3. **[HIGH] Hosted-mode file-backed action error (`HOST_FS_UNSUPPORTED`) exposes raw engine jargon (`[RESUME_ERROR] (simulation) HOST_FS_UNSUPPORTED: file-backed action 'writemfile' is disabled in hosted mode`), and `ExpressionInputPanel` lacks `role="alert"` / `aria-invalid` / finite guard**
+   - **Repro:** Run any model with a multi-stage action block containing `writeMfile()` -> status banner prints raw `[RESUME_ERROR] (simulation) HOST_FS_UNSUPPORTED: ...` with no recovery instructions; enter `A / 0` in Time Courses -> `Custom Expressions` -> error div lacks `role="alert"` and `aria-invalid`, and `evaluateExpression` checked only `isNaN` instead of `Number.isFinite`.
+   - **Fix:** Added `formatSimulationErrorMessage` (`services/simulationErrorFormatter.ts`, wired in `App.tsx`) translating `HOST_FS_UNSUPPORTED` into plain English telling beginners to comment out/remove `'<action>(...)'` or use the toolbar Export menu; hardened `evaluateExpression` to `Number.isFinite` and added `role="alert"`, `aria-invalid`, and clear-on-edit in `components/ExpressionInputPanel.tsx`.
+4. **[MEDIUM] `ARGraphViewer` & `InfluenceGraphViewer` toolbars clip layout buttons (`◎ Rings`, `⊢ Tree`, `○ Circle`) off-screen when Explorer is open, and `FIMTab` never aborts in-flight worker sweeps on unmount/model switch**
+   - **Repro:** Open Explorer at `1280x800` or `1024x720` -> `Network -> Regulatory` or `Influence` -> `○ Circle` clips past `1280px` (`right: 1306px`) and `◎ Rings`, `⊢ Tree`, `○ Circle` clip past `1024px`. Open `Analysis -> Local Sensitivity`, click `Clear` -> hero CTA button remains enabled; start a run and switch tabs/models -> worker request is never aborted.
+   - **Fix:** Added `flex-wrap` to both toolbar rows in `components/ARGraphViewer.tsx` (also moving render-time ref mutations into `useEffect`) and `components/InfluenceGraphViewer.tsx`. Refactored `components/tabs/FIMTab.tsx` to store `AbortController` in `abortControllerRef` + `runGenerationRef` with `useEffect(..., [model])` cleanup, disabled the hero CTA when 0 parameters are selected, and added a live `Cancel` button while computing.
+
+### Remaining Observations Logged for Follow-Up
+
+- **[HIGH] `Ordyan 2020` (`CaMKII_holo`) NFsim action with `n_steps=>100000`** remains tracked from 2026-12-21 for high-row-count memory pressure investigation.
+- **[LOW] Model Gallery `Published Models` shows 6 cards all titled `"Mitra 2019"`** without differentiating variant subtitles in the card title (tracked from 2026-12-21).

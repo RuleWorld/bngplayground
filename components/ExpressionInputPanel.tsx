@@ -34,7 +34,7 @@ export function evaluateExpression(expression: string, variables: Record<string,
   }
 
   const result = evaluateExpressionText(expression, variablesMap, new Set());
-  return isNaN(result) ? null : result;
+  return Number.isFinite(result) ? result : null;
 }
 
 export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
@@ -77,6 +77,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
     const pos = e.target.selectionStart || 0;
     setNewExpr(value);
     setCursorPos(pos);
+    if (error) setError(null);
 
     // Trigger autocomplete after '@' or just by typing characters if in math mode
     const lastWordMatch = value.substring(0, pos).match(/([A-Za-z0-9_()*!.]+?)$/);
@@ -274,6 +275,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
                 onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                 placeholder={mode === 'math' ? 'e.g., A / (A + B)' : 'e.g., A(b!+)'}
                 aria-label="Expression pattern or formula"
+                aria-invalid={error ? 'true' : undefined}
                 className="w-full text-sm"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addExpression();
@@ -301,7 +303,7 @@ export const ExpressionInputPanel: React.FC<ExpressionInputPanelProps> = ({
           </div>
 
           {error && (
-            <div className="text-xs text-red-700 dark:text-red-400">{error}</div>
+            <div role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</div>
           )}
 
           {expressions.length > 0 && (
