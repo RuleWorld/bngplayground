@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea } from 'recharts';
 import { CHART_COLORS } from '../../src/utils/chartColors';
+import { DEFAULT_MAX_CHART_POINTS, decimateChartData } from '../../src/utils/chartDecimation';
 import type { CustomExpression } from '../ExpressionInputPanel';
 
 export type ChartZoomDomain = {
@@ -99,14 +100,37 @@ const ResultsLineChart: React.FC<ResultsLineChartProps> = React.memo(({
   onMouseUp,
   onDoubleClick,
 }) => {
+  // Decimate large trajectories on the visual chart layer while preserving exact
+  // per-series min/max envelopes and full resolution when zoomed into a sub-window.
+  const displayPlotData = useMemo(() => {
+    const activeDataKeys: string[] = [];
+    for (let i = 0; i < filteredSpecies.length; i++) {
+      const name = filteredSpecies[i].name;
+      if (visibleSpecies.has(name)) {
+        activeDataKeys.push(yAxisScale === 'log' ? `__${name}` : name);
+      }
+    }
+    for (let i = 0; i < expressions.length; i++) {
+      const name = expressions[i].name;
+      if (visibleSpecies.has(name)) {
+        activeDataKeys.push(yAxisScale === 'log' ? `__${name}` : name);
+      }
+    }
+    const zoomRange =
+      typeof xDomain[0] === 'number' && typeof xDomain[1] === 'number'
+        ? ([xDomain[0], xDomain[1]] as const)
+        : undefined;
+    return decimateChartData(plotData, timeKey, activeDataKeys, DEFAULT_MAX_CHART_POINTS, zoomRange);
+  }, [expressions, filteredSpecies, plotData, timeKey, visibleSpecies, xDomain, yAxisScale]);
+
   // Disable SVG path animations on large datasets to avoid Recharts render thrashing
-  const shouldAnimate = plotData.length <= 500 && filteredSpecies.length + expressions.length <= 12;
+  const shouldAnimate = displayPlotData.length <= 500 && filteredSpecies.length + expressions.length <= 12;
 
   return (
     <LineChart
       width={width}
       height={height}
-      data={plotData}
+      data={displayPlotData}
       margin={{ top: 10, right: 20, left: 12, bottom: chartMarginBottom }}
       onMouseDown={onMouseDown}
       onMouseMove={onMouseMove}

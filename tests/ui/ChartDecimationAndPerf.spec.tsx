@@ -2,10 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MAX_CHART_POINTS,
-  compileChartMathExpression,
   decimateChartData,
   sliceDataByXDomain,
 } from '../../src/utils/chartDecimation';
+import { compileChartMathExpression } from '../../src/utils/chartMathCompiler';
 import { evaluateExpression } from '../../components/ExpressionInputPanel';
 
 describe('chartDecimation and compiled chart expressions', () => {

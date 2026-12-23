@@ -4,11 +4,7 @@ import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
 import type { ChartZoomDomain } from './charts/ResultsLineChart';
-import {
-  DEFAULT_MAX_CHART_POINTS,
-  compileChartMathExpression,
-  decimateChartData,
-} from '../src/utils/chartDecimation';
+import { compileChartMathExpression } from '../src/utils/chartMathCompiler';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
@@ -630,35 +626,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
     [speciesToPlot, filterVisibleSpecies],
   );
 
-  const activeDataKeys = useMemo(() => {
-    const keys: string[] = [];
-    for (let i = 0; i < filteredSpecies.length; i++) {
-      const name = filteredSpecies[i].name;
-      if (visibleSpecies.has(name)) {
-        keys.push(yAxisScale === 'log' ? `__${name}` : name);
-      }
-    }
-    for (let i = 0; i < expressions.length; i++) {
-      const name = expressions[i].name;
-      if (visibleSpecies.has(name)) {
-        keys.push(yAxisScale === 'log' ? `__${name}` : name);
-      }
-    }
-    return keys;
-  }, [expressions, filteredSpecies, visibleSpecies, yAxisScale]);
-
-  const displayPlotData = useMemo(
-    () =>
-      decimateChartData(
-        plotData,
-        timeKey,
-        activeDataKeys,
-        DEFAULT_MAX_CHART_POINTS,
-        currentDomain ? [currentDomain.x1, currentDomain.x2] : undefined,
-      ),
-    [activeDataKeys, currentDomain, plotData, timeKey],
-  );
-
   const legendPayload = useMemo(
     () => [
       ...filteredSpecies.map(({ name, colorIndex }) => ({
@@ -758,7 +725,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
             <ResultsLineChart
               width={dimensions.width}
               height={dimensions.height}
-              plotData={displayPlotData}
+              plotData={plotData}
               chartMarginBottom={chartMarginBottom}
               timeKey={timeKey}
               xAxisLabel={xAxisLabel}
