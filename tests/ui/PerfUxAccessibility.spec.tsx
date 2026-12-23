@@ -590,4 +590,15 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it('gives Model Explorer umap.html semantic header/main landmarks, h1 heading, ARIA controls, and button Enter guard', () => {
+    const html = readFileSync(resolve(process.cwd(), 'public/umap.html'), 'utf8');
+    expect(html).toContain('<header class="header">');
+    expect(html).toContain('<h1 class="title">');
+    expect(html).toContain('<main class="viz">');
+    expect(html).toContain('aria-label="Search models"');
+    expect(html).toContain('id="btn-2d" type="button" class="btn active" aria-pressed="true"');
+    expect(html).toContain('id="btn-3d" type="button" class="btn" aria-pressed="false"');
+    expect(html).toContain("tag === 'BUTTON'");
+  });
 });
