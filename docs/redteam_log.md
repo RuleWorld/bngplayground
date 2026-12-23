@@ -155,3 +155,36 @@ Branch `fix/daily-redteam-2026-12-21` targets `main` at `341cc5db`. No preceding
   - `npm run test:full:safe`: PASS (86/86 files, 905/905 tests)
   - `npm run build:quick` + `npm run build:verify`: PASS (80 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy)
   - Python `ast.parse` verification on generated `.ipynb` with quotes/braces/backslashes/newlines: PASS (10/10 code cells)
+
+---
+
+## 2026-12-23
+
+- **Branch / Base**: `fix/daily-redteam-2026-12-23` (base: `fix/daily-redteam-2026-12-22`, previous stacked PR: `#1205`; deduplicated against open PRs `#1197`–`#1208`)
+- **Hunted Lanes**:
+  1. **Lane 3 — Interactive Analysis Panels & UI State** (`components/tabs/ABCSMCTab.tsx`, `components/tabs/ProfileLikelihoodTab.tsx`, `components/tabs/TemporalAnalysisTab.tsx`, `components/tabs/SteadyStateTab.tsx`)
+  2. **Lane 4 — Analysis Services, Optimizers & Tool-Init Contracts** (`services/analysis/optimization/differentialEvolution.ts`, `services/analysis/optimization/nelderMead.ts`, `services/analysis/inference/ABCSMC.ts`, `services/analysis/inference/posteriorAnalysis.ts`, `services/analysis/paramFitter.ts`, `scripts/tool_init_safety_check.mjs`)
+- **Verified Fixes (4)**:
+  1. **Unevaluated zero-fitness corruption on abort in `differentialEvolution` and `nelderMead`** (`services/analysis/optimization/differentialEvolution.ts`, `services/analysis/optimization/nelderMead.ts`; regression test: `tests/services/optimizerAbortState.spec.ts`):
+     - Both optimizers allocated `Float64Array` fitness arrays zero-filled (`0`) and did not guard unevaluated entries when `AbortSignal` fired mid-batch or mid-simplex. Aborting `differentialEvolution` mid-generation left unevaluated `trialFitness` slots at `0`, causing selection to overwrite valid members with unevaluated random trials and return `value: 0`; aborting `nelderMead` during initial simplex construction similarly returned an unevaluated `0` vertex, and `shrink()` ignored `signal?.aborted`.
+     - Initialized `fitness`, `trialFitness`, and `fVal` with `Infinity`, added post-batch abort checks in `differentialEvolution`, and propagated `signal` into `nelderMead`'s `shrink()` loop.
+  2. **ABC-SMC importance-weight underflow `NaN`, exact-fit rejection, proposal-kernel mismatch, and degenerate `kde()`/`mode`** (`services/analysis/inference/ABCSMC.ts`, `services/analysis/inference/posteriorAnalysis.ts`; regression test: `tests/services/abcSmcNumericalStability.spec.ts`):
+     - `abcSMC` computed `Math.exp(logWeight)` directly before normalization (underflowing to `0 / 0 = NaN` when regularized high-dimensional kernels yielded large `logKernelSum`), rejected exact zero-distance fits via `dist >= epsilon` when `epsilon === 0`, perturbed particles with unregularized `cov` instead of the regularized Cholesky factor `L`, and computed out-of-range `mode = minVal + 0.5` when all particles were identical. `kde()` divided by `0` when all samples were identical (`actualH === 0`) or `nPoints === 1`.
+     - Normalized particle weights in log-space using `maxLogWeight` shift, changed acceptance to `dist <= epsilon`, passed `L` directly into `perturbParticle`, returned `minVal` as `mode` for constant samples, and added a positive bandwidth floor and `nPoints === 1` guard in `kde()`.
+  3. **Sparse/unsorted experimental data and out-of-bounds log-encoding in `fitParameters`** (`services/analysis/paramFitter.ts`; regression test: `tests/services/paramFitterEdgeCases.spec.ts`):
+     - `fitParameters` inspected only `experimentalData[0].values` for observable names (silently dropping later-appearing observables in sparse tables), coerced missing per-timepoint values to `0` (`?? 0`) in SSE/`totalPoints`, computed `tEnd` from the last array entry without sorting by time, passed `n_steps = 0` for single-timepoint endpoint data, and passed unclamped `b.initial <= 0` into `Math.log` when `b.min > 0` (`-Infinity`/`NaN`).
+     - Sorted a copy of `experimentalData` by ascending `time`, collected observables across all rows, skipped `undefined` observations in SSE/`ssTot`/`totalPoints`, enforced `nSteps >= 1`, and clamped `b.initial` into `[b.min, b.max]` before log-space encoding.
+  4. **Unabortable worker analyses, missing Cancel buttons, and stale-run overwrites in `ABCSMCTab`, `ProfileLikelihoodTab`, and `TemporalAnalysisTab`** (`components/tabs/ABCSMCTab.tsx`, `components/tabs/ProfileLikelihoodTab.tsx`, `components/tabs/TemporalAnalysisTab.tsx`; regression test: `tests/ui/AnalysisTabsAbortLifecycle.spec.tsx`):
+     - All three tabs lacked ref-tracked `AbortController` + run-generation guards and Cancel buttons for their async worker analysis calls, allowing model/results switches or unmounts to leave worker analyses running unaborted and overwrite the new view's state on late completion.
+     - Added ref-tracked `AbortController` + `runGenerationRef` lifecycle cleanup on model/results change and unmount, guarded all post-await state updates, and wired live `Cancel` controls while running.
+- **Probed Clean**:
+  - `npm run test:tool-init` live browser BNG3 runtime safety check (`ode`, `ssa`, `nf` all initialized cleanly with 0 runtime errors).
+  - `services/analysis/AnalyzeResiduals.ts` and `services/analysis/fitDiagnostics.ts`.
+- **Verification**:
+  - `npm run type-check`: PASS (0 errors)
+  - Changed-file `npx eslint`: PASS (0 errors)
+  - `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS
+  - `npm run test:fast`: PASS (117/117 files, 1,069/1,069 tests)
+  - `npx vitest run --config vitest.full.config.ts tests/bng3-analysis-interchange-parity.spec.ts tests/ssa-correctness.spec.ts`: PASS (2/2 files, 11/11 tests)
+  - `npm run build:quick` + `npm run build:verify`: PASS
+  - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK)
