@@ -22,7 +22,7 @@ interface FluxAnalysisTabProps {
 
 interface FluxData {
   reactionName: string;
-  rate: number;
+  rate: string;
   rateConstant: number;
   reactants: string[];
   products: string[];
@@ -158,7 +158,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
         }
         return {
           reactionName: rxn?.name ?? `R${index + 1}`,
-          rate: typeof rxn?.rate === 'number' ? rxn.rate : parseFloat(String(rxn?.rate ?? 0)) || 0,
+          rate: rxn?.rate ?? '',
           rateConstant: rxn?.rateConstant ?? 0,
           reactants,
           products,

@@ -62,3 +62,18 @@ it('classifies net production and consumption by exact species multiplicity', as
     'production', 'consumption', 'neutral', 'neutral',
   ]);
 });
+
+it('preserves symbolic and scaled rate expressions in both CSVs and the full JSON', async () => {
+  const descriptor = await showFlux([
+    reaction('Named'), { ...reaction('Scaled'), rate: '2*k', rateConstant: 0.2 },
+  ]);
+  const result = descriptor();
+  const artifacts = result.fullResult!.artifacts;
+  const [csv] = await artifacts.find(a => a.id === 'analysis-table')!.build('csv');
+  const [json] = await artifacts.find(a => a.id === 'analysis-result')!.build('json');
+  for (const rows of [await currentCsv(result), String(csv.content).trim().split(/\r?\n/)]) {
+    expect(rows[1]).toContain(',0.1,k,2,');
+    expect(rows[2]).toContain(',0.2,2*k,2,');
+  }
+  expect(JSON.parse(String(json.content)).fluxes).toMatchObject([{ rate: 'k' }, { rate: '2*k' }]);
+});
