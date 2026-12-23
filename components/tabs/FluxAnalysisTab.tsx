@@ -33,7 +33,7 @@ interface FluxData {
 export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results, modelSource }) => {
   const [selectedTimeIndex, setSelectedTimeIndex] = useState(() => Math.max(0, (results?.data.length ?? 1) - 1));
   const [selectedSpecies, setSelectedSpecies] = useState<string | null>(null);
-  const [topN, setTopN] = useState(10);
+  const [topN, setTopN] = useState<number | 'all'>(10);
   const [bng3Crnt, setBng3Crnt] = useState<{
     deficiency: number;
     stoichRank: number;
@@ -170,7 +170,7 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
   }, [bng3IntegratedFlux, fetchedReactions, model, results, selectedSpecies]);
 
   const topFluxes = useMemo(() => {
-    return fluxData.slice(0, topN);
+    return topN === 'all' ? fluxData : fluxData.slice(0, topN);
   }, [fluxData, topN]);
 
   const chartData = useMemo(() => {
@@ -348,13 +348,13 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
             <Select
               id="flux-top-n"
               value={topN.toString()}
-              onChange={(e) => setTopN(parseInt(e.target.value, 10))}
+              onChange={(e) => setTopN(e.target.value === 'all' ? 'all' : Number(e.target.value))}
               className="w-24"
             >
               <option value="5">5</option>
               <option value="10">10</option>
               <option value="20">20</option>
-              <option value="50">All</option>
+              <option value="all">All</option>
             </Select>
           </div>
         </div>

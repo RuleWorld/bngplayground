@@ -77,3 +77,17 @@ it('preserves symbolic and scaled rate expressions in both CSVs and the full JSO
   }
   expect(JSON.parse(String(json.content)).fluxes).toMatchObject([{ rate: 'k' }, { rate: '2*k' }]);
 });
+
+it('includes every reaction in All and its download, and can return to a finite limit', async () => {
+  const descriptor = await showFlux(Array.from({ length: 57 }, (_, i) => reaction('R' + i)));
+  const limit = screen.getByLabelText('Top N');
+  const all = screen.getByRole('option', { name: 'All' }) as HTMLOptionElement;
+  fireEvent.change(limit, { target: { value: all.value } });
+  expect(screen.getAllByRole('row')).toHaveLength(58);
+  expect(await currentCsv(descriptor())).toHaveLength(58);
+  expect(descriptor().settings?.analysis).toMatchObject({ topN: 'all' });
+  fireEvent.change(limit, { target: { value: '5' } });
+  expect(screen.getAllByRole('row')).toHaveLength(6);
+  expect(await currentCsv(descriptor())).toHaveLength(6);
+  expect(descriptor().settings?.analysis).toMatchObject({ topN: 5 });
+});
