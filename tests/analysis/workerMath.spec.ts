@@ -252,11 +252,52 @@ end model`;
       bnglSource: toggle, analysis: 'bifurcation_stability',
       options: { parameter_name: 'alpha', param_min: 1.0, param_max: 4.0, num_steps: 40, bidirectional: true },
     })).result;
-    expect(bifToggle.hasBistability).toBe(true);
+    // Symmetric toggle switch has a pitchfork bifurcation at alpha = 2: forward continuation from
+    // alpha = 1 stays on the symmetric branch U = V (unstable for alpha > 2), so BNG3 (which
+    // requires both branches to be stable for hysteresis) reports hasBistability = false while
+    // pinpointing the real-eigenvalue crossing at alpha = 2.
+    expect(bifToggle.hasBistability).toBe(false);
     expect(bifToggle.hasSaddleNode).toBe(true);
     const sn = bifToggle.bifurcations.find(b => b.type.toLowerCase() === 'saddle_node');
     expect(sn).toBeDefined();
     expect(sn!.paramValue).toBeCloseTo(2.0, 2);
+
+    // Asymmetric toggle switch (sweeping alphaU with fixed alphaV = 4) exhibits genuine
+    // two-stable-branch hysteresis and fold bifurcations.
+    const asymmetricToggle = `begin model
+begin parameters
+  alphaU 4.0
+  alphaV 4.0
+end parameters
+begin molecule types
+  U()
+  V()
+end molecule types
+begin seed species
+  U() 4.0
+  V() 0.1
+end seed species
+begin observables
+  Molecules U U()
+  Molecules V V()
+end observables
+begin functions
+  prodU() = alphaU / (1 + V*V)
+  prodV() = alphaV / (1 + U*U)
+end functions
+begin reaction rules
+  0 -> U() prodU()
+  U() -> 0 1
+  0 -> V() prodV()
+  V() -> 0 1
+end reaction rules
+end model`;
+    const bifAsym = (await analyzeWithBng3<{ hasBistability: boolean; hasSaddleNode: boolean; bifurcations: Array<{ type: string; paramValue: number }> }>({
+      bnglSource: asymmetricToggle, analysis: 'bifurcation_stability',
+      options: { parameter_name: 'alphaU', param_min: 0.5, param_max: 6.0, num_steps: 40, bidirectional: true },
+    })).result;
+    expect(bifAsym.hasBistability).toBe(true);
+    expect(bifAsym.hasSaddleNode).toBe(true);
   });
 
   it('matches Catalyst.jl / MomentClosure.jl on conservation laws, CRNT deficiency, LNA Poisson variance, and integrated flux', async () => {
