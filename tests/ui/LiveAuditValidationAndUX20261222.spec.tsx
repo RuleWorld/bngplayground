@@ -242,7 +242,7 @@ describe('ParameterEstimationTab inline validation, draft editing, and beginner 
     // Clicking Auto-Generate when simulation fails must surface a visible error
     fireEvent.click(screen.getByRole('button', { name: /Auto-Generate/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Auto-generate failed: Solver diverged/i)).toBeTruthy();
+      expect(screen.getByText(/Auto-generation failed: Solver diverged/i)).toBeTruthy();
     });
   });
 });
