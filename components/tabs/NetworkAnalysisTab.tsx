@@ -12,20 +12,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
-import dagre from 'cytoscape-dagre';
-import fcose from 'cytoscape-fcose';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import type { BNGLModel, IgraphAnalysisResult, NetworkAnalysisPayload } from '../../types';
 import { buildGraphPayload } from '../../services/networkGraphPayload';
 import { bnglService } from '../../services/bnglService';
+import { ensureCytoscapeLayout } from '../../services/visualization/cytoscapeLayouts';
 import { Button } from '../ui/Button';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
-
-// Register layout plugins (idempotent — same pattern as ARGraphViewer)
-cytoscape.use(dagre);
-cytoscape.use(fcose);
 
 // ---- Layout configs (identical to ARGraphViewer / ContactMapViewer) --------
 
@@ -159,31 +154,33 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
   // stale closure (runAnalysis is recreated when model/graphType change).
   const runAnalysisRef = useRef<() => Promise<void>>(async () => {});
 
-  // When the parsed model changes, clear any reaction-network expansion cache
-  // tied to the previous model object.
-  useEffect(() => {
-    setExpandedReactionModel(null);
-    setResult(null);
-    setCurrentPayload(null);
-    setCompletedModelSource(null);
-  }, [model]);
+  // Sync model-scoped caches and fallback graph type during render when the
+  // parsed model or reaction-network availability changes (avoids cascading
+  // setState-in-effect renders).
+  const [prevModelSync, setPrevModelSync] = useState<{
+    model: BNGLModel | null;
+    hasReactionNetwork: boolean;
+    hasMolecules: boolean;
+  }>({ model, hasReactionNetwork, hasMolecules });
 
-  // Auto-select best available graph type when model changes.
-  // NOTE: do NOT include graphType in deps — that would cause an instant reset
-  // loop when the user clicks the Reaction button while !hasReactions.
-  // This effect is intentionally only model/availability-driven.
-   
-  useEffect(() => {
-    if (!model) return;
-    // Only auto-redirect when the current selection becomes unavailable because
-    // the model changed (e.g., reactions were removed from a newly parsed model).
-    setGraphType((prev) => {
-      if (prev === 'reaction' && !hasReactionNetwork) {
-        return hasMolecules ? 'molecular' : 'regulatory';
-      }
-      return prev;
-    });
-  }, [model, hasReactionNetwork, hasMolecules]); // graphType intentionally omitted
+  if (
+    prevModelSync.model !== model ||
+    prevModelSync.hasReactionNetwork !== hasReactionNetwork ||
+    prevModelSync.hasMolecules !== hasMolecules
+  ) {
+    const modelChanged = prevModelSync.model !== model;
+    setPrevModelSync({ model, hasReactionNetwork, hasMolecules });
+    if (modelChanged) {
+      setExpandedReactionModel(null);
+      setResult(null);
+      setCurrentPayload(null);
+      setCompletedModelSource(null);
+    }
+    const nextHasReactionNetwork = modelChanged ? hasReactions : hasReactionNetwork;
+    if (model && graphType === 'reaction' && !nextHasReactionNetwork) {
+      setGraphType(hasMolecules ? 'molecular' : 'regulatory');
+    }
+  }
 
   // Run analysis (sends payload to BNG3 network_metrics via worker)
   const runAnalysis = useCallback(async () => {
@@ -356,20 +353,30 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
       layout: { name: 'preset' },
     });
 
+    let cancelled = false;
     // forceViewport + layoutDone pattern — same as ARGraphViewer
     cy.ready(() => {
-      const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.fcose, animate: false });
-      initialLayout.on('layoutstop', () => {
-        const forceViewport = () => { cyRef.current?.resize(); cyRef.current?.fit(undefined, 30); };
-        requestAnimationFrame(() => {
-          forceViewport();
-          setTimeout(forceViewport, 50);
-          setTimeout(forceViewport, 150);
-          setTimeout(forceViewport, 300);
-          setTimeout(() => { setLayoutDone(true); setIsLayoutRunning(false); }, 50);
+      void ensureCytoscapeLayout(LAYOUT_CONFIGS.fcose.name)
+        .then(() => {
+          if (cancelled || cy.destroyed()) return;
+          const initialLayout = cy.layout({ ...LAYOUT_CONFIGS.fcose, animate: false });
+          initialLayout.on('layoutstop', () => {
+            if (cancelled || cy.destroyed()) return;
+            const forceViewport = () => { cyRef.current?.resize(); cyRef.current?.fit(undefined, 30); };
+            requestAnimationFrame(() => {
+              forceViewport();
+              setTimeout(forceViewport, 50);
+              setTimeout(forceViewport, 150);
+              setTimeout(forceViewport, 300);
+              setTimeout(() => { if (!cancelled) { setLayoutDone(true); setIsLayoutRunning(false); } }, 50);
+            });
+          });
+          initialLayout.run();
+        })
+        .catch((err) => {
+          console.error('Initial Network Analysis layout failed', err);
+          if (!cancelled) { setLayoutDone(true); setIsLayoutRunning(false); }
         });
-      });
-      initialLayout.run();
     });
 
     cyRef.current = cy;
@@ -379,6 +386,7 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
     ro.observe(containerRef.current!);
 
     return () => {
+      cancelled = true;
       ro.disconnect();
       cy.destroy();
       if (cyRef.current === cy) cyRef.current = null;
@@ -386,13 +394,16 @@ export const NetworkAnalysisTab: React.FC<Props> = ({ model, bnglText }) => {
   }, [result, currentPayload]);
 
   // runLayout — same as ARGraphViewer
-  const runLayout = (type: LayoutType = activeLayout) => {
+  const runLayout = async (type: LayoutType = activeLayout) => {
     const cy = cyRef.current;
     if (!cy) return;
     setIsLayoutRunning(true);
     setActiveLayout(type);
     try {
-      const l = cy.layout(LAYOUT_CONFIGS[type]);
+      const config = LAYOUT_CONFIGS[type];
+      await ensureCytoscapeLayout(config.name);
+      if (cyRef.current !== cy || cy.destroyed()) return;
+      const l = cy.layout(config);
       l.run();
       l.on('layoutstop', () => { setIsLayoutRunning(false); cy.fit(undefined, 30); });
     } catch (err) {

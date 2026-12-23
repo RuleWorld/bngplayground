@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { Button } from './ui/Button';
+import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
 interface CheatsheetModalProps {
     isOpen: boolean;
@@ -7,16 +8,14 @@ interface CheatsheetModalProps {
 }
 
 export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClose }) => {
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                onClose();
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+    const dialogRef = useRef<HTMLDivElement>(null);
+
+    useModalFocusTrap({
+        isOpen,
+        containerRef: dialogRef,
+        onClose,
+        preferInputFocus: false,
+    });
 
     if (!isOpen) return null;
 
@@ -32,7 +31,11 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                 }
             }}
         >
-            <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700">
+            <div
+                ref={dialogRef}
+                tabIndex={-1}
+                className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700"
+            >
                 <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-800">
                     <h2 id="cheatsheet-title" className="text-xl font-semibold text-slate-800 dark:text-slate-100">BioNetGen Cheatsheet</h2>
                     <button onClick={onClose} aria-label="Close cheatsheet" className="text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100">

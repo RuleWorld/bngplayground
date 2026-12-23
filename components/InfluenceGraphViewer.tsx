@@ -2,14 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { escapeXml } from '../services/historical';
 import { useTheme } from '../hooks/useTheme';
 import cytoscape from 'cytoscape';
-import dagre from 'cytoscape-dagre';
-import fcose from 'cytoscape-fcose';
 import type { InfluenceGraphData } from '../services/visualization/influenceGraph';
+import { ensureCytoscapeLayout } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
-
-cytoscape.use(dagre);
-cytoscape.use(fcose);
 
 interface InfluenceGraphViewerProps {
   graphData: InfluenceGraphData;
@@ -314,17 +310,25 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
     connectedEdges.connectedNodes().removeClass('influence-dimmed');
   }, [selectedNode, graphData]);
 
-  const runLayout = (layoutType: LayoutType = activeLayout) => {
+  const runLayout = async (layoutType: LayoutType = activeLayout) => {
     const cy = cyRef.current;
     if (!cy) return;
     setIsLayoutRunning(true);
     setActiveLayout(layoutType);
-    const layout = cy.layout(LAYOUT_CONFIGS[layoutType]);
-    layout.on('layoutstop', () => {
+    try {
+      const config = LAYOUT_CONFIGS[layoutType];
+      await ensureCytoscapeLayout(config.name);
+      if (cyRef.current !== cy || cy.destroyed()) return;
+      const layout = cy.layout(config);
+      layout.on('layoutstop', () => {
+        setIsLayoutRunning(false);
+        cy.fit(undefined, 30);
+      });
+      layout.run();
+    } catch (err) {
+      console.error('Influence graph layout failed', err);
       setIsLayoutRunning(false);
-      cy.fit(undefined, 30);
-    });
-    layout.run();
+    }
   };
 
   if (graphData.nodes.length === 0) {
