@@ -221,7 +221,7 @@ export async function differentialEvolution(
   // --- Initialize population ------------------------------------------------
 
   const pop = initializePopulation(NP, n, x0, lb, ub, rng);
-  const fitness = new Float64Array(NP);
+  const fitness = new Float64Array(NP).fill(Infinity);
 
   // Evaluate initial population (parallel batches)
   let nEval = 0;
@@ -236,6 +236,8 @@ export async function differentialEvolution(
   let stagnant = 0;
   let prevBest = fitness[bestIdx];
 
+  if (signal?.aborted) return abortResult();
+
   // --- Main loop ------------------------------------------------------------
 
   while (nEval < maxEval) {
@@ -248,8 +250,9 @@ export async function differentialEvolution(
     }
 
     // Evaluate all trials (parallel batches)
-    const trialFitness = new Float64Array(NP);
+    const trialFitness = new Float64Array(NP).fill(Infinity);
     await evaluateBatch(trials, trialFitness, 0, NP);
+    if (signal?.aborted) return abortResult();
 
     // Selection: keep trial if it's at least as good
     for (let i = 0; i < NP; i++) {

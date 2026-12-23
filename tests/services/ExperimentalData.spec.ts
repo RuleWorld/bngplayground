@@ -1,8 +1,26 @@
 
 import { describe, it, expect } from 'vitest';
+import { gdatFromResults } from '../../services/historical/gdatWriter';
 import { parseExperimentalData } from '../../src/services/data/experimentalData';
 
 describe('Experimental Data Parsing', () => {
+    it('round-trips time course GDAT without dropping its commented header', () => {
+        const exported = gdatFromResults({
+            headers: ['time', 'FreeA', 'Complex'],
+            data: [{ time: 0, FreeA: 100, Complex: 0 }, { time: 0.5, FreeA: 2e-7, Complex: 50 }],
+        });
+        expect(parseExperimentalData(exported)).toEqual([
+            { time: 0, values: { FreeA: 100, Complex: 0 } },
+            { time: 0.5, values: { FreeA: 2e-7, Complex: 50 } },
+        ]);
+    });
+
+    it.each(['0\t\t2', '0\tNaN\t1', '0\t1', '0\t1\t2\n0\t3\t4'])(
+        'rejects invalid GDAT measurements %s', rows => {
+            expect(() => parseExperimentalData('# time\tA\tB\n' + rows)).toThrow();
+        },
+    );
+
     it('should parse valid CSV', () => {
         const input = `time, A, B
         0, 100, 0

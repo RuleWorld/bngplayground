@@ -709,7 +709,9 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
       let ruleName: string | undefined;
 
       // Check for Label: ...
-      const labelMatch = ruleLine.match(/^([^:]+):\s*(.*)$/);
+      // Match BNG2 RxnRule.pm: a colon label is an identifier/phrase at the start
+      // of the rule without compartment prefixes (@), pattern delimiters, or arrows.
+      const labelMatch = ruleLine.match(/^([A-Za-z0-9_][\w-]*(?:\s+[\w-]+)*)\s*:(?!:)\s*(.*)$/);
       if (labelMatch) {
         const labelSegment = labelMatch[1].trim();
         if (labelSegment) {
@@ -717,14 +719,13 @@ export function parseBNGLRegexDeprecated(code: string, options: ParseBNGLOptions
         }
         ruleLine = labelMatch[2];
       } else {
-        // Check for Label ... (no colon, but space separated at start)
-        const spaceMatch = ruleLine.match(/^([A-Za-z0-9_]+)\s+(.*)$/);
+        // Check for numeric rule index "1 A() -> B() k1", preserving null synthesis "0 -> ..."
+        const spaceMatch = ruleLine.match(/^(\d+)\s+(.*)$/);
         if (spaceMatch) {
           const potentialLabel = spaceMatch[1];
           const rest = spaceMatch[2];
 
-          // If potentialLabel starts with digit, it's a label
-          if (/^\d/.test(potentialLabel)) {
+          if (!(potentialLabel === '0' && /^(?:\+|->|<->|<-|~>)/.test(rest))) {
             ruleName = potentialLabel;
             ruleLine = rest;
           }
