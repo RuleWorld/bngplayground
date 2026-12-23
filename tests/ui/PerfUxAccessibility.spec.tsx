@@ -6,6 +6,7 @@ import { render, fireEvent, screen, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { HelpSection } from '../../components/HelpSection';
 import { Modal } from '../../components/ui/Modal';
+import { SimulationModal } from '../../components/SimulationModal';
 import { SimulationControls } from '../../components/SimulationControls';
 import { Button } from '../../components/ui/Button';
 import { ContactMapTab } from '../../components/tabs/ContactMapTab';
@@ -544,5 +545,49 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('safely transitions SimulationModal from closed to open, traps focus, uses h2, and cancels on Escape', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <div>
+        <button type="button">Run Trigger</button>
+        <SimulationModal
+          isGenerating={false}
+          progressMessage=""
+          onCancel={onCancel}
+          model={sampleModel}
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Run Trigger' });
+    trigger.focus();
+
+    // Toggling false -> true must not violate React Rules of Hooks
+    rerender(
+      <div>
+        <button type="button">Run Trigger</button>
+        <SimulationModal
+          isGenerating={true}
+          progressMessage="Generating..."
+          onCancel={onCancel}
+          speciesCount={12}
+          reactionCount={24}
+          iteration={3}
+          model={sampleModel}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Generating Network...');
+    expect(dialog.querySelector('h3')).toBeNull();
+
+    const cancelBtn = within(dialog).getByRole('button', { name: 'Cancel simulation' });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
