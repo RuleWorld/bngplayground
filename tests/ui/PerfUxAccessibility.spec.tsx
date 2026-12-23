@@ -18,6 +18,14 @@ import { VisualizationPanel } from '../../components/VisualizationPanel';
 import { EditorPanel } from '../../components/EditorPanel';
 import { Dropdown, DropdownItem } from '../../components/ui/Dropdown';
 import { ResultsExportControl } from '../../components/ResultsExportDialog';
+import { CheatsheetModal } from '../../components/CheatsheetModal';
+import { ParameterPanel } from '../../components/ParameterPanel';
+import { RuleChangeBadges } from '../../components/RuleChangeBadges';
+import { BifurcationTab } from '../../components/tabs/BifurcationTab';
+import { TemporalAnalysisTab } from '../../components/tabs/TemporalAnalysisTab';
+import { SobolSensitivityTab } from '../../components/tabs/SobolSensitivityTab';
+import { ABCSMCTab } from '../../components/tabs/ABCSMCTab';
+import { PKPDTab } from '../../components/tabs/PKPDTab';
 import type { BNGLModel } from '../../types';
 
 vi.mock('../../components/ContactMapViewer', () => ({
@@ -249,5 +257,100 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(getDescriptor).toHaveBeenCalledTimes(1);
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Export Time Courses');
+  });
+
+  it('closes CheatsheetModal on Escape, makes body keyboard-scrollable, and uses AA heading contrast', () => {
+    const onClose = vi.fn();
+    render(<CheatsheetModal isOpen={true} onClose={onClose} />);
+    const scrollRegion = screen.getByRole('region', { name: 'Rule syntax cheatsheet' });
+    expect(scrollRegion.getAttribute('tabindex')).toBe('0');
+    const bindingHeading = screen.getByRole('heading', { name: /Binding/i });
+    expect(bindingHeading.className).toContain('text-green-700');
+    expect(bindingHeading.className).not.toContain('text-green-600');
+    const activationHeading = screen.getByRole('heading', { name: /Activation & Inhibition/i });
+    expect(activationHeading.className).toContain('text-amber-800');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses WCAG AA contrast on ParameterPanel slider tick labels and dark-mode RuleChangeBadges', () => {
+    const { container } = render(
+      <ParameterPanel
+        code={`begin model\nbegin parameters\n  k1 100\nend parameters\nend model`}
+        onCodeChange={vi.fn()}
+      />,
+    );
+    const initialTick = screen.getByText('100 (Initial)');
+    expect(initialTick.parentElement?.className).toContain('text-slate-600');
+    expect(initialTick.parentElement?.className).not.toContain('text-slate-400');
+
+    const { container: badgeContainer } = render(
+      <RuleChangeBadges
+        summary={{
+          ruleId: 'r1',
+          ruleName: 'r1',
+          kind: 'pure_binding',
+          reversibility: 'reversible',
+          complexChange: 'assoc_rev',
+          bondChanges: [],
+          stateChanges: [],
+          synthDegChanges: [],
+        }}
+      />,
+    );
+    const revBadge = within(badgeContainer).getByText('↔ reversible');
+    expect(revBadge.className).toContain('dark:bg-slate-800');
+    expect(container).toBeTruthy();
+  });
+
+  it('uses WCAG AA contrast in light and dark modes across Bifurcation, Temporal, Sobol, ABC-SMC, and PKPD tabs', () => {
+    const bif = render(
+      <BifurcationTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const bifEmpty = within(bif.container).getByText(/Select a continuation parameter/i);
+    expect(bifEmpty.className).toContain('text-slate-600');
+    expect(bifEmpty.className).not.toContain('text-slate-400');
+
+    const temp = render(
+      <TemporalAnalysisTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCancelSimulation={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const tempEmpty = within(temp.container).getByText(/Run an SSA simulation with firing log/i);
+    expect(tempEmpty.className).toContain('text-slate-600');
+    expect(tempEmpty.className).not.toContain('text-slate-400');
+
+    const sobol = render(<SobolSensitivityTab model={sampleModel} />);
+    const sobolVal = within(sobol.container).getByText('0.1');
+    expect(sobolVal.className).toContain('dark:text-slate-300');
+    expect(sobol.container.innerHTML).toContain('dark:bg-amber-950/30');
+
+    const abc = render(<ABCSMCTab model={sampleModel} />);
+    const abcCur = within(abc.container).getByText('cur: 0.1');
+    expect(abcCur.className).toContain('dark:text-slate-300');
+    expect(abc.container.innerHTML).toContain('dark:bg-indigo-950/30');
+
+    const pkpd = render(
+      <PKPDTab
+        model={sampleModel}
+        results={null}
+        onSimulate={vi.fn()}
+        onCodeChange={vi.fn()}
+        isSimulating={false}
+      />,
+    );
+    const minLabel = within(pkpd.container).getByText('Min:');
+    expect(minLabel.className).toContain('text-slate-600');
+    expect(minLabel.className).toContain('dark:text-slate-300');
   });
 });

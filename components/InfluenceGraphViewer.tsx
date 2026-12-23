@@ -396,7 +396,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
             URL.revokeObjectURL(url);
           }} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
           <div className="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-1" />
-          <div className="flex items-center gap-2 ml-auto text-[10px] text-slate-400 uppercase tracking-tighter">
+          <div className="flex items-center gap-2 ml-auto text-[10px] text-slate-600 dark:text-slate-300 uppercase tracking-tighter">
             <span>{graphData.nodes.length} rules, {graphData.edges.length} edges</span>
             {selectedNode !== null && (
               <button
@@ -421,7 +421,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
 
       {/* Legend */}
       <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-        <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Legend</h4>
+        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</div>
         <div className="flex items-center gap-4 text-xs flex-wrap">
           <div className="flex items-center gap-2">
             <div className="w-6 h-0 border-t-2 border-[#22c55e]" />

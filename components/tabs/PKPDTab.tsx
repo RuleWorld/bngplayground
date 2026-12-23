@@ -134,7 +134,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
   }, [modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
 
   // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
-  const computeMetrics = useCallback(async () => {
+  React.useEffect(() => {
     if (!results || !results.data || results.data.length === 0) return;
     const obsName =
       results.headers.find(h => h.toLowerCase().includes('plasma') || h.toLowerCase().includes('c_')) ||
@@ -144,50 +144,57 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
 
     const times = results.data.map(d => d.time);
     const concs = results.data.map(d => Number(d[obsName] ?? 0));
+    let cancelled = false;
 
-    if (typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
-      setPkMetrics(null);
-      setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
-      return;
-    }
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      if (typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
+        setPkMetrics(null);
+        setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
+        return;
+      }
 
-    try {
-      const { result: nca } = await bnglService.analyze<{
-        cmax: number;
-        tmax: number;
-        auc0Last: number;
-        auc0Inf: number;
-        tHalf: number;
-        clF: number;
-        vss: number;
-        mrt: number;
-      }>('nca', {
-        ...(modelSource ? { bnglSource: modelSource } : {}),
-        analysisOptions: {
-          times,
-          concentrations: concs,
-          dose,
-          observable: obsName,
-        },
-      });
-      setPkMetrics({
-        Cmax: Number(nca.cmax ?? 0),
-        Tmax: Number(nca.tmax ?? 0),
-        AUC_0_t: Number(nca.auc0Last ?? 0),
-        AUC_0_inf: Number(nca.auc0Inf ?? 0),
-        halfLife: Number.isFinite(nca.tHalf) && nca.tHalf > 0 ? nca.tHalf : Infinity,
-        clearance: Number(nca.clF ?? 0),
-        Vss: Number(nca.vss ?? 0),
-        MRT: Number(nca.mrt ?? 0),
-      });
-    } catch (err) {
-      setPkMetrics(null);
-      setError(err instanceof Error ? err.message : String(err));
-    }
+      try {
+        const { result: nca } = await bnglService.analyze<{
+          cmax: number;
+          tmax: number;
+          auc0Last: number;
+          auc0Inf: number;
+          tHalf: number;
+          clF: number;
+          vss: number;
+          mrt: number;
+        }>('nca', {
+          ...(modelSource ? { bnglSource: modelSource } : {}),
+          analysisOptions: {
+            times,
+            concentrations: concs,
+            dose,
+            observable: obsName,
+          },
+        });
+        if (cancelled) return;
+        setPkMetrics({
+          Cmax: Number(nca.cmax ?? 0),
+          Tmax: Number(nca.tmax ?? 0),
+          AUC_0_t: Number(nca.auc0Last ?? 0),
+          AUC_0_inf: Number(nca.auc0Inf ?? 0),
+          halfLife: Number.isFinite(nca.tHalf) && nca.tHalf > 0 ? nca.tHalf : Infinity,
+          clearance: Number(nca.clF ?? 0),
+          Vss: Number(nca.vss ?? 0),
+          MRT: Number(nca.mrt ?? 0),
+        });
+      } catch (err) {
+        if (cancelled) return;
+        setPkMetrics(null);
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [results, dose, modelSource]);
-
-  // Auto-compute metrics when results change
-  React.useEffect(() => { computeMetrics(); }, [computeMetrics]);
 
   // Chart data
   const chartData = useMemo(() => {
@@ -393,7 +400,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                 </div>
               ))}
               {dosingEvents.length > 10 && (
-                <p className="text-xs text-slate-400">...and {dosingEvents.length - 10} more</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">...and {dosingEvents.length - 10} more</p>
               )}
             </div>
           </Card>
@@ -416,27 +423,27 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                   ['MRT', pkMetrics.MRT, 'hr'],
                 ] as [string, number, string][]).map(([label, value, unit]) => (
                   <div key={label} className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-slate-500 shrink-0">{label}</span>
+                    <span className="text-slate-600 dark:text-slate-300 shrink-0">{label}</span>
                     <span className="font-mono text-slate-700 dark:text-slate-200 text-right truncate">
-                      {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-400">{unit}</span>
+                      {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-600 dark:text-slate-300">{unit}</span>
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400">Run simulation to compute metrics.</p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">Run simulation to compute metrics.</p>
             )}
             <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
-              <h4 className="text-xs font-semibold text-slate-500 mb-1">Therapeutic Window</h4>
+              <h4 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Therapeutic Window</h4>
               <div className="space-y-1">
                 <div className="flex items-center gap-1">
-                  <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-400 w-10 shrink-0">Min:</label>
+                  <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Min:</label>
                   <input id="pkpd-therapeutic-min" type="number" placeholder="Cmin_eff"
                     onChange={e => setTherapeuticMin(e.target.value ? Number(e.target.value) : null)}
                     className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />
                 </div>
                 <div className="flex items-center gap-1">
-                  <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-400 w-10 shrink-0">Max:</label>
+                  <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Max:</label>
                   <input id="pkpd-therapeutic-max" type="number" placeholder="Cmax_tox"
                     onChange={e => setTherapeuticMax(e.target.value ? Number(e.target.value) : null)}
                     className="flex-1 min-w-0 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" step="any" />

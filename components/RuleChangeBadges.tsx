@@ -32,7 +32,7 @@ export const RuleChangeBadges: React.FC<RuleChangeBadgesProps> = ({ summary, siz
             : 'Rule is irreversible (->)'
         }
       >
-        <span className={`${badgeBase} bg-slate-100 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 ${sizeClasses[size]}`}>
+        <span className={`${badgeBase} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 ${sizeClasses[size]}`}>
           {summary.reversibility === 'reversible' ? '↔ reversible' : '→ irreversible'}
         </span>
       </Tooltip>
@@ -133,20 +133,20 @@ const kindTooltip = (kind: RuleKind): string => {
 const kindBadgeClass = (kind: RuleKind): string => {
   switch (kind) {
     case 'pure_state_change':
-      return 'bg-amber-50 text-amber-800 border-amber-200';
+      return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800';
     case 'pure_binding':
-      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800';
     case 'binding_and_state_change':
-      return 'bg-sky-50 text-sky-800 border-sky-200';
+      return 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800';
     case 'synthesis':
     case 'degradation':
-      return 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200';
+      return 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-200 dark:border-fuchsia-800';
     case 'association':
     case 'dissociation':
-      return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+      return 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-200 dark:border-indigo-800';
     case 'mixed':
     default:
-      return 'bg-slate-50 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+      return 'bg-slate-50 text-slate-700 dark:bg-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700';
   }
 };
 
@@ -182,10 +182,10 @@ const complexChangeTooltip = (change: ComplexChangeType): string => {
 
 const complexBadgeClass = (change: ComplexChangeType): string => {
   if (change.startsWith('assoc')) {
-    return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+    return 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-200 dark:border-indigo-800';
   }
   if (change.startsWith('dissoc')) {
-    return 'bg-rose-50 text-rose-800 border-rose-200';
+    return 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800';
   }
-  return 'bg-slate-50 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+  return 'bg-slate-50 text-slate-700 dark:bg-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700';
 };

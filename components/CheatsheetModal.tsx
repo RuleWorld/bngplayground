@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Button } from './ui/Button';
 
 interface CheatsheetModalProps {
@@ -7,21 +7,47 @@ interface CheatsheetModalProps {
 }
 
 export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClose }) => {
+    useEffect(() => {
+        if (!isOpen) return;
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isOpen, onClose]);
+
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="cheatsheet-title">
+        <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cheatsheet-title"
+            onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                    onClose();
+                }
+            }}
+        >
             <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700">
                 <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-800">
                     <h2 id="cheatsheet-title" className="text-xl font-semibold text-slate-800 dark:text-slate-100">BioNetGen Cheatsheet</h2>
-                    <button onClick={onClose} aria-label="Close cheatsheet" className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
+                    <button onClick={onClose} aria-label="Close cheatsheet" className="text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100">
                         <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                         </svg>
                     </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-6 space-y-8">
+                <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Rule syntax cheatsheet"
+                    className="flex-1 overflow-y-auto p-6 space-y-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600"
+                >
 
                     <section>
                         <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mb-2 flex items-center gap-2">
@@ -46,7 +72,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                             </div>
 
                             <div className="border border-slate-200 dark:border-slate-700 rounded p-3">
-                                <h4 className="font-semibold text-sm mb-2 text-green-600 dark:text-green-400">🔗 Binding</h4>
+                                <h4 className="font-semibold text-sm mb-2 text-green-700 dark:text-green-400">🔗 Binding</h4>
                                 <code className="block text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded mb-1">
                                     Lck binds TCR
                                 </code>
@@ -62,7 +88,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                             </div>
 
                             <div className="border border-slate-200 dark:border-slate-700 rounded p-3">
-                                <h4 className="font-semibold text-sm mb-2 text-orange-600 dark:text-orange-400">⚡ Phosphorylation</h4>
+                                <h4 className="font-semibold text-sm mb-2 text-orange-700 dark:text-orange-400">⚡ Phosphorylation</h4>
                                 <code className="block text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded mb-1">
                                     Lck phosphorylates TCR
                                 </code>
@@ -101,7 +127,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                             </div>
 
                             <div className="border border-slate-200 dark:border-slate-700 rounded p-3">
-                                <h4 className="font-semibold text-sm mb-2 text-cyan-600 dark:text-cyan-400">🔀 Dimerization</h4>
+                                <h4 className="font-semibold text-sm mb-2 text-cyan-700 dark:text-cyan-400">🔀 Dimerization</h4>
                                 <code className="block text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded mb-1">
                                     Receptor dimerizes
                                 </code>
@@ -114,7 +140,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                             </div>
 
                             <div className="border border-slate-200 dark:border-slate-700 rounded p-3">
-                                <h4 className="font-semibold text-sm mb-2 text-teal-600 dark:text-teal-400">🚚 Translocation</h4>
+                                <h4 className="font-semibold text-sm mb-2 text-teal-700 dark:text-teal-400">🚚 Translocation</h4>
                                 <code className="block text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded mb-1">
                                     Protein translocates to nucleus
                                 </code>
@@ -127,7 +153,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                             </div>
 
                             <div className="border border-slate-200 dark:border-slate-700 rounded p-3">
-                                <h4 className="font-semibold text-sm mb-2 text-yellow-600 dark:text-yellow-400">⚙️ Activation & Inhibition</h4>
+                                <h4 className="font-semibold text-sm mb-2 text-amber-800 dark:text-amber-300">⚙️ Activation & Inhibition</h4>
                                 <code className="block text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded mb-1">
                                     Ligand activates Receptor
                                 </code>
@@ -195,7 +221,7 @@ export const CheatsheetModal: React.FC<CheatsheetModalProps> = ({ isOpen, onClos
                     <div className="border-t border-slate-200 dark:border-slate-800" />
 
                     <section>
-                        <h3 className="text-lg font-bold text-teal-600 dark:text-teal-400 mb-2">
+                        <h3 className="text-lg font-bold text-teal-700 dark:text-teal-400 mb-2">
                             Standard BNGL Syntax
                         </h3>
                         <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">

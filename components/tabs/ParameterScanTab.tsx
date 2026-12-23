@@ -64,7 +64,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   const [solver, setSolver] = useState<'auto' | 'cvode' | 'cvode_sparse' | 'rk4'>('auto');
   const [tEnd, setTEnd] = useState('100');
   const [nSteps, setNSteps] = useState('100');
-  const [selectedObservable, setSelectedObservable] = useState('');
+  const [selectedObservable, setSelectedObservable] = useState(() => model?.observables[0]?.name ?? '');
   const [completedScan, setCompletedScan] = useState<{
     oneD?: OneDResult;
     twoD?: TwoDResult;
@@ -142,6 +142,14 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   }, [model, parameterTypeMap, paramToSpecies, speciesToParameters, showAllSpeciesScans]);
 
   const observableNames = useMemo(() => (model ? model.observables.map((obs) => obs.name) : []), [model]);
+  const observableKey = observableNames.join('\0');
+  const [prevObservableKey, setPrevObservableKey] = useState(observableKey);
+  if (observableKey !== prevObservableKey) {
+    setPrevObservableKey(observableKey);
+    if (!observableNames.includes(selectedObservable)) {
+      setSelectedObservable(observableNames[0] ?? '');
+    }
+  }
 
   const speciesMap = useMemo(() => {
     const map = new Map<string, NonNullable<BNGLModel['species']>[number]>();
@@ -162,7 +170,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     : (parameterNames.find((name) => name !== effectiveParameter1) ?? parameterNames[0] ?? '');
 
   // Reset state when model changes
-  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
   if (model !== prevModel) {
     setPrevModel(model);
     setParam1Start('');
@@ -737,7 +745,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             const initializes = paramToSpecies[selected];
             return (
               <div className="space-y-3" key={axis}>
-                <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Parameter {axis}</h4>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Parameter {axis}</h3>
                 <label htmlFor={`ps-param${axis}`} className="block text-sm font-medium text-slate-700 dark:text-slate-300">
                   {axis === 1 ? 'Parameter or species amount' : 'Second parameter or species amount'}
                 </label>
@@ -767,7 +775,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                     : 'Scan the parameter itself; all dependent initial species are recalculated automatically.'}
                 </div>
                 {!isDirectScan && initializes?.length ? (
-                  <div className="text-xs text-yellow-600">
+                  <div className="text-xs text-amber-800 dark:text-amber-300">
                     Scanning this parameter will also update the initial amount of species: {initializes.join(', ')}.
                   </div>
                 ) : null}

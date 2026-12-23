@@ -45,7 +45,6 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
   const runGenerationRef = useRef(0);
 
   const firingLog = results?.firingLog;
-
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
   const [prevResults, setPrevResults] = useState<SimulationResults | null>(results);
   if (model !== prevModel || results !== prevResults) {
@@ -459,7 +458,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       )}
 
       {!firingLog && !isSimulating && (
-        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-300 text-sm">
+        <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
           Run an SSA simulation with firing log to begin temporal analysis.
         </div>
       )}

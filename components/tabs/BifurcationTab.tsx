@@ -741,7 +741,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
 
       {/* Empty state */}
       {!continuationResult && !isRunning && (
-        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-300 text-sm">
+        <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
           Select a continuation parameter and click "Run Continuation" to begin.
         </div>
       )}

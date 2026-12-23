@@ -124,3 +124,49 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `3.0s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-POz5lI6g.js` `519.50 kB` / `157.42 kB` gzip)
 - `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+
+## 2026-12-21
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-21` targeting `main` (`341cc5db`)
+- **Deduplication**: Avoided all files modified by open PRs `#1198` (`components/tabs/ParameterEstimationTab.tsx`, `components/tabs/VersionHistoryTab.tsx`, `src/services/data/experimentalData.ts`, `tests/services/ExperimentalData.spec.ts`, `tests/ui/AnalysisTabsModelSwitch.spec.tsx`, `tests/ui/VersionHistoryRestore.spec.tsx`) and `#1197` (`public/bng3/*`, `src/config/bng3-wasm-manifest.json`).
+
+### Bundle & Cold-Load Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`origin/main`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Main entry chunk `index-*.js` (raw, Vite build) | 520.23 kB | 458.59 kB | **-61.64 kB (-11.8%)** |
+| Main entry chunk `index-*.js` (gzip, Vite build) | 157.52 kB | 141.74 kB | **-15.78 kB (-10.0%)** |
+| Initial app JS transferred before interactive | 800.8 kB | 739.2 kB | **-61.6 kB (-7.7%)** |
+| Cold-load `DOMContentLoaded` (5-round interleaved median) | 49.61 ms | 47.40 ms | **-2.21 ms (-4.5%)** |
+| Cold-load interactive (`Run simulation` visible, median) | 89.65 ms | 85.77 ms | **-3.88 ms (-4.3%)** |
+
+#### Changes
+1. **Defer `bnglLinter`, `versionHistoryStore`/`ModelVersionTracker`, and collapsed editor chrome (`App.tsx`, `components/EditorPanel.tsx`, `services/versionHistoryKey.ts`, `services/versionHistoryStore.ts`, `components/ResultsChart.tsx`, `services/exportODE.ts`)**:
+   - Dynamically import `services/bnglLinter.ts` (including `UnreachableRules.ts`) at all three async/deferred lint sites in `App.tsx`.
+   - Split the 5-line pure `getVersionHistoryKey` helper into `services/versionHistoryKey.ts` and dynamically import `recordModelSnapshot` from `services/versionHistoryStore.ts` after parse/simulate, removing `ModelVersionTracker.ts` from `index-*.js`.
+   - Lazy-load `EditorTabBar`, `ConflictBanner`, and `ParameterPanel` inside `EditorPanel.tsx` so none are pulled into `index-*.js` on cold boot.
+   - Removed the Vite `[INEFFECTIVE_DYNAMIC_IMPORT]` warning on `services/bnglService.ts` in `ResultsChart.tsx` and `exportODE.ts`.
+2. **Lazy-load `services/workspace/*` during browser idle (`src/hooks/useWorkspace.ts`, `services/workspace/capabilities.ts`, `services/workspace/providers/localDirectoryProvider.ts`, `services/workspace/providers/opfsWorkspaceProvider.ts`)**:
+   - Extracted synchronous feature checks (`isLocalDirectorySupported`, `isOPFSSupported`) into `services/workspace/capabilities.ts` and deferred loading `workspaceManager` + OPFS/LocalDirectory/IndexedDB/AutoSave providers (`32.22 kB` raw / `8.37 kB` gzip) via `requestIdleCallback` (with immediate on-demand loading on user interaction), dropping `index-*.js` below Vite's `500 kB` chunk threshold.
+
+### Playwright UX, Layout & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across 84 scanned light/dark views & modals) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Broken keyboard `Escape` close in `CheatsheetModal` | Failed (modal stayed open & intercepted clicks) | **Fixed** | Added `Escape` keydown listener and backdrop click dismissal in `components/CheatsheetModal.tsx`. |
+| `[serious] scrollable-region-focusable` (`CheatsheetModal`) | 1 | **0** | Added `tabIndex={0} role="region" aria-label="Rule syntax cheatsheet"` to scrollable body in `components/CheatsheetModal.tsx`. |
+| `[serious] color-contrast` (`CheatsheetModal`, `ParameterPanel`, `RuleChangeBadges`) | 13+ (including `1.35:1` dark-mode badge) | **0** | Raised light-mode heading contrast in `CheatsheetModal.tsx`, raised slider tick label contrast (`text-slate-600 dark:text-slate-300`) in `ParameterPanel.tsx`, and added dark-mode backgrounds (`dark:bg-slate-800` / dark tinted surfaces) in `RuleChangeBadges.tsx`. |
+| `[serious] color-contrast` (light & dark Analysis / Network tabs) | 26 across 8 views | **0** | Fixed light and/or dark WCAG AA contrast in `InfluenceGraphViewer.tsx`, `ParameterScanTab.tsx`, `ProfileLikelihoodTab.tsx`, `BifurcationTab.tsx`, `TemporalAnalysisTab.tsx`, `PKPDTab.tsx`, `SobolSensitivityTab.tsx`, and `ABCSMCTab.tsx` (also replaced cascading `setState`-in-`useEffect` with render-time sync / cancelled async effect in `ParameterScanTab`, `TemporalAnalysisTab`, and `PKPDTab`). |
+| `[moderate] heading-order` (`1280x720` Network & Parameter Scan) | 6 (3 light + 3 dark) | **0** | Replaced out-of-order `<h4>Legend</h4>` with `<div>` in `ARGraphViewer.tsx` and `InfluenceGraphViewer.tsx`, and promoted `<h4>Parameter {axis}</h4>` to `<h3>` in `ParameterScanTab.tsx`. |
+| Page errors / horizontal overflow / clipped controls | 0 / 0 px / 0 | **0 / 0 px / 0** | All 84/84 scanned views (`28/28` light `1440x900`, `14/14` light `1280x720`, `28/28` dark `1440x900`, `14/14` dark `1280x720`) reported `CLEAN` (0 axe violations). |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 23 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (dead-code counts improved: files `4 -> 3`, exports `126 -> 124`, types `144 -> 140`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`111/111` files, `1043/1043` tests, including `19/19` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `1.7s`)
+- `npm run build:quick && npm run build:verify`: PASS (`index-DTVa1lxG.js` `458.59 kB` / `141.74 kB` gzip)
+- `git diff --check origin/main` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
