@@ -218,3 +218,48 @@ This ledger tracks nightly browser performance, bundle-size, layout, and WCAG ac
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `1.7s`)
 - `npm run build:quick && npm run build:verify`: PASS (`index-c2BtRS04.js` `413.19 kB` / `127.07 kB` gzip; 0 Vite chunk-size warnings)
 - `git diff --check origin/perf-ux/daily-opt-2026-12-21` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
+
+
+## 2026-12-23
+
+- **Branch / Base**: `perf-ux/daily-opt-2026-12-23` stacked on `perf-ux/daily-opt-2026-12-22` (`8ddf0f5b`, PR `#1204`)
+- **Deduplication**: Avoided all files modified by open PRs `#1197`, `#1198`, `#1200`, `#1201`, `#1202`, `#1203`, `#1205`, `#1206`, and `#1207` (`App.tsx`, `components/VisualizationPanel.tsx`, `components/ExpressionInputPanel.tsx`, `components/ARGraphViewer.tsx`, `components/InfluenceGraphViewer.tsx`, `components/ComparisonPanel.tsx`, `components/ResultsExportDialogBody.tsx`, `components/tabs/{Bifurcation,FIM,FluxAnalysis,ParameterEstimation,ParameterScan,PKPD,SobolSensitivity,TrajectoryExplorer,VersionHistory}Tab.tsx`, `public/bng3/*`, `services/{bng3/*,bng3Loader.ts,bnglWorker.ts,bnglService.ts,BnglWorkerPool.ts,parseBNGL.ts,visualization/*}`, `src/services/data/experimentalData.ts`, `src/utils/jupyterExport.ts`, `vitest.config.ts`).
+
+### Large-Trajectory Chart Rendering, Expression Eval & Bundle Performance (Interleaved 5-Round Chromium Measurement)
+
+| Metric | Baseline (`perf-ux/daily-opt-2026-12-22`) | Candidate | Delta |
+| --- | ---: | ---: | ---: |
+| 10,000-pt × 10-series chart initial mount + paint (median) | 645.2 ms | 383.8 ms | **-261.4 ms (-40.5%, 1.68×)** |
+| 10,000-pt × 10-series 5× legend visibility toggles (median) | 1,359.7 ms | 367.5 ms | **-992.2 ms (-73.0%, 3.70×)** |
+| 10,000-pt × 10-series 5× series highlight updates (median) | 822.4 ms | 163.3 ms | **-659.1 ms (-80.1%, 5.04×)** |
+| Rendered SVG `<path>` segments / string bytes (10,000-pt × 10 series) | 100,000 / 4.63 MB | 3,010 / 137.5 kB | **-97.0% vertices / -97.0% bytes** |
+| Custom math expressions eval (5,000 rows × 3 exprs, median; checksum diff `0`) | 50.50 ms | 1.60 ms | **-48.90 ms (-96.8%, 31.6×)** |
+| Main entry chunk `index-*.js` (raw / gzip, Vite build) | 413.19 kB / 127.07 kB | 407.89 kB / 127.31 kB | **-5.30 kB raw (-1.3%; 0 warnings)** |
+| Cold-load `DOMContentLoaded` / interactive (5-round interleaved median) | 44.51 ms / 81.74 ms | 43.99 ms / 81.76 ms | **-0.52 ms / +0.02 ms (parity)** |
+
+#### Changes
+1. **Min-max envelope chart decimation, React memoization & compiled custom math expressions (`src/utils/chartDecimation.ts`, `src/utils/chartMathCompiler.ts`, `components/ResultsChart.tsx`, `components/charts/ResultsLineChart.tsx`, `components/charts/InteractiveLegend.tsx`)**:
+   - Added pure per-series min-max envelope decimation (`decimateChartData` / `sliceDataByXDomain`, threshold `1,200` points) inside lazy `ResultsLineChart` so dense trajectories preserve exact start/end points and per-bucket extrema across all visible series while slicing to the zoom domain first so zooming restores full resolution (and CSV/GDAT exports retain full un-decimated rows).
+   - Pre-compiled custom math expressions once via `SafeExpressionEvaluator.compile` (with BNGL complex-name aliasing and safe fallback to `evaluateExpression`) and reused a scratch variable object across synchronous row evaluations instead of re-parsing ASTs and compiling regexes per row.
+   - Wrapped `ResultsLineChart`, `InlineLegend`, and `ExternalLegend` in `React.memo`, stabilized callbacks/derived domains/legend payloads in `ResultsChart`, and guarded `ResizeObserver` `setDimensions` against no-op state updates.
+2. **Lazy-load method-specific simulation options (`components/SimulationControls.tsx`, `components/SimulationMethodOptions.tsx`)**:
+   - Split the 300-line ODE/SSA/PLA/PSA/NFsim advanced options sub-panel (`11.23 kB` raw / `2.16 kB` gzip) into on-demand `SimulationMethodOptions`, keeping the default `Auto` options popover synchronous while preventing bundle growth in `index-*.js`.
+
+### Playwright UX, Keyboard & Accessibility Audit (Light & Dark Themes, `1440x900` & `1280x720`, `@axe-core/playwright`)
+
+| Finding (across 64 light/dark `1440x900` & `1280x720` checks) | Before | After | Resolution |
+| --- | ---: | ---: | --- |
+| Broken keyboard focus entry, Tab trap & Escape return in `SimulationControls` options dialog | 8/8 failed | **0/8** | Wired `useModalFocusTrap` (with optional `shouldRestoreFocusRef` so outside clicks don't steal focus) into `components/SimulationControls.tsx` & `src/hooks/useModalFocusTrap.ts`. |
+| Missing ARIA menu keyboard navigation (`ArrowDown`/`ArrowUp`/`Home`/`End`), Escape focus return & permanent idle `mousedown` listeners in `Dropdown` | 24/24 menu checks failed | **0/24** | Implemented WAI-ARIA Menu Button keyboard navigation, Escape trigger focus restoration, fallback trigger `Enter`/`Space`, and open-only `mousedown` listener in `components/ui/Dropdown.tsx`. |
+| `SimulationModal` React Rules-of-Hooks violation (`return null` before `useMemo`), missing focus trap/Escape cancel, `<h3>` heading order & low contrast | Present | **Fixed** | Moved early return after hooks, wired `useModalFocusTrap` (`onClose={onCancel}`), promoted heading to `<h2>`, and raised WCAG AA contrast in `components/SimulationModal.tsx`. |
+| Model Explorer (`public/umap.html`) `[moderate]` axe violations (`landmark-one-main`, `page-has-heading-one`, `region` ×6), missing ARIA labels & `Enter` on toolbar buttons navigating away | 32 nodes + 4 kbd failures | **0 violations / 0 failures** | Replaced wrapper `<div>`s with `<header>`, `<h1>`, `<main>`, added `aria-label`/`aria-pressed`, guarded button `Enter` in document keydown handler, and hoisted `models.indexOf(model)` out of `.map()` in `findSimilar()`. |
+| Post-fix Playwright UX/keyboard/axe matrix (`light` & `dark` × `1440x900` & `1280x720`) | 40+ failures | **64/64 PASS (0 failures)** | Verified live across all 4 viewport/theme combinations. |
+
+### Verification Gates
+- `npm run type-check`: PASS (0 errors)
+- `npx eslint` on all 11 modified/created `.ts`/`.tsx` files: PASS (0 errors)
+- `npm run check:dead-code` & `node scripts/check-suppression-budget.mjs`: PASS (`files: 4 -> 3`, `exports: 126 -> 124`, `types: 144 -> 140`; `.suppression-budget.json` untouched)
+- `npm run test:fast`: PASS (`112/112` files, `1055/1055` tests, including `4/4` in `tests/ui/ChartDecimationAndPerf.spec.tsx` and `27/27` in `tests/ui/PerfUxAccessibility.spec.tsx`)
+- `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (`1/1`, `2.5s`)
+- `npm run build:quick && npm run build:verify`: PASS (`index-D_elQaQ_.js` `407.89 kB` / `127.31 kB` gzip; 0 Vite chunk-size warnings)
+- `git diff --check origin/perf-ux/daily-opt-2026-12-22` & `.suppression-budget.json`: PASS (0 whitespace issues, `.suppression-budget.json` untouched)
