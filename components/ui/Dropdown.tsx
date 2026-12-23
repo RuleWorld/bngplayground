@@ -9,14 +9,34 @@ interface DropdownProps {
 
 import ReactDOM from 'react-dom';
 
+function getEnabledMenuItems(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])'),
+  ).filter((el) => {
+    if (el.hasAttribute('hidden')) return false;
+    const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+    return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+  });
+}
+
 export const Dropdown: React.FC<DropdownProps> = ({ trigger, children, direction = 'down', align = 'right' }) => {
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const initialFocusModeRef = useRef<'first' | 'last'>('first');
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
-  // Handle click outside
+  const focusTrigger = React.useCallback(() => {
+    const triggerEl = triggerRef.current?.querySelector<HTMLElement>(
+      'button, a[href], [role="button"], [tabindex]:not([tabindex="-1"])',
+    );
+    triggerEl?.focus();
+  }, []);
+
+  // Handle click outside only while menu is open
   useEffect(() => {
+    if (!isOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (
         triggerRef.current &&
@@ -32,7 +52,7 @@ export const Dropdown: React.FC<DropdownProps> = ({ trigger, children, direction
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, []);
+  }, [isOpen]);
 
   // Calculate position
   const updatePosition = React.useCallback(() => {
@@ -99,36 +119,118 @@ export const Dropdown: React.FC<DropdownProps> = ({ trigger, children, direction
     }
   }, [isOpen, updatePosition]);
 
+  // ARIA menu keyboard navigation & focus management while open
   useEffect(() => {
     if (!isOpen) return;
 
-    const handleEsc = (event: KeyboardEvent) => {
+    const items = getEnabledMenuItems(dropdownRef.current);
+    if (items.length > 0) {
+      const target = initialFocusModeRef.current === 'last' ? items[items.length - 1] : items[0];
+      target.focus();
+    }
+    initialFocusModeRef.current = 'first';
+
+    const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
         setIsOpen(false);
+        focusTrigger();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        setIsOpen(false);
+        return;
+      }
+
+      const enabledItems = getEnabledMenuItems(dropdownRef.current);
+      if (enabledItems.length === 0) return;
+
+      const currentIdx = enabledItems.indexOf(document.activeElement as HTMLElement);
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % enabledItems.length;
+        enabledItems[nextIdx].focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const prevIdx = currentIdx <= 0 ? enabledItems.length - 1 : currentIdx - 1;
+        enabledItems[prevIdx].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        enabledItems[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        enabledItems[enabledItems.length - 1].focus();
       }
     };
 
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [isOpen]);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, focusTrigger]);
+
+  const handleTriggerKeyDown = (event: React.KeyboardEvent, existingHandler?: React.KeyboardEventHandler) => {
+    existingHandler?.(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      initialFocusModeRef.current = 'first';
+      setIsOpen(true);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      initialFocusModeRef.current = 'last';
+      setIsOpen(true);
+    }
+  };
 
   return (
     <>
        <div className="inline-block" ref={triggerRef}>
-        {React.isValidElement<{ onClick?: React.MouseEventHandler, 'aria-expanded'?: boolean, 'aria-haspopup'?: string, tabIndex?: number }>(trigger)
+        {React.isValidElement<{
+          onClick?: React.MouseEventHandler;
+          onKeyDown?: React.KeyboardEventHandler;
+          'aria-expanded'?: boolean;
+          'aria-haspopup'?: string;
+          tabIndex?: number;
+        }>(trigger)
           ? React.cloneElement(trigger, {
               onClick: (e: React.MouseEvent) => {
+                initialFocusModeRef.current = 'first';
                 setIsOpen((prev) => !prev);
                 // Call the original onClick if it exists
                 if (trigger.props.onClick) {
                   trigger.props.onClick(e);
                 }
               },
+              onKeyDown: (e: React.KeyboardEvent) => handleTriggerKeyDown(e, trigger.props.onKeyDown),
               'aria-expanded': isOpen,
               'aria-haspopup': 'menu',
               tabIndex: 0,
             })
-          : <span onClick={() => setIsOpen((prev) => !prev)} tabIndex={0} role="button" aria-haspopup="menu" aria-expanded={isOpen}>{trigger}</span>}
+          : (
+            <span
+              onClick={() => {
+                initialFocusModeRef.current = 'first';
+                setIsOpen((prev) => !prev);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  initialFocusModeRef.current = 'first';
+                  setIsOpen((prev) => !prev);
+                  return;
+                }
+                handleTriggerKeyDown(e);
+              }}
+              tabIndex={0}
+              role="button"
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+            >
+              {trigger}
+            </span>
+          )}
       </div>
       {isOpen && ReactDOM.createPortal(
         <div
@@ -158,7 +260,7 @@ export const DropdownItem: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement
   return (
     <button
       {...props}
-      className="block w-full text-left px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 focus:bg-slate-100 dark:focus:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+      className="block w-full text-left px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 focus:bg-slate-100 dark:focus:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500 disabled:opacity-50 disabled:cursor-not-allowed"
       role="menuitem"
     />
   );

@@ -24,6 +24,7 @@ interface UseModalFocusTrapOptions {
   containerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   preferInputFocus?: boolean;
+  shouldRestoreFocusRef?: RefObject<boolean>;
 }
 
 /**
@@ -37,6 +38,7 @@ export function useModalFocusTrap({
   containerRef,
   onClose,
   preferInputFocus = true,
+  shouldRestoreFocusRef,
 }: UseModalFocusTrapOptions): void {
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -98,9 +100,13 @@ export function useModalFocusTrap({
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      if (previouslyFocused && previouslyFocused.isConnected) {
+      if (
+        (!shouldRestoreFocusRef || shouldRestoreFocusRef.current !== false) &&
+        previouslyFocused &&
+        previouslyFocused.isConnected
+      ) {
         previouslyFocused.focus();
       }
     };
-  }, [isOpen, containerRef, preferInputFocus]);
+  }, [isOpen, containerRef, preferInputFocus, shouldRestoreFocusRef]);
 }

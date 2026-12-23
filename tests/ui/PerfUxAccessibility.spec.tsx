@@ -6,6 +6,7 @@ import { render, fireEvent, screen, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { HelpSection } from '../../components/HelpSection';
 import { Modal } from '../../components/ui/Modal';
+import { SimulationModal } from '../../components/SimulationModal';
 import { SimulationControls } from '../../components/SimulationControls';
 import { Button } from '../../components/ui/Button';
 import { ContactMapTab } from '../../components/tabs/ContactMapTab';
@@ -479,5 +480,125 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'INDRA Guide' })).toBeNull();
     expect(document.activeElement).toBe(guideTrigger);
+  });
+
+  it('moves focus into SimulationControls options dialog, traps Tab, and restores trigger focus on Escape', () => {
+    render(
+      <SimulationControls
+        onRun={vi.fn()}
+        isSimulating={false}
+        modelExists={true}
+        model={sampleModel}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Configure simulation options' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: 'Simulation options' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const resetBtn = within(dialog).getByRole('button', { name: 'Reset' });
+    const firstMethodBtn = within(dialog).getByRole('button', { name: 'Select Auto method' });
+    resetBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(firstMethodBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Simulation options' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('supports ARIA menu keyboard navigation and Escape focus restoration in Dropdown', () => {
+    render(
+      <Dropdown trigger={<button type="button">Actions</button>}>
+        <DropdownItem>First item</DropdownItem>
+        <DropdownItem disabled>Disabled item</DropdownItem>
+        <DropdownItem>Last item</DropdownItem>
+      </Dropdown>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Actions' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+    const firstItem = screen.getByRole('menuitem', { name: 'First item' });
+    const lastItem = screen.getByRole('menuitem', { name: 'Last item' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // ArrowDown skips disabled item and moves to Last item
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(lastItem);
+
+    // ArrowDown wraps back to First item
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // End jumps to Last item, Home jumps to First item
+    fireEvent.keyDown(document, { key: 'End' });
+    expect(document.activeElement).toBe(lastItem);
+    fireEvent.keyDown(document, { key: 'Home' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // Escape closes menu and restores focus to trigger
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('safely transitions SimulationModal from closed to open, traps focus, uses h2, and cancels on Escape', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <div>
+        <button type="button">Run Trigger</button>
+        <SimulationModal
+          isGenerating={false}
+          progressMessage=""
+          onCancel={onCancel}
+          model={sampleModel}
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Run Trigger' });
+    trigger.focus();
+
+    // Toggling false -> true must not violate React Rules of Hooks
+    rerender(
+      <div>
+        <button type="button">Run Trigger</button>
+        <SimulationModal
+          isGenerating={true}
+          progressMessage="Generating..."
+          onCancel={onCancel}
+          speciesCount={12}
+          reactionCount={24}
+          iteration={3}
+          model={sampleModel}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Generating Network...');
+    expect(dialog.querySelector('h3')).toBeNull();
+
+    const cancelBtn = within(dialog).getByRole('button', { name: 'Cancel simulation' });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives Model Explorer umap.html semantic header/main landmarks, h1 heading, ARIA controls, and button Enter guard', () => {
+    const html = readFileSync(resolve(process.cwd(), 'public/umap.html'), 'utf8');
+    expect(html).toContain('<header class="header">');
+    expect(html).toContain('<h1 class="title">');
+    expect(html).toContain('<main class="viz">');
+    expect(html).toContain('aria-label="Search models"');
+    expect(html).toContain('id="btn-2d" type="button" class="btn active" aria-pressed="true"');
+    expect(html).toContain('id="btn-3d" type="button" class="btn" aria-pressed="false"');
+    expect(html).toContain("tag === 'BUTTON'");
   });
 });
