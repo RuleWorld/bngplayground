@@ -187,3 +187,37 @@ Used A(b,p~u~p) and B(a) at 100 and 80. Reversible binding used kf = 0.1 and kr 
 - **Medium, previously logged.** The GDAT fit above showed 51 objective evaluations for a budget of 50 and “Did not converge”. **Low, previously logged.** Valid finite runs still emit `line 1:0 mismatched input '<EOF>'` on stderr. Engine behavior was unchanged.
 - Traces showed zero uncaught page errors or failed requests. Four syntax diagnostics and a worker parse error followed deliberate corruption. An empty default catalog prevented initial tool startup, and an object-shaped mock caused `manifest.forEach is not a function` in Model Explorer. Replays with the appropriate local fixtures passed. An empty Recharts legend query was a probe error confirmed via the accessible series buttons.
 - All five new regression cases failed before their fixes. Focused tests (19), type-check, fast (1,056), full safe (896), quick build, dist guard (80 chunks, seven WASM artifacts), Chromium WASM smoke, tool-init, dead-code and suppression gates passed. Stopped the journey preview before rerunning smoke because Vite's per-project preview lock blocked its second server. Changed-file ESLint had zero errors and three existing warnings. Repository lint reported 178 errors outside this diff (179 on base). Raw Knip still lists unused items within budget.
+
+---
+
+## 2026-12-22
+
+**Seed** `2026-12-22-c1420a5a85160cad9938662b` combines the New York date with 96 random bits. Python `random.Random(seed)` chose from blank, gallery, partial, share, narrow and shuffled editor, solver, analysis, visual, persistence, smoke. The last eight hex digits scaled by 2⁻³² picked gallery card 3 of 4. Chromium used local Vite preview at 1440 × 900. The gallery served local binding and phosphorylation fixtures under AB, ABC, ABp and ABC_ssa. The selected ABC_ssa fixture had A0 = 200. No remote catalog was needed.
+
+**Base** #1203 at `c5538bf4` was the newest non-conflicting chaos PR. Reviewed #1197–1198 and #1199–1206, including the prior fitting, scan, comparison, graph, validation, worker and WASM changes. No pending reports.
+
+### Journey in drawn order
+
+1. **Analysis.** Used A0 = 100, B0 = 80, kf = 0.1, kr = 0.05, kcat = 0.2, 80 steps through t = 40. Ran 1D Scan, Steady State, local sensitivity (FIM), fit Auto-Generate, bifurcation continuation, What-If comparison and temporal firing analysis. Switching to an X/Y model cleared the scan curve and old labels. Inspected Sobol, Profile Likelihood, ABC-SMC, Verification, PK/PD and Jupyter Export without running them. Probed automatic Flux Analysis separately below.
+2. **Persistence.** Saved alpha01 and beta88, compared kf 0.1 → 0.88 and restored 0.1. Shared 0.42 in a new page and retained it through full reload. Exported and re-imported BNGL (612 bytes) and SBML (4,304 bytes) with Run enabled. Downloaded NET, ODE and the chart ZIP. Pasted its GDAT into fitting, matched 81 times × 3 observables and ran Nelder-Mead.
+3. **Solvers.** Switched to Network during the run sequence. ODE, SSA, NFsim, PLA, PSA and Auto each rendered three curves. With A0 = 5,000,000 and B0 = 4,000,000, edited kf to 0.98 during SSA, cancelled, saw “Simulation cancelled.” and regained Run. Undo/redo restored 0.1/0.98. A rapid ODE double-click returned three curves.
+4. **Editor.** Sliders changed code and plot. Running directly after changing kf to 5 changed the curve and renaming PhosA showed PhosA_NEW. Broken syntax on lines 4, 7 and 10 produced four markers, cleared three curves and disabled Run. Switched to Designer and renamed the document.
+5. **Initialization.** `npm run test:tool-init` passed ODE, SSA and NF using the local fixture. No `test:mcp-conformance` script exists.
+6. **Visualization.** Drag zoom changed the x-axis to 2–34. Legend toggling reduced three curves to two. Checked log scale, chart export, Contact Map, Regulatory, Rules, Influence, Network Analysis and Rule Cartoons. Explicit Reaction → Run Analysis replay produced 4 nodes, 5 edges and 3 visible canvases. Rotated and zoomed Model Explorer, toggled 3D/2D and confirmed “3D • 426 models”. Ran an ensemble and selected Run #0 in trajectory UMAP. At 1024 × 680, Time Courses and Network with Explorer closed/open had 1024 px document width and no detected clipped controls. Toggled dark mode.
+
+### Reproduced flux issues and rebuilt-preview checks
+
+For all four, define k = 0.1 and 56 molecule types M0() through M55(), each seeded at 10. Observe M0(). Add 55 rules Step0 through Step54 converting Mi() to M(i+1)(), plus Gain and Loss as below, all at k. Run ODE to 2 over 10 steps. Open Analysis → Flux Analysis. Compare the DOM, Current view CSV and Full result ZIP.
+
+| Severity | Reproduction and evidence on base | Verified result |
+|---|---|---|
+| High | Focus M0(). Gain M0() → M0() + M0() was blue and exported as neutral. Focus M1(). Loss M1() + M1() → M1() was also neutral. Checking presence on each side ignored copy counts. | `63a6891e` counts exact species. Gain became green/production and Loss red/consumption. Equal copies remain neutral. |
+| High | Download either CSV and inspect the full flux-result JSON. The rate constant was 0.1 but the rate field was 0 because the UI parsed k as a float. | `e52d1a3f` preserves the rate expression as text. All 57 rows and JSON entries retained k. A scaled expression is covered by the regression test. |
+| Medium | Select Top N → All. The channel count and full CSV had 57 reactions, but the table and Current view CSV stopped at 50. The settings recorded 50. | `f74ba6b4` showed and downloaded 57 and recorded all. Returning to 5 limited both views. |
+| High | Change Time Point from index 10 to 1. Immediately after the change event the heading said [0, 0.2000] but Loss still showed 7.109e+0 from t = 2 and Export remained enabled. It later changed to 1.669e+0. Help also called the integral an instantaneous rate. | `ee13b34a` removed the stale heading, table and Export synchronously. The new result showed 1.669e+0 and restored Export. Help describes the integration interval. Failed and mismatched responses show errors. |
+
+### Other observations and verification
+
+- **Medium, previously logged.** Run the GDAT fit above with budget 50. The result reported 51 objective evaluations and “Did not converge”. **Low, previously logged.** Valid finite runs still print `line 1:0 mismatched input '<EOF>'` (465 entries in the main trace). Both remain open.
+- The trace had no page errors or failed requests. Four syntax errors and one worker diagnostic followed the deliberate corruption. Five 200 ms probe timeouts checked for absent textareas. An initial fixture used IDs missing from the gallery and a legacy legend query returned an empty list. Replayed the seeded journey with registered IDs and accessible series buttons.
+- Six focused Vitest cases passed. The original behavior failed targeted checks before each fix. All 57 reaction names and integrated values matched between full downloads before and after. Type-check, changed-file ESLint, fast (1,062), full safe (896), quick build, dist verification (80 chunks, seven WASM artifacts), Chromium WASM smoke, tool-init, dead-code and suppression gates passed. Full ESLint output matched the untouched base byte for byte (178 errors and 541 warnings). Raw Knip reported unused items within the existing budget.
