@@ -773,14 +773,14 @@ export const VisualizationPanel: React.FC<VisualizationPanelProps> = ({
           <div role="tabpanel" id="viz-tabpanel-6" aria-labelledby="viz-tab-6" aria-label="Flux analysis" className="flex-1 min-h-0 flex flex-col overflow-y-auto">
             <HelpSection
               title="Flux Analysis"
-              description="Quantify the dynamic flow of material through each reaction. Identify which reactions are the main 'drivers' of the system at any given time point."
+              description="Compare the accumulated flux through each reaction from time zero to the selected time."
               features={[
                 "Production vs. Consumption breakdown",
-                "Time-point specific flux vectors",
+                "Integrated reaction fluxes",
                 "Top-N reaction filtering",
                 "Species-specific flux focus"
               ]}
-              plotDescription="Green bars represent species production; Red bars represent consumption. The length of the bar indicates the magnitude of the flux (rate) at the selected time point."
+              plotDescription="Bar length shows the integrated reaction flux over the selected interval. For a focus species, green indicates net production, red indicates net consumption and blue indicates no net change."
             />
             <ErrorBoundary label="tab:flux-analysis">
               <div className="flex-1 min-h-0">
