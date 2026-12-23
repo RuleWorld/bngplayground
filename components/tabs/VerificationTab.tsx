@@ -7,15 +7,58 @@ import { ResultsExportControl } from '../ResultsExportDialog';
 import { createStructuredAnalysisResultsExportDescriptor } from '../../services/resultsExport';
 
 // Constraint operators
-type ConstraintOperator = '<' | '<=' | '>' | '>=' | '==' | 'constant';
+export type ConstraintOperator = '<' | '<=' | '>' | '>=' | '==' | 'constant';
 
-interface Constraint {
+export interface VerificationConstraint {
     id: string;
     observable: string;
     operator: ConstraintOperator;
     value: string; // Can be a number or reference like "Initial(X)"
     tolerance?: number; // For 'constant' and '==' operators
 }
+
+export interface VerificationConstraintValidation {
+    valueError: string | null;
+    toleranceError: string | null;
+}
+
+export function operatorUsesTolerance(operator: ConstraintOperator): boolean {
+    return operator === '==' || operator === 'constant';
+}
+
+export function validateVerificationConstraint(
+    constraint: Pick<VerificationConstraint, 'operator' | 'value' | 'tolerance'>,
+    observableNames: readonly string[],
+): VerificationConstraintValidation {
+    let valueError: string | null = null;
+    if (constraint.operator !== 'constant') {
+        const trimmed = constraint.value.trim();
+        if (!trimmed) {
+            valueError = 'Enter a target number (e.g. 100) or Initial(ObservableName).';
+        } else if (/^initial\(/i.test(trimmed)) {
+            const refMatch = trimmed.match(/^initial\(\s*([^)]+?)\s*\)$/i);
+            const refObs = refMatch?.[1]?.trim();
+            if (!refObs) {
+                valueError = `Invalid initial reference "${constraint.value}". Use Initial(ObservableName).`;
+            } else if (observableNames.length > 0 && !observableNames.includes(refObs)) {
+                valueError = `Observable "${refObs}" referenced by ${trimmed} is not in this model.`;
+            }
+        } else if (!Number.isFinite(Number(trimmed))) {
+            valueError = `Invalid value "${constraint.value}". Enter a finite number or Initial(ObservableName).`;
+        }
+    }
+
+    let toleranceError: string | null = null;
+    if (operatorUsesTolerance(constraint.operator) && constraint.tolerance !== undefined) {
+        if (!Number.isFinite(constraint.tolerance) || constraint.tolerance < 0) {
+            toleranceError = 'Tolerance must be a non-negative number (e.g. 0.01).';
+        }
+    }
+
+    return { valueError, toleranceError };
+}
+
+type Constraint = VerificationConstraint;
 
 interface ConstraintResult {
     constraintId: string;
@@ -167,10 +210,11 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             }
         }
 
+        const usesTolerance = operatorUsesTolerance(constraint.operator);
         const rawTolerance = constraint.tolerance;
         const tolerance =
             rawTolerance === undefined || Number.isNaN(rawTolerance) ? 0.01 : rawTolerance;
-        if (!Number.isFinite(tolerance) || tolerance < 0) {
+        if (usesTolerance && (!Number.isFinite(tolerance) || tolerance < 0)) {
             return {
                 constraintId: constraint.id,
                 passed: false,
@@ -251,9 +295,30 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         return computedVerificationResults;
     }, [computedVerificationResults, manualVerifiedResults, results]);
 
+    const validationById = useMemo(() => {
+        const map = new Map<string, VerificationConstraintValidation>();
+        for (const constraint of constraints) {
+            map.set(constraint.id, validateVerificationConstraint(constraint, observableNames));
+        }
+        return map;
+    }, [constraints, observableNames]);
+
+    const validationErrors = useMemo(() => {
+        const messages: string[] = [];
+        constraints.forEach((constraint, idx) => {
+            const v = validationById.get(constraint.id);
+            if (v?.valueError) messages.push(`Row ${idx + 1} (${constraint.observable || 'Observable'}): ${v.valueError}`);
+            if (v?.toleranceError) messages.push(`Row ${idx + 1} (${constraint.observable || 'Observable'}): ${v.toleranceError}`);
+        });
+        return messages;
+    }, [constraints, validationById]);
+
+    const hasValidationErrors = validationErrors.length > 0;
+    const hasSimulationData = Boolean(results && results.data && results.data.length > 0);
+
     // Explicit re-verification trigger for the Run Verification button
     const runVerification = useCallback(() => {
-        if (!results || !results.data || results.data.length === 0 || constraints.length === 0) {
+        if (!results || !results.data || results.data.length === 0 || constraints.length === 0 || hasValidationErrors) {
             setManualVerifiedResults(null);
             return;
         }
@@ -261,7 +326,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
             resultsRef: results,
             items: constraints.map(evaluateConstraint),
         });
-    }, [constraints, evaluateConstraint, results]);
+    }, [constraints, evaluateConstraint, hasValidationErrors, results]);
 
     const passedCount = verificationResults.filter(r => r.passed).length;
     const failedCount = verificationResults.filter(r => !r.passed).length;
@@ -280,7 +345,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
         };
     }), [constraints, verificationResults]);
     const exportDescriptor = useMemo(() => {
-        if (!results || verificationResults.length === 0 || exportRows.length === 0) return null;
+        if (!results || verificationResults.length === 0 || exportRows.length === 0 || hasValidationErrors) return null;
         const headers = ['constraint_id', 'observable', 'operator', 'value', 'tolerance', 'passed', 'failed_at', 'message'];
         return createStructuredAnalysisResultsExportDescriptor({
             analysisType: 'Model verification',
@@ -306,7 +371,7 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 headers,
             },
         });
-    }, [constraints, exportRows, modelSource, results, verificationResults]);
+    }, [constraints, exportRows, hasValidationErrors, modelSource, results, verificationResults]);
 
     return (
         <div className="flex flex-col h-full gap-4 p-4">
@@ -356,6 +421,8 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                 const resultsMap = new Map(verificationResults.map(r => [r.constraintId, r]));
                                 return constraints.map((constraint) => {
                                     const result = resultsMap.get(constraint.id);
+                                    const validation = validationById.get(constraint.id);
+                                    const usesTolerance = operatorUsesTolerance(constraint.operator);
                                     return (
                                         <tr key={constraint.id} className="border-b border-slate-200 dark:border-slate-700 dark:border-slate-700 hover:bg-slate-50 dark:bg-slate-900/50 dark:hover:bg-slate-800/50">
                                         <td className="p-2">
@@ -386,16 +453,17 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                                 value={constraint.value}
                                                 onChange={(e) => updateConstraint(constraint.id, 'value', e.target.value)}
                                                 placeholder="e.g., 100 or Initial(X)"
-                                                className="w-32"
+                                                className={`w-32 ${validation?.valueError ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''}`}
                                                 disabled={constraint.operator === 'constant'}
                                                 aria-label="Constraint value"
+                                                aria-invalid={Boolean(validation?.valueError) || undefined}
                                             />
                                         </td>
                                         <td className="p-2">
                                             <Input
                                                 type="number"
-                                                value={constraint.tolerance ?? ''}
-                                                placeholder="0.01"
+                                                value={usesTolerance ? (constraint.tolerance ?? '') : ''}
+                                                placeholder={usesTolerance ? '0.01' : 'N/A'}
                                                 onChange={(e) => {
                                                     const raw = e.target.value.trim();
                                                     updateConstraint(
@@ -406,8 +474,11 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                                                 }}
                                                 step="0.001"
                                                 min="0"
-                                                className="w-20"
+                                                disabled={!usesTolerance}
+                                                title={usesTolerance ? 'Relative tolerance for equality/constant check' : "Tolerance only applies to '=' and 'Constant' constraints"}
+                                                className={`w-20 ${validation?.toleranceError ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''}`}
                                                 aria-label="Constraint tolerance"
+                                                aria-invalid={Boolean(validation?.toleranceError) || undefined}
                                             />
                                         </td>
                                         <td className="p-2">
@@ -475,12 +546,30 @@ export const VerificationTab: React.FC<VerificationTabProps> = ({ model, results
                 </div>
             )}
 
+            {/* Validation Errors */}
+            {hasValidationErrors && (
+                <div
+                    role="alert"
+                    className="p-3 rounded-md border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                    <p className="font-semibold">Fix invalid constraint inputs before verifying:</p>
+                    {validationErrors.map((msg, idx) => (
+                        <p key={idx}>• {msg}</p>
+                    ))}
+                </div>
+            )}
+
             {/* Run Verification Button */}
             {constraints.length > 0 && (
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                    {!hasSimulationData && (
+                        <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+                            Run a simulation first to verify constraints.
+                        </p>
+                    )}
                     <Button
                         onClick={runVerification}
-                        disabled={!results || !results.data?.length}
+                        disabled={!hasSimulationData || hasValidationErrors}
                     >
                         Run Verification
                     </Button>
