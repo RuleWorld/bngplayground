@@ -15,7 +15,7 @@ export const ExternalLegend: React.FC<{
   onToggle: (name: string) => void;
   onIsolate: (name: string) => void;
   highlighted?: Set<string>;
-}> = ({ entries, visible, onToggle, onIsolate, highlighted }) => {
+}> = React.memo(({ entries, visible, onToggle, onIsolate, highlighted }) => {
   const highlightedSet = highlighted;
 
   return (
@@ -56,7 +56,8 @@ export const ExternalLegend: React.FC<{
       </div>
     </div>
   );
-};
+});
+ExternalLegend.displayName = 'ExternalLegend';
 
 export interface LegendPayloadEntry {
   value: string;
@@ -69,7 +70,7 @@ export const InlineLegend: React.FC<{
   payload?: LegendPayloadEntry[];
   onToggle: (name: string) => void;
   onIsolate: (name: string) => void;
-}> = ({ payload, onToggle, onIsolate }) => {
+}> = React.memo(({ payload, onToggle, onIsolate }) => {
   if (!payload || payload.length === 0) return null;
 
   return (
@@ -112,7 +113,8 @@ export const InlineLegend: React.FC<{
       })}
     </div>
   );
-};
+});
+InlineLegend.displayName = 'InlineLegend';
 
 export function formatYAxisTick(value: unknown): string {
   if (typeof value !== 'number') return String(value);

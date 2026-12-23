@@ -233,7 +233,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     }
   }, [hasGenerationError, generationErrors, modelType, drugName, route, dose, onCodeChange, onSimulate, dosingEvents, dosingInterval]);
 
-  // Auto-compute PK metrics from results via BNG3 NCA when Worker/bnglService available
+  // Compute PK metrics from results via BNG3 NCA when Worker/bnglService available
   React.useEffect(() => {
     if (!results || !results.data || results.data.length === 0) return;
     if (!Number.isFinite(dose) || dose <= 0) {
@@ -249,12 +249,11 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
     const concs = results.data.map(d => Number(d[obsName] ?? 0));
     let cancelled = false;
 
-    const run = async () => {
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
       if (typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
-        if (!cancelled) {
-          setPkMetrics(null);
-          setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
-        }
+        setPkMetrics(null);
+        setError('BNG3 NCA requires the Web Worker BNG3 analyzer.');
         return;
       }
 
@@ -293,9 +292,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
         setPkMetrics(null);
         setError(err instanceof Error ? err.message : String(err));
       }
-    };
-
-    void run();
+    });
     return () => {
       cancelled = true;
     };
@@ -552,7 +549,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                 </div>
               ))}
               {dosingEvents.length > 10 && (
-                <p className="text-xs text-slate-400">...and {dosingEvents.length - 10} more</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">...and {dosingEvents.length - 10} more</p>
               )}
             </div>
           </Card>
@@ -575,21 +572,21 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                   ['MRT', displayedPkMetrics.MRT, 'hr'],
                 ] as [string, number, string][]).map(([label, value, unit]) => (
                   <div key={label} className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-slate-500 shrink-0">{label}</span>
+                    <span className="text-slate-600 dark:text-slate-300 shrink-0">{label}</span>
                     <span className="font-mono text-slate-700 dark:text-slate-200 text-right truncate">
-                      {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-400">{unit}</span>
+                      {isFinite(value) ? value.toPrecision(4) : '—'} <span className="text-slate-600 dark:text-slate-300">{unit}</span>
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400">Run simulation to compute metrics.</p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">Run simulation to compute metrics.</p>
             )}
             <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700">
-              <h4 className="text-xs font-semibold text-slate-500 mb-1">Therapeutic Window</h4>
+              <h4 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Therapeutic Window</h4>
               <div className="space-y-1">
                 <div className="flex items-center gap-1">
-                  <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-400 w-10 shrink-0">Min:</label>
+                  <label htmlFor="pkpd-therapeutic-min" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Min:</label>
                   <input
                     id="pkpd-therapeutic-min"
                     type="number"
@@ -605,7 +602,7 @@ export const PKPDTab: React.FC<PKPDTabProps> = ({
                   />
                 </div>
                 <div className="flex items-center gap-1">
-                  <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-400 w-10 shrink-0">Max:</label>
+                  <label htmlFor="pkpd-therapeutic-max" className="text-[10px] text-slate-600 dark:text-slate-300 w-10 shrink-0">Max:</label>
                   <input
                     id="pkpd-therapeutic-max"
                     type="number"

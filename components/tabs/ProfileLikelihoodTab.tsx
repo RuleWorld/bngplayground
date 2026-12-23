@@ -1,5 +1,5 @@
 import { secureRandom } from "../../src/utils/secureRandom";
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BNGLModel } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -102,6 +102,16 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<ExperimentalDataPoint[]>([]);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model]);
 
   const configValidation = validateProfileLikelihoodConfig({
     nGrid: nGridInput,
@@ -114,6 +124,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
   if (model !== prevModel) {
     setPrevModel(model);
+    setIsAnalyzing(false);
     setResults(null);
     setError(null);
     setCompletedModelSource(null);
@@ -137,6 +148,13 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
 
 
 
+  const handleCancel = () => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsAnalyzing(false);
+  };
+
   const handleRun = async () => {
     if (!model || selectedParams.length === 0) return;
 
@@ -156,6 +174,11 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+    const runId = ++runGenerationRef.current;
+
     setIsAnalyzing(true);
     setError(null);
     setResults(null);
@@ -163,7 +186,6 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
     setCompletedExperimentalData([]);
 
     try {
-      const abortController = new AbortController();
       const source = bnglText || getRegisteredModelSource(model);
       if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
         throw new Error('Profile likelihood requires the loaded BNGL source and BNG3 WASM worker.');
@@ -201,6 +223,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         parameterOverrides,
         analysisOptions: { ...common, initial_guess: initial, method: 'nelder_mead', max_evaluations: 1000 },
       }, { signal: abortController.signal });
+      if (runGenerationRef.current !== runId || abortController.signal.aborted) return;
       validateFit(fit, common.lower_bounds, common.upper_bounds);
       if (!fit.converged) throw new Error('The baseline fit did not converge. Check the bounds and data.');
 
@@ -228,6 +251,8 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
         maxReoptEval: 80,
         signal: abortController.signal,
       });
+
+      if (runGenerationRef.current !== runId || abortController.signal.aborted) return;
 
       if (!Number.isFinite(profile.baselineSSR) || !Number.isFinite(profile.threshold) ||
           profile.threshold <= profile.baselineSSR) {
@@ -266,11 +291,16 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
       setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
     } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        setError(err.message || 'Analysis failed');
+      if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
+        setError(err?.message || 'Analysis failed');
       }
     } finally {
-      setIsAnalyzing(false);
+      if (abortControllerRef.current === abortController) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -431,6 +461,16 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
               )}
             </Button>
 
+            {isAnalyzing && (
+              <Button
+                variant="danger"
+                onClick={handleCancel}
+                className="w-full h-9 text-xs font-semibold"
+              >
+                Cancel
+              </Button>
+            )}
+
             {error && (
               <div className="mt-4">
                 <StatusMessage status={{ type: 'error', message: error }} onClose={() => setError(null)} />
@@ -557,7 +597,7 @@ export const ProfileLikelihoodTab: React.FC<ProfileLikelihoodTabProps> = ({ mode
                   const dataObsNames = Object.keys(parsed[0].values);
                   const sharedObsNames = dataObsNames.filter(n => model.observables.map(o => o.name).includes(n));
                   return (
-                    <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-600' : 'text-amber-500'}`}>
+                    <span className={`font-bold ${sharedObsNames.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}`}>
                       {sharedObsNames.length > 0 ? `✓ ${parsed.length} TP | ${sharedObsNames.length} Matching Obs` : `⚠️ No matching observables!`}
                     </span>
                   );

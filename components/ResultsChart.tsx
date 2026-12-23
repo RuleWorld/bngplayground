@@ -4,10 +4,12 @@ import { CHART_COLORS } from '../src/utils/chartColors';
 import { Card } from './ui/Card';
 import { CustomExpression, evaluateExpression } from './ExpressionInputPanel';
 import type { ChartZoomDomain } from './charts/ResultsLineChart';
+import { compileChartMathExpression } from '../src/utils/chartMathCompiler';
 
 import { InlineLegend } from './charts/InteractiveLegend';
 import { ResultsExportControl } from './ResultsExportDialog';
 import { getRegisteredModelSource } from '../services/modelSourceRegistry';
+import { bnglService } from '../services/bnglService';
 
 const ResultsLineChart = React.lazy(() => import('./charts/ResultsLineChart'));
 
@@ -230,11 +232,17 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   useEffect(() => {
     if (!wrapperRef) return;
 
+    const updateDimensions = (nextWidth: number, nextHeight: number) => {
+      if (nextWidth <= 0 || nextHeight <= 0) return;
+      setDimensions((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight }
+      );
+    };
+
     const rafId = window.requestAnimationFrame(() => {
-      setDimensions({
-        width: wrapperRef.offsetWidth,
-        height: wrapperRef.offsetHeight,
-      });
+      updateDimensions(wrapperRef.offsetWidth, wrapperRef.offsetHeight);
     });
 
     const observer = new ResizeObserver(entries => {
@@ -242,9 +250,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
         const entry = entries[0];
         if (entry) {
           const { width, height } = entry.contentRect;
-          if (width > 0 && height > 0) {
-            setDimensions({ width, height });
-          }
+          updateDimensions(width, height);
         }
       });
     });
@@ -283,7 +289,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
 
     let cancelled = false;
     void (async () => {
-      const { bnglService } = await import('../services/bnglService');
       if (typeof bnglService.evalObservable !== 'function') return;
       const next: Record<string, { indices: number[]; weights: number[] }> = {};
       for (const expr of bnglExpressions) {
@@ -372,42 +377,66 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       console.warn('[ResultsChart] Cannot compute BNGL expressions - missing speciesData or speciesHeaders');
     }
 
+    // Pre-compile custom math expressions once across the entire trajectory
+    const samplePoint = sourceData[0];
+    const sampleSpeciesPoint = sourceSpeciesData?.[0];
+    const mathVariableNames = new Set<string>(['time']);
+    if (model?.parameters) {
+      for (const pName of Object.keys(model.parameters)) mathVariableNames.add(pName);
+    }
+    if (samplePoint) {
+      for (const key of Object.keys(samplePoint)) {
+        if (key !== 'time' && typeof samplePoint[key] === 'number') mathVariableNames.add(key);
+      }
+    }
+    if (sampleSpeciesPoint) {
+      for (const sName of Object.keys(sampleSpeciesPoint)) mathVariableNames.add(sName);
+    }
+    const variableNameList = Array.from(mathVariableNames);
+    const compiledMathEvaluators = new Map<string, ((vars: Record<string, number>) => number | null) | null>();
+    for (const expr of expressions) {
+      if (expr.type !== 'bngl') {
+        compiledMathEvaluators.set(expr.id, compileChartMathExpression(expr.expression, variableNameList));
+      }
+    }
+
+    // Reuse a single scratch variable map across synchronous row evaluations to avoid per-row GC churn
+    const variables: Record<string, number> = {
+      ...(model?.parameters ?? {}),
+      time: 0,
+    };
+
     return sourceData.map((point, index) => {
       const newPoint: Record<string, any> = { ...point };
-
-      // Build variables for math expression evaluation
-      const variables: Record<string, number> = { 
-        time: point.time ?? 0,
-        ...(model?.parameters ?? {})
-      };
+      variables.time = point.time ?? 0;
 
       // Add observable data
-      Object.keys(point).forEach((key) => {
+      for (const key of Object.keys(point)) {
         if (key !== 'time' && typeof point[key] === 'number') {
           variables[key] = point[key];
         }
-      });
+      }
 
       // Add species concentration data if available
       const speciesPoint = sourceSpeciesData?.[index];
       if (speciesPoint) {
-        Object.keys(speciesPoint).forEach(sName => {
+        for (const sName of Object.keys(speciesPoint)) {
           variables[sName] = speciesPoint[sName];
-        });
+        }
       }
 
       // Evaluate each expression
-      expressions.forEach((expr) => {
+      for (let eIdx = 0; eIdx < expressions.length; eIdx++) {
+        const expr = expressions[eIdx];
         if (expr.type === 'bngl') {
-          // Use pre-computed BNGL values
           const values = bnglExpressionValues.get(expr.name);
           newPoint[expr.name] = values ? values[index] : 0;
         } else {
-          // Math expression: evaluate using all variables (observables, params, species)
-          const value = evaluateExpression(expr.expression, variables);
+          const compiled = compiledMathEvaluators.get(expr.id);
+          const value = compiled ? compiled(variables) : evaluateExpression(expr.expression, variables);
           newPoint[expr.name] = value ?? 0;
         }
-      });
+      }
 
       return newPoint;
     });
@@ -460,58 +489,60 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       });
   }, [chartData, plotSeriesKeys, xAxisScale, yAxisScale]);
 
-  const handleMouseDown = (e: any) => {
+  const handleMouseDown = useCallback((e: any) => {
     if (e && e.activeLabel) {
       setSelection({
         x1: e.activeLabel, x2: e.activeLabel,
         y1: e.activeCoordinate.y, y2: e.activeCoordinate.y // Placeholder
       });
     }
-  };
+  }, []);
 
-  const handleMouseMove = (e: any) => {
-    if (selection && e && e.activeLabel) {
-      setSelection({ ...selection, x2: e.activeLabel });
+  const handleMouseMove = useCallback((e: any) => {
+    if (e && e.activeLabel) {
+      setSelection((prev) => (prev ? { ...prev, x2: e.activeLabel } : null));
     }
-  };
+  }, []);
 
-  const handleMouseUp = () => {
-    if (selection) {
-      const { x1, x2 } = selection;
-      if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
-        const newDomain: ZoomDomain = {
-          x1: Math.min(x1, x2),
-          x2: Math.max(x1, x2),
-          y1: 'dataMin',
-          y2: 'dataMax'
-        };
-        setZoomHistory([...zoomHistory, newDomain]);
+  const handleMouseUp = useCallback(() => {
+    setSelection((prev) => {
+      if (prev) {
+        const { x1, x2 } = prev;
+        if (typeof x1 === 'number' && typeof x2 === 'number' && Math.abs(x1 - x2) > 0.001) {
+          const newDomain: ZoomDomain = {
+            x1: Math.min(x1, x2),
+            x2: Math.max(x1, x2),
+            y1: 'dataMin',
+            y2: 'dataMax'
+          };
+          setZoomHistory((history) => [...history, newDomain]);
+        }
       }
-      setSelection(null);
-    }
-  };
+      return null;
+    });
+  }, []);
 
-  const handleDoubleClick = () => {
+  const handleDoubleClick = useCallback(() => {
     setZoomHistory([]);
-  };
+  }, []);
   const filterVisibleSpecies = useCallback((name: string) => {
     if (filterMode === 'all') return true;
     if (filterMode === 'search') return searchTerm.trim() === '' ? true : name.toLowerCase().includes(searchTerm.toLowerCase());
     return true;
   }, [filterMode, searchTerm]);
   const currentDomain = zoomHistory.length > 0 ? zoomHistory[zoomHistory.length - 1] : undefined;
-  const highlightSet = new Set(highlightedSeries);
+  const highlightSet = useMemo(() => new Set(highlightedSeries), [highlightedSeries]);
 
   // Use external legend for consistent layout and spacing
   const useExternalLegend = true;
 
   const chartMarginBottom = 36;
 
-  const handleToggleSeries = (name: string) => {
+  const handleToggleSeries = useCallback((name: string) => {
     onVisibleSpeciesChange(toggleSetMember(visibleSpecies, name));
-  };
+  }, [onVisibleSpeciesChange, visibleSpecies]);
 
-  const handleLegendHighlight = (name: string) => {
+  const handleLegendHighlight = useCallback((name: string) => {
     // If only this one is currently visible, toggle back to showing all
     if (visibleSpecies.size === 1 && visibleSpecies.has(name)) {
       // Restore all from the current filtered list (or all available headers)
@@ -520,7 +551,98 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       // Isolate just this one
       onVisibleSpeciesChange(new Set([name]));
     }
-  };
+  }, [onVisibleSpeciesChange, speciesToPlot, visibleSpecies]);
+
+  const formatAxisValue = useCallback((value: number, axis: 'x' | 'y') => {
+    if (axis === 'x' && xAxisScale === 'log') {
+      return Number.isFinite(value) ? value.toFixed(3) : String(value);
+    }
+    if (axis === 'y' && yAxisScale === 'log') {
+      return Number.isFinite(value) ? value.toFixed(3) : String(value);
+    }
+    const abs = Math.abs(value);
+    if (abs === 0) return '0';
+    if (abs >= 1e9) return (value / 1e9).toFixed(1) + 'B';
+    if (abs >= 1e6) return (value / 1e6).toFixed(1) + 'M';
+    if (abs >= 1e3) return (value / 1e3).toFixed(1) + 'K';
+    if (abs > 0 && abs < 1e-3) return value.toExponential(2);
+    if (abs < 0.01) return value.toPrecision(2);
+
+    // Check if it's an integer to avoid 1.00 or 2.00, but keep 1.50
+    if (Number.isInteger(value)) return value.toString();
+
+    // For values between 0.01 and 1000, use up to 2 decimal places but trim unnecessary zeros
+    const formatted = value.toFixed(2);
+    return formatted.replace(/\.?0+$/, '');
+  }, [xAxisScale, yAxisScale]);
+
+  const timeKey = xAxisScale === 'log' ? '__time' : 'time';
+
+  const xDomain = useMemo<readonly [number | 'dataMin', number | 'dataMax']>(() => {
+    if (currentDomain) return [currentDomain.x1, currentDomain.x2] as const;
+    if (xAxisScale !== 'log' || plotData.length === 0) return ['dataMin', 'dataMax'] as const;
+
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (let i = 0; i < plotData.length; i++) {
+      const val = plotData[i][timeKey];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        if (val < minVal) minVal = val;
+        if (val > maxVal) maxVal = val;
+      }
+    }
+    if (minVal === Infinity || maxVal === -Infinity) return ['dataMin', 'dataMax'] as const;
+    const padding = Math.max(1e-6, maxVal - minVal) * 0.08;
+    return [minVal, maxVal + padding] as const;
+  }, [currentDomain, plotData, timeKey, xAxisScale]);
+
+  const yDomain = useMemo<readonly [number | 'dataMin', number | 'dataMax']>(() => {
+    if (currentDomain) return [currentDomain.y1, currentDomain.y2] as const;
+    if (yAxisScale !== 'log') return [0, 'dataMax'] as const;
+    if (plotData.length === 0) return ['dataMin', 'dataMax'] as const;
+
+    const activeLogKeys = plotSeriesKeys
+      .filter((key) => visibleSpecies.has(key))
+      .map((key) => `__${key}`);
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (let i = 0; i < plotData.length; i++) {
+      const point = plotData[i];
+      for (let k = 0; k < activeLogKeys.length; k++) {
+        const val = point[activeLogKeys[k]];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          if (val < minVal) minVal = val;
+          if (val > maxVal) maxVal = val;
+        }
+      }
+    }
+    if (minVal === Infinity || maxVal === -Infinity) return ['dataMin', 'dataMax'] as const;
+    const padding = Math.max(1e-6, maxVal - minVal) * 0.08;
+    return [minVal - padding, maxVal + padding] as const;
+  }, [currentDomain, plotData, plotSeriesKeys, visibleSpecies, yAxisScale]);
+
+  const filteredSpecies = useMemo(
+    () => speciesToPlot.filter(filterVisibleSpecies).map((name, colorIndex) => ({ name, colorIndex })),
+    [speciesToPlot, filterVisibleSpecies],
+  );
+
+  const legendPayload = useMemo(
+    () => [
+      ...filteredSpecies.map(({ name, colorIndex }) => ({
+        value: name,
+        color: CHART_COLORS[colorIndex % CHART_COLORS.length],
+        inactive: !visibleSpecies.has(name),
+      })),
+      ...expressions
+        .filter((expr) => filterVisibleSpecies(expr.name))
+        .map((expr) => ({
+          value: expr.name,
+          color: expr.color,
+          inactive: !visibleSpecies.has(expr.name),
+        })),
+    ],
+    [expressions, filterVisibleSpecies, filteredSpecies, visibleSpecies],
+  );
 
   const buildExportDescriptor = useCallback(async () => {
     if (!results) return null;
@@ -565,82 +687,6 @@ export const ResultsChart: React.FC<ResultsChartProps & {
   const yAxisBaseLabel = isNFsimMode ? 'Counts' : 'Concentration';
   const yAxisLabel = yAxisScale === 'log' ? `log(${yAxisBaseLabel})` : yAxisBaseLabel;
   const xAxisLabel = xAxisScale === 'log' ? 'log(Time)' : 'Time';
-
-  const formatAxisValue = (value: number, axis: 'x' | 'y') => {
-    if (axis === 'x' && xAxisScale === 'log') {
-      return Number.isFinite(value) ? value.toFixed(3) : String(value);
-    }
-    if (axis === 'y' && yAxisScale === 'log') {
-      return Number.isFinite(value) ? value.toFixed(3) : String(value);
-    }
-    const abs = Math.abs(value);
-    if (abs === 0) return '0';
-    if (abs >= 1e9) return (value / 1e9).toFixed(1) + 'B';
-    if (abs >= 1e6) return (value / 1e6).toFixed(1) + 'M';
-    if (abs >= 1e3) return (value / 1e3).toFixed(1) + 'K';
-    if (abs > 0 && abs < 1e-3) return value.toExponential(2);
-    if (abs < 0.01) return value.toPrecision(2);
-    
-    // Check if it's an integer to avoid 1.00 or 2.00, but keep 1.50
-    if (Number.isInteger(value)) return value.toString();
-    
-    // For values between 0.01 and 1000, use up to 2 decimal places but trim unnecessary zeros
-    const formatted = value.toFixed(2);
-    return formatted.replace(/\.?0+$/, '');
-  };
-
-
-  const getTransformedDomain = (axis: 'time' | 'y') => {
-    if (!plotData || plotData.length === 0) return ['dataMin', 'dataMax'] as const;
-
-    let minVal = Infinity;
-    let maxVal = -Infinity;
-
-    if (axis === 'time') {
-      const key = timeKey;
-      plotData.forEach((point) => {
-        const val = point[key];
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          minVal = Math.min(minVal, val);
-          maxVal = Math.max(maxVal, val);
-        }
-      });
-    } else {
-      plotData.forEach((point) => {
-        plotSeriesKeys.forEach((seriesKey) => {
-          if (!visibleSpecies.has(seriesKey)) return;
-          const val = point[`__${seriesKey}`];
-          if (typeof val === 'number' && Number.isFinite(val)) {
-            minVal = Math.min(minVal, val);
-            maxVal = Math.max(maxVal, val);
-          }
-        });
-      });
-    }
-
-    if (minVal === Infinity || maxVal === -Infinity) {
-      return ['dataMin', 'dataMax'] as const;
-    }
-
-    const span = Math.max(1e-6, maxVal - minVal);
-    const padding = span * 0.08;
-    if (axis === 'time') {
-      // For log(Time), avoid pushing below the first data point
-      return [minVal, maxVal + padding] as const;
-    }
-    return [minVal - padding, maxVal + padding] as const;
-  };
-
-  const timeKey = xAxisScale === 'log' ? '__time' : 'time';
-  const xDomain: readonly [number | 'dataMin', number | 'dataMax'] = currentDomain
-    ? [currentDomain.x1, currentDomain.x2]
-    : (xAxisScale === 'log' ? getTransformedDomain('time') : ['dataMin', 'dataMax']);
-  const yDomain: readonly [number | 'dataMin', number | 'dataMax'] = currentDomain
-    ? [currentDomain.y1, currentDomain.y2]
-    : (yAxisScale === 'log' ? getTransformedDomain('y') : [0, 'dataMax']);
-  const filteredSpecies = speciesToPlot
-    .filter(filterVisibleSpecies)
-    .map((name, colorIndex) => ({ name, colorIndex }));
 
   return (
     <Card className="max-w-full flex flex-col h-auto">
@@ -710,18 +756,7 @@ export const ResultsChart: React.FC<ResultsChartProps & {
       {useExternalLegend && (
         <div className="py-4 px-2 border-t border-slate-50 dark:border-slate-800/20 max-h-48 overflow-y-auto">
           <InlineLegend
-            payload={[
-              ...speciesToPlot.filter(filterVisibleSpecies).map((name, i) => ({
-                value: name,
-                color: CHART_COLORS[i % CHART_COLORS.length],
-                inactive: !visibleSpecies.has(name)
-              })),
-              ...expressions.filter(expr => filterVisibleSpecies(expr.name)).map(expr => ({
-                value: expr.name,
-                color: expr.color,
-                inactive: !visibleSpecies.has(expr.name)
-              }))
-            ]}
+            payload={legendPayload}
             onToggle={handleToggleSeries}
             onIsolate={handleLegendHighlight}
           />

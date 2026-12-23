@@ -64,9 +64,15 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   const [solver, setSolver] = useState<'auto' | 'cvode' | 'cvode_sparse' | 'rk4'>('auto');
   const [tEnd, setTEnd] = useState('100');
   const [nSteps, setNSteps] = useState('100');
-  const [selectedObservable, setSelectedObservable] = useState('');
-  const [oneDResult, setOneDResult] = useState<OneDResult | null>(null);
-  const [twoDResult, setTwoDResult] = useState<TwoDResult | null>(null);
+  const [selectedObservable, setSelectedObservable] = useState(() => model?.observables[0]?.name ?? '');
+  const [completedScan, setCompletedScan] = useState<{
+    oneD?: OneDResult;
+    twoD?: TwoDResult;
+    settings: typeof scanSettings;
+    source: string | null;
+    provenance?: { bng3_commit?: string; abi_version?: number };
+  } | null>(null);
+  const { oneD: oneDResult, twoD: twoDResult, provenance: scanProvenance } = completedScan ?? {};
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
@@ -80,9 +86,6 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
   // Series visibility for 1D chart
   const [visibleObservables, setVisibleObservables] = useState<Set<string>>(new Set());
-  const [scanModelSource, setScanModelSource] = useState<string | null>(null);
-  const [scanProvenance, setScanProvenance] = useState<{ bng3_commit?: string; abi_version?: number } | null>(null);
-
   // Use refs for lifecycle-bound cancellers and mounts to avoid setState-after-unmount races
   const scanAbortControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
@@ -139,10 +142,14 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   }, [model, parameterTypeMap, paramToSpecies, speciesToParameters, showAllSpeciesScans]);
 
   const observableNames = useMemo(() => (model ? model.observables.map((obs) => obs.name) : []), [model]);
-
-  useEffect(() => {
-    setSelectedObservable((current) => observableNames.includes(current) ? current : observableNames[0] ?? '');
-  }, [observableNames]);
+  const observableKey = observableNames.join('\0');
+  const [prevObservableKey, setPrevObservableKey] = useState(observableKey);
+  if (observableKey !== prevObservableKey) {
+    setPrevObservableKey(observableKey);
+    if (!observableNames.includes(selectedObservable)) {
+      setSelectedObservable(observableNames[0] ?? '');
+    }
+  }
 
   const speciesMap = useMemo(() => {
     const map = new Map<string, NonNullable<BNGLModel['species']>[number]>();
@@ -163,7 +170,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     : (parameterNames.find((name) => name !== effectiveParameter1) ?? parameterNames[0] ?? '');
 
   // Reset state when model changes
-  const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
   if (model !== prevModel) {
     setPrevModel(model);
     setParam1Start('');
@@ -172,10 +179,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
     setParam2End('');
     setParameter1('');
     setParameter2('');
-    setSelectedObservable('');
-    setOneDResult(null);
-    setTwoDResult(null);
-    setScanModelSource(null);
+    setSelectedObservable(observableNames[0] ?? '');
+    setCompletedScan(null);
   }
 
   // Both 2D axes can target the same seed: one through the parameter that
@@ -327,6 +332,19 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
   ];
 
 
+  const scanSettings = {
+    scanType,
+    parameter1: effectiveParameter1,
+    parameter2: scanType === '2d' ? effectiveParameter2 : undefined,
+    parameter1Range: { start: effectiveParam1Start, end: effectiveParam1End, steps: param1Steps },
+    parameter2Range: scanType === '2d' ? { start: effectiveParam2Start, end: effectiveParam2End, steps: param2Steps } : undefined,
+    method,
+    solver: method === 'ode' ? solver : undefined,
+    tEnd,
+    nSteps,
+    logarithmicScale: isLogScale,
+  };
+
   const canRunScan = () => {
     if (!selectedObservable || !observableNames.includes(selectedObservable)) return false;
     if (!effectiveParameter1 || !effectiveParam1Start || !effectiveParam1End || !param1Steps) return false;
@@ -397,10 +415,9 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
     setError(null);
     setIsRunning(true);
+    setVisibleObservables(new Set([selectedObservable]));
     setProgress({ current: 0, total: totalRuns });
-    setOneDResult(null);
-    setTwoDResult(null);
-    setScanModelSource(null);
+    setCompletedScan(null);
 
     const simulationOptions = {
       method,
@@ -458,20 +475,15 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             scanResult.points.some(point => observableNames.some(name => !Number.isFinite(point.observables[name])))) {
           throw new Error('At least one scan point failed or was truncated. No complete scan is available.');
         }
-        if (scanType === '1d' && scanResult.oneD) {
-          if (isMountedRef.current) {
-            setOneDResult(scanResult.oneD);
-            setVisibleObservables(new Set([selectedObservable]));
-            setScanModelSource(scanSource);
-            setScanProvenance(scanResult.provenance ?? null);
-          }
-          return;
-        }
-        if (scanType === '2d' && scanResult.twoD) {
-          if (isMountedRef.current) {
-            setTwoDResult(scanResult.twoD);
-            setScanModelSource(scanSource);
-            setScanProvenance(scanResult.provenance ?? null);
+        const result = scanType === '1d' ? scanResult.oneD : scanResult.twoD;
+        if (result) {
+          if (isMountedRef.current && !controller.signal.aborted) {
+            setCompletedScan({
+              ...('grid' in result ? { twoD: result } : { oneD: result }),
+              settings: scanSettings,
+              source: scanSource,
+              provenance: scanResult.provenance,
+            });
           }
           return;
         }
@@ -506,10 +518,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           completed += 1;
           if (isMountedRef.current) setProgress({ current: completed, total: totalRuns });
         }
-        if (isMountedRef.current) {
-          setOneDResult(result);
-          setVisibleObservables(new Set([selectedObservable]));
-          setScanModelSource(bnglText || null);
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setCompletedScan({ oneD: result, settings: scanSettings, source: scanSource || null });
         }
       } else {
         const grid: Record<string, number[][]> = {};
@@ -533,14 +543,17 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             if (isMountedRef.current) setProgress({ current: completed, total: totalRuns });
           }
         }
-        if (isMountedRef.current) {
-          setTwoDResult({
-            parameterNames: [effectiveParameter1, effectiveParameter2],
-            xValues: range1,
-            yValues: range2,
-            grid,
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setCompletedScan({
+            twoD: {
+              parameterNames: [effectiveParameter1, effectiveParameter2],
+              xValues: range1,
+              yValues: range2,
+              grid,
+            },
+            settings: scanSettings,
+            source: scanSource || null,
           });
-          setScanModelSource(bnglText || null);
         }
       }
     } catch (scanError) {
@@ -550,8 +563,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       } else {
         const message = scanError instanceof Error ? scanError.message : String(scanError);
         if (isMountedRef.current) setError(`Parameter scan failed: ${message}`);
-        if (isMountedRef.current) setOneDResult(null);
-        if (isMountedRef.current) setTwoDResult(null);
+        if (isMountedRef.current) setCompletedScan(null);
       }
     } finally {
       if (isMountedRef.current) setIsRunning(false);
@@ -602,7 +614,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
   const scanExportDescriptor = useMemo(() => {
     const result = oneDResult ?? twoDResult;
-    if (!result) return null;
+    if (!completedScan || !result) return null;
 
     const fullRows = oneDResult
       ? oneDResult.values.flatMap((entry) => Object.entries(entry.observables).map(([observable, value]) => ({
@@ -624,7 +636,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
 
     const currentRows = oneDResult
       ? oneDResult.values.flatMap((entry) => Object.entries(entry.observables)
-        .filter(([observable]) => visibleObservables.size === 0 || visibleObservables.has(observable))
+        .filter(([observable]) => visibleObservables.has(observable))
         .map(([observable, value]) => ({
           parameter_name: oneDResult.parameterName,
           parameter_value: entry.parameterValue,
@@ -653,20 +665,8 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
       resultFileName: 'scan-result',
       resultLabel: 'Complete scan result',
       resultDescription: 'All computed parameter-scan values and the selected observable surface or curve.',
-      modelSource: scanModelSource,
-      settings: {
-        scanType,
-        parameter1: effectiveParameter1,
-        parameter2: scanType === '2d' ? effectiveParameter2 : undefined,
-        parameter1Range: { start: effectiveParam1Start, end: effectiveParam1End, steps: param1Steps },
-        parameter2Range: scanType === '2d' ? { start: effectiveParam2Start, end: effectiveParam2End, steps: param2Steps } : undefined,
-        method,
-        solver: method === 'ode' ? solver : undefined,
-        tEnd,
-        nSteps,
-        logarithmicScale: isLogScale,
-        selectedObservable,
-      },
+      modelSource: completedScan.source,
+      settings: { ...completedScan.settings, selectedObservable },
       fullTable: {
         path: 'data/scan-values.csv',
         label: 'Complete scan table',
@@ -674,35 +674,18 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         rows: fullRows,
         headers: fullHeaders,
       },
-      currentTable: {
+      currentTable: currentRows.length > 0 ? {
         path: 'data/current-view.csv',
         label: 'Current scan view',
         description: 'The currently selected observable or visible-observable subset.',
         rows: currentRows,
         headers: fullHeaders,
-      },
+      } : undefined,
     });
-  }, [
-    effectiveParam1End,
-    effectiveParam1Start,
-    effectiveParam2End,
-    effectiveParam2Start,
-    isLogScale,
-    method,
-    nSteps,
-    oneDResult,
-    param1Steps,
-    param2Steps,
-    effectiveParameter1,
-    effectiveParameter2,
-    scanModelSource,
-    scanType,
-    selectedObservable,
-    solver,
-    tEnd,
-    twoDResult,
-    visibleObservables,
-  ]);
+  }, [completedScan, oneDResult, twoDResult, selectedObservable, visibleObservables]);
+
+  const settingsChanged = completedScan &&
+    JSON.stringify(completedScan.settings) !== JSON.stringify(scanSettings);
 
   const guardMessage = !model
     ? 'Parse a model to set up a parameter scan.'
@@ -762,7 +745,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             const initializes = paramToSpecies[selected];
             return (
               <div className="space-y-3" key={axis}>
-                <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Parameter {axis}</h4>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Parameter {axis}</h3>
                 <label htmlFor={`ps-param${axis}`} className="block text-sm font-medium text-slate-700 dark:text-slate-300">
                   {axis === 1 ? 'Parameter or species amount' : 'Second parameter or species amount'}
                 </label>
@@ -792,7 +775,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                     : 'Scan the parameter itself; all dependent initial species are recalculated automatically.'}
                 </div>
                 {!isDirectScan && initializes?.length ? (
-                  <div className="text-xs text-yellow-600">
+                  <div className="text-xs text-amber-800 dark:text-amber-300">
                     Scanning this parameter will also update the initial amount of species: {initializes.join(', ')}.
                   </div>
                 ) : null}
@@ -858,7 +841,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
             <Select
               id="ps-observable"
               value={selectedObservable}
-              onChange={(event) => setSelectedObservable(event.target.value)}
+              onChange={(event) => {
+                const name = event.target.value;
+                setSelectedObservable(name);
+                setVisibleObservables(new Set(name ? [name] : []));
+              }}
               className="w-48"
             >
               <option value="">Choose an observable</option>
@@ -872,8 +859,7 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
           <div className="flex gap-2">
             <Button variant="subtle" onClick={() => {
               cancelActiveScan('Parameter scan cancelled by user.');
-              setOneDResult(null);
-              setTwoDResult(null);
+              setCompletedScan(null);
               setError(null);
               setProgress({ current: 0, total: 0 });
             }}>
@@ -925,6 +911,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
         </div>
       )}
 
+      {settingsChanged && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+          Results and export still show the previous scan. Run Scan again to apply your changes.
+        </p>
+      )}
       {guardMessage ? (
         <div className="text-slate-500 dark:text-slate-300">{guardMessage}</div>
       ) : oneDResult && oneDResult.values.length > 0 && (
@@ -974,6 +965,11 @@ export const ParameterScanTab: React.FC<ParameterScanTabProps> = ({ model, bnglT
                 data-testid="bng3-scan-provenance-badge"
               >
                 BNG3 {scanProvenance.bng3_commit.slice(0, 8)}
+              </span>
+            )}
+            {visibleObservables.size === 0 && (
+              <span role="status" className="text-xs text-slate-600 dark:text-slate-300">
+                Show a series to export the current view, or choose Full result.
               </span>
             )}
             {scanExportDescriptor && <ResultsExportControl descriptor={scanExportDescriptor} className="px-3 py-1.5 text-xs" />}

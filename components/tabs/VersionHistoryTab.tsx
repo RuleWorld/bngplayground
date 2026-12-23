@@ -426,7 +426,9 @@ export const VersionHistoryTab: React.FC<VersionHistoryTabProps> = ({
                     <p className="text-xs text-slate-600 dark:text-slate-300">
                       {compareVersion && compareVersion.id !== selectedVersion.id
                         ? 'No semantic differences between these two versions.'
-                        : 'Initial version — no changes.'}
+                        : selectedVersion.parentIds.length > 0
+                          ? 'No semantic changes since the previous version.'
+                          : 'Initial version — no changes.'}
                     </p>
                   )}
                 </div>

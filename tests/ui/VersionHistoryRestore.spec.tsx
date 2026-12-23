@@ -99,3 +99,19 @@ describe('VersionHistoryTab key alignment and restore behavior', () => {
     expect(screen.getAllByText('SnapA_015').length).toBeGreaterThanOrEqual(1);
   });
 });
+
+it('distinguishes a labeled copy from the initial version and an explicit comparison', () => {
+  const key = getVersionHistoryKey('vh_probe', null);
+  recordModelSnapshot(key, MODEL_V1, 'Original', { force: true });
+  recordModelSnapshot(key, MODEL_V1, 'Copy', { force: true });
+  render(
+    <VersionHistoryTab model={MOCK_MODEL} bnglCode={MODEL_V1} modelName="vh_probe" modelId={null}
+      onCodeChange={vi.fn()} results={null} onSimulate={vi.fn()} isSimulating={false} />
+  );
+  expect(screen.getByText('No semantic changes since the previous version.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Original/ }));
+  expect(screen.getByText(/Initial version/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Compare From Here' }));
+  fireEvent.click(screen.getByRole('button', { name: /Copy/ }));
+  expect(screen.getByText('No semantic differences between these two versions.')).toBeTruthy();
+});

@@ -58,6 +58,9 @@ interface ContinuationResultUI {
   branches: number;
   parameterName: string;
   observableName: string;
+  startValue: number;
+  endValue: number;
+  maxSteps: number;
   hasHopf: boolean;
   hasBistability: boolean;
   conservationLawsCount: number;
@@ -344,6 +347,9 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
           branches: bif.hasBistability ? Math.max(2, foldCount + 1) : foldCount + 1,
           parameterName: selectedParam,
           observableName: targetObs,
+          startValue,
+          endValue,
+          maxSteps,
           hasHopf: Boolean(bif.hasHopf),
           hasBistability: Boolean(bif.hasBistability),
           conservationLawsCount: Number(consRes?.result?.numLaws ?? 0),
@@ -429,11 +435,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
       resultDescription: 'Numerical continuation branch values and detected special points.',
       modelSource: completedModelSource,
       settings: {
-        continuationParameter: selectedParam,
-        observable: selectedSpecies1,
-        startValue,
-        endValue,
-        maxSteps,
+        continuationParameter: continuationResult.parameterName,
+        observable: continuationResult.observableName,
+        startValue: continuationResult.startValue,
+        endValue: continuationResult.endValue,
+        maxSteps: continuationResult.maxSteps,
       },
       fullTable: {
         path: 'data/continuation-branches.csv',
@@ -451,7 +457,15 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
         headers,
       },
     });
-  }, [completedModelSource, continuationResult, endValue, maxSteps, selectedParam, selectedSpecies1, startValue]);
+  }, [completedModelSource, continuationResult]);
+
+  const settingsChanged = continuationResult && (
+    selectedParam !== continuationResult.parameterName ||
+    (selectedSpecies1 && selectedSpecies1 !== continuationResult.observableName) ||
+    startValue !== continuationResult.startValue ||
+    endValue !== continuationResult.endValue ||
+    maxSteps !== continuationResult.maxSteps
+  );
 
   if (!model) {
     return (
@@ -584,6 +598,11 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
       )}
 
       {/* Bifurcation Diagram */}
+      {settingsChanged && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+          The diagram and export still show the previous run. Run continuation again to apply your changes.
+        </p>
+      )}
       {continuationResult && continuationResult.points.length > 0 && (
         <Card className="p-4 flex flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
@@ -798,7 +817,7 @@ export const BifurcationTab: React.FC<BifurcationTabProps> = ({
 
       {/* Empty state */}
       {!continuationResult && !isRunning && (
-        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-300 text-sm">
+        <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
           Select a continuation parameter and click "Run Continuation" to begin.
         </div>
       )}

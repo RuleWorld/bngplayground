@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useRef } from 'react';
 import { XIcon } from '../icons/XIcon';
+import { useModalFocusTrap } from '../../src/hooks/useModalFocusTrap';
 
 interface ModalProps {
   isOpen: boolean;
@@ -11,84 +12,13 @@ interface ModalProps {
 
 export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, size = 'lg' }) => {
   const modalRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  
-  // Use a ref for the onClose callback to prevent unstable references from triggering useEffect churn
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
 
-  const getFocusableElements = useCallback(() => {
-    if (!modalRef.current) return [];
-    return Array.from(
-      modalRef.current.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter(el => el.offsetParent !== null);
-  }, []);
-
-  // Effect 1: Programmatic focus-on-mount (only runs once when modal opens)
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const focusable = getFocusableElements();
-    if (focusable.length > 0) {
-      const firstInput = focusable.find(el => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
-      if (firstInput) {
-        firstInput.focus();
-      } else {
-        focusable[0].focus();
-      }
-    }
-  }, [isOpen, getFocusableElements]);
-
-  // Effect 2: Setup event listeners for accessibility key bindings (runs once per open lifecycle)
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Store previously focused element
-    previousFocusRef.current = document.activeElement as HTMLElement;
-
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCloseRef.current();
-      }
-    };
-
-    const handleTabKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return;
-
-      const focusable = getFocusableElements();
-      if (focusable.length === 0) return;
-
-      const firstElement = focusable[0];
-      const lastElement = focusable[focusable.length - 1];
-
-      if (event.shiftKey) {
-        // Shift + Tab: if on first element, wrap to last
-        if (document.activeElement === firstElement) {
-          event.preventDefault();
-          lastElement.focus();
-        }
-      } else {
-        // Tab: if on last element, wrap to first
-        if (document.activeElement === lastElement) {
-          event.preventDefault();
-          firstElement.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleEsc);
-    window.addEventListener('keydown', handleTabKey);
-    return () => {
-      window.removeEventListener('keydown', handleEsc);
-      window.removeEventListener('keydown', handleTabKey);
-      // Restore focus to previously focused element
-      previousFocusRef.current?.focus();
-    };
-  }, [isOpen, getFocusableElements]);
+  useModalFocusTrap({
+    isOpen,
+    containerRef: modalRef,
+    onClose,
+    preferInputFocus: true,
+  });
 
   if (!isOpen) return null;
 
