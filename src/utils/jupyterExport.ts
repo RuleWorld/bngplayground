@@ -21,7 +21,26 @@ interface JupyterExportOptions {
 }
 
 function escapeTripleQuoted(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"');
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"');
+  return escaped.endsWith('"') ? `${escaped.slice(0, -1)}\\"` : escaped;
+}
+
+function escapePythonDoubleQuoted(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
+function escapePythonSingleQuotedFString(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\{/g, '{{')
+    .replace(/\}/g, '}}')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
 }
 
 function buildSimulationRows(results?: SimulationResults | null): Record<string, unknown>[] {
@@ -97,7 +116,7 @@ export function generateJupyterNotebookContent(
     metadata: {},
     source: [
       `# Save current model to file\n`,
-      `model_name = "${modelName}"\n`,
+      `model_name = "${escapePythonDoubleQuoted(modelName)}"\n`,
       `model_file = f"{model_name}.bngl"\n`,
       `bngl_content = """${escapeTripleQuoted(bnglCode)}"""\n\n`,
       `with open(model_file, "w", encoding="utf-8") as f:\n`,
@@ -121,7 +140,7 @@ export function generateJupyterNotebookContent(
       metadata: {},
       source: [
         `import json\n`,
-        `session_rows = json.loads("""${embeddedRowsJson.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}""")\n`,
+        `session_rows = json.loads("""${escapeTripleQuoted(embeddedRowsJson)}""")\n`,
         `session_df = pd.DataFrame(session_rows)\n`,
         `if 'time' in session_df.columns:\n`,
         `    session_df = session_df.sort_values('time').reset_index(drop=True)\n`,
@@ -133,7 +152,7 @@ export function generateJupyterNotebookContent(
         `        plt.plot(session_df['time'], session_df[column], label=column)\n`,
         `plt.xlabel('Time')\n`,
         `plt.ylabel('Value')\n`,
-        `plt.title(f'Session Results: ${modelName}')\n`,
+        `plt.title(f'Session Results: ${escapePythonSingleQuotedFString(modelName)}')\n`,
         `plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')\n`,
         `plt.tight_layout()\n`,
         `plt.show()`

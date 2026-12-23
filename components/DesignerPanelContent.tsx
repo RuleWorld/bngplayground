@@ -1,11 +1,26 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import Editor, { type BeforeMount } from '@monaco-editor/react';
 import { BioParser } from '../services/grammar/parser';
 import { BNGLGenerator } from '../services/grammar/generator';
 import { Button } from './ui/Button';
 import { BNGLModel } from '../types';
 import { Card } from './ui/Card';
 import type { INDRADBQueryParams, ReviewableStatement } from '../services/indra';
+import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
+
+const DESIGNER_DARK_THEME = 'bngl-designer-dark';
+
+const defineDesignerDarkTheme: BeforeMount = (monaco) => {
+  monaco.editor.defineTheme(DESIGNER_DARK_THEME, {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [
+      // #608b4e on #1e1e1e in default vs-dark is 4.2:1 (below WCAG AA 4.5:1); #86c166 is 8.3:1.
+      { token: 'comment', foreground: '86C166' },
+    ],
+    colors: {},
+  });
+};
 
 const LazyCheatsheetModal = lazy(() =>
   import('./CheatsheetModal').then((module) => ({ default: module.CheatsheetModal })),
@@ -118,6 +133,14 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
   const [activeTab, setActiveTab] = useState<DesignerTab>('grammar');
   const [isCheatsheetOpen, setIsCheatsheetOpen] = useState(false);
   const [isIndraGuideOpen, setIsIndraGuideOpen] = useState(false);
+  const indraGuideDialogRef = useRef<HTMLDivElement>(null);
+
+  useModalFocusTrap({
+    isOpen: isIndraGuideOpen,
+    containerRef: indraGuideDialogRef,
+    onClose: () => setIsIndraGuideOpen(false),
+    preferInputFocus: false,
+  });
   const [indraAvailable, setIndraAvailable] = useState<boolean | null>(null);
   const [checkingIndraAvailability, setCheckingIndraAvailability] = useState(false);
 
@@ -459,7 +482,8 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                   height="100%"
                   defaultLanguage="bngl"
                   value={lastGeneratedCode || '# BNGL code will appear here as you type...'}
-                  theme="vs-dark"
+                  theme={DESIGNER_DARK_THEME}
+                  beforeMount={defineDesignerDarkTheme}
                   options={{
                     readOnly: true,
                     minimap: { enabled: false },
@@ -672,8 +696,8 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
             <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">Generated BNGL</h3>
-                  <span className="text-xs text-slate-400">{previewLineCount(assembledBNGL)}</span>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Generated BNGL</h3>
+                  <span className="text-xs text-slate-600 dark:text-slate-300">{previewLineCount(assembledBNGL)}</span>
                 </div>
                 <Button
                   variant="primary"
@@ -690,7 +714,8 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
                     height="100%"
                     defaultLanguage="bngl"
                     value={assembledBNGL || '# Assembled BNGL will appear here after statement review.'}
-                    theme="vs-dark"
+                    theme={DESIGNER_DARK_THEME}
+                    beforeMount={defineDesignerDarkTheme}
                     options={{
                       readOnly: true,
                       minimap: { enabled: false },
@@ -717,8 +742,22 @@ export const DesignerPanelContent: React.FC<DesignerPanelProps> = ({
         </Suspense>
       )}
       {isIndraGuideOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 px-4" role="dialog" aria-modal="true" aria-label="INDRA Guide">
-          <div className="w-full max-w-xl rounded-xl bg-white p-5 shadow-xl dark:bg-slate-900">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="INDRA Guide"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsIndraGuideOpen(false);
+            }
+          }}
+        >
+          <div
+            ref={indraGuideDialogRef}
+            tabIndex={-1}
+            className="w-full max-w-xl rounded-xl bg-white p-5 shadow-xl dark:bg-slate-900"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold">INDRA Guide</h3>

@@ -51,6 +51,7 @@ function buildSingleOverlay(
     ruleExpression,
     center: {
       stateChanges: new Set(),
+      stateTransitions: [],
       bondsAdded: [],
       bondsRemoved: [],
       moleculesAdded: new Set(),
@@ -140,6 +141,11 @@ function buildSingleOverlay(
   for (const sc of stateChanges) {
     const key = `${sanitize(sc.molecule)}.${sc.component}`;
     overlay.center.stateChanges.add(key);
+    overlay.center.stateTransitions!.push({
+      key,
+      fromState: sc.fromState,
+      toState: sc.toState,
+    });
   }
 
   // --- Detect SYNTHESIS / DEGRADATION ---

@@ -5,13 +5,14 @@ import { LoadingSpinner } from './ui/LoadingSpinner';
 import { UploadIcon } from './icons/UploadIcon';
 import { XIcon } from './icons/XIcon';
 import { SimulationControls } from './SimulationControls';
-
-import { ParameterPanel } from './ParameterPanel';
 import { ChevronDownIcon } from './icons/ChevronDownIcon';
 import { Dropdown, DropdownItem } from './ui/Dropdown';
 
 const ExampleGalleryModal = lazy(() => import('./ExampleGalleryModal').then((m) => ({ default: m.ExampleGalleryModal })));
 const BioModelsImportModal = lazy(() => import('./BioModelsImportModal').then((m) => ({ default: m.BioModelsImportModal })));
+const ParameterPanel = lazy(() => import('./ParameterPanel').then((m) => ({ default: m.ParameterPanel })));
+const EditorTabBar = lazy(() => import('./workspace/EditorTabBar').then((m) => ({ default: m.EditorTabBar })));
+const ConflictBanner = lazy(() => import('./workspace/ConflictBanner').then((m) => ({ default: m.ConflictBanner })));
 
 // Minimal BNGL tidy helper (inlined to avoid module resolution issues)
 function formatBNGLMini(code: string): string {
@@ -66,8 +67,6 @@ function formatBNGLMini(code: string): string {
   return out.join('\n').trim() + '\n';
 }
 import MonacoEditor from './MonacoEditor';
-import { EditorTabBar } from './workspace/EditorTabBar';
-import { ConflictBanner } from './workspace/ConflictBanner';
 import type { OpenTab, SavedSimulationControls } from '../services/workspace/types';
 import { BNGLModel, SimulationOptions, ValidationWarning, EditorMarker } from '../types';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
@@ -364,12 +363,14 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
 
         {/* Conflict Banner when external disk edits collide with unsaved local changes */}
         {activeWorkspaceTab?.conflict && (
-          <ConflictBanner
-            conflict={activeWorkspaceTab.conflict}
-            fileName={activeWorkspaceTab.title}
-            onKeepMine={() => onResolveConflictKeepMine?.(activeWorkspaceTab.id)}
-            onReloadFromDisk={() => onResolveConflictReloadFromDisk?.(activeWorkspaceTab.id)}
-          />
+          <Suspense fallback={null}>
+            <ConflictBanner
+              conflict={activeWorkspaceTab.conflict}
+              fileName={activeWorkspaceTab.title}
+              onKeepMine={() => onResolveConflictKeepMine?.(activeWorkspaceTab.id)}
+              onReloadFromDisk={() => onResolveConflictReloadFromDisk?.(activeWorkspaceTab.id)}
+            />
+          </Suspense>
         )}
 
         {/* Unified Editor Surface: Tab Bar flush-attached above Monaco */}
@@ -383,16 +384,18 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
           }`}
         >
           {workspaceTabs && workspaceTabs.length > 0 && onSelectWorkspaceTab && onCloseWorkspaceTab && (
-            <EditorTabBar
-              tabs={workspaceTabs}
-              activeTabId={activeWorkspaceTab?.id ?? null}
-              hasWritableWorkspace={Boolean(hasWritableWorkspace)}
-              onSelectTab={onSelectWorkspaceTab}
-              onCloseTab={onCloseWorkspaceTab}
-              onSaveNow={(tabId) => onSaveWorkspaceNow?.(tabId)}
-              onSaveScratchToProject={(tabId, targetPath) => onSaveScratchToProject?.(tabId, targetPath)}
-              onUnlockReadOnly={(tabId) => onUnlockReadOnlyTab?.(tabId)}
-            />
+            <Suspense fallback={null}>
+              <EditorTabBar
+                tabs={workspaceTabs}
+                activeTabId={activeWorkspaceTab?.id ?? null}
+                hasWritableWorkspace={Boolean(hasWritableWorkspace)}
+                onSelectTab={onSelectWorkspaceTab}
+                onCloseTab={onCloseWorkspaceTab}
+                onSaveNow={(tabId) => onSaveWorkspaceNow?.(tabId)}
+                onSaveScratchToProject={(tabId, targetPath) => onSaveScratchToProject?.(tabId, targetPath)}
+                onUnlockReadOnly={(tabId) => onUnlockReadOnlyTab?.(tabId)}
+              />
+            </Suspense>
           )}
 
           <div className="relative flex-1 min-h-0 overflow-hidden">
@@ -516,7 +519,9 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
 
           {isParamsOpen && (
             <div id="parameter-sliders-panel" className="border-t border-slate-200 dark:border-slate-700 p-2">
-              <ParameterPanel code={code} onCodeChange={onCodeChange} />
+              <Suspense fallback={<div className="p-2 text-xs text-slate-600 dark:text-slate-300">Loading parameter sliders…</div>}>
+                <ParameterPanel code={code} onCodeChange={onCodeChange} />
+              </Suspense>
             </div>
           )}
         </div>

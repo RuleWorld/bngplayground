@@ -5,15 +5,11 @@ import { VisualizationPanel } from './components/VisualizationPanel';
 import { Header } from './components/Header';
 import { StatusMessage } from './components/ui/StatusMessage';
 import { bnglService } from './services/bnglService';
-import { getVersionHistoryKey, recordModelSnapshot } from './services/versionHistoryStore';
+import { getVersionHistoryKey } from './services/versionHistoryKey';
 import pinnedBng3Manifest from './src/config/bng3-wasm-manifest.json';
 import { BNGLModel, SimulationOptions, SimulationResults, Status, ValidationWarning, EditorMarker } from './types';
-import { loadModelCode, setCachedCode, getCachedCode } from './services/modelLoader';
-import { loadModelCatalog, getModelCatalogSync, findCatalogExampleByQuery, type CatalogExample } from './services/modelCatalog';
-
-import { validateBNGLModel, validationWarningsToMarkers } from './services/modelValidation';
+import type { CatalogExample } from './services/modelCatalog';
 import { extractParseErrorDiagnostics } from './src/utils/parseErrorMarkers';
-import { lintBNGL, lintDiagnosticsToMarkers } from './services/bnglLinter';
 import { resolveAutoMethod, getSimulationOptionsFromParsedModel } from './services/bngl/simulationOptions';
 import { parseParametersFromCode, isNumericLiteral, stripParametersBlock } from './services/bngl/paramUtils';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -33,14 +29,22 @@ const clearSharedModelHash = () => {
   }
 };
 
+const recordModelSnapshotAsync = (key: string, source: string, label: string) => {
+  void import('./services/versionHistoryStore')
+    .then(({ recordModelSnapshot }) => {
+      recordModelSnapshot(key, source, label);
+    })
+    .catch(() => {
+      // Non-fatal: version history snapshot failure must not block parse/simulation
+    });
+};
+
 const normalizeCode = (value: string) => value.replace(/\r\n/g, '\n').trim();
 const SBML_IMPORT_TIMEOUT_MS = 45_000;
 const INITIAL_BNGL_CODE = '';
 
-const findExampleById = (id?: string | null) => {
-  if (!id) return undefined;
-  return getModelCatalogSync()?.examples.find((example) => example.id === id);
-};
+const loadedCatalogIds = new Set<string>();
+const loadedModelCodeCache = new Map<string, string>();
 
 // Slider-driven parameter edits re-solve on every frame; diagnostics are allowed to lag
 // slightly behind so they never stall the plot update.
@@ -333,6 +337,10 @@ function App() {
         description: 'Parse BNGL model',
       });
       setModel(parsedModel);
+      const [{ validateBNGLModel, validationWarningsToMarkers }, { lintBNGL, lintDiagnosticsToMarkers }] = await Promise.all([
+        import('./services/modelValidation'),
+        import('./services/bnglLinter'),
+      ]);
       const warnings = validateBNGLModel(parsedModel);
       setValidationWarnings(warnings);
       const lintResult = lintBNGL(parsedModel, {}, source);
@@ -352,12 +360,8 @@ function App() {
         ? 'Model parsed with validation issues. Review the warnings panel.'
         : 'Model parsed successfully!';
       lastParsedCodeRef.current = normalizeCode(source);
-      try {
-        const vhKey = getVersionHistoryKey(parsedModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
-        recordModelSnapshot(vhKey, source, 'Parsed');
-      } catch {
-        // Non-fatal: version history snapshot failure must not block parsing
-      }
+      const vhKey = getVersionHistoryKey(parsedModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+      recordModelSnapshotAsync(vhKey, source, 'Parsed');
       setStatus({ type: statusType, message: `${baseMessage}${lintSummaryMessage}` });
       return parsedModel;
     } catch (error) {
@@ -455,12 +459,8 @@ function App() {
       setResults(simResults);
       setCompletedModelSource(executionModelSource || null);
       if (executionModelSource) {
-        try {
-          const vhKey = getVersionHistoryKey(targetModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
-          recordModelSnapshot(vhKey, executionModelSource, `Simulated (${effectiveMethod.toUpperCase()})`);
-        } catch {
-          // Non-fatal
-        }
+        const vhKey = getVersionHistoryKey(targetModel.name || loadedModelKeyRef.current, loadedModelKeyRef.current);
+        recordModelSnapshotAsync(vhKey, executionModelSource, `Simulated (${effectiveMethod.toUpperCase()})`);
       }
       const simulationWarning = simulationWarningRef.current;
       if (simulationWarning) {
@@ -557,13 +557,25 @@ function App() {
     }
     paramPatchTimerRef.current = window.setTimeout(() => {
       paramPatchTimerRef.current = null;
-      const warnings = validateBNGLModel(targetModel);
-      setValidationWarnings(warnings);
-      const lintResult = lintBNGL(targetModel);
-      setEditorMarkers([
-        ...validationWarningsToMarkers(codeRef.current, warnings),
-        ...lintDiagnosticsToMarkers(codeRef.current, lintResult.diagnostics),
-      ]);
+      const snapshotCode = codeRef.current;
+      void import('./services/modelValidation')
+        .then(async ({ validateBNGLModel, validationWarningsToMarkers }) => {
+          const warnings = validateBNGLModel(targetModel);
+          setValidationWarnings(warnings);
+          try {
+            const { lintBNGL, lintDiagnosticsToMarkers } = await import('./services/bnglLinter');
+            const lintResult = lintBNGL(targetModel);
+            setEditorMarkers([
+              ...validationWarningsToMarkers(snapshotCode, warnings),
+              ...lintDiagnosticsToMarkers(snapshotCode, lintResult.diagnostics),
+            ]);
+          } catch {
+            setEditorMarkers(validationWarningsToMarkers(snapshotCode, warnings));
+          }
+        })
+        .catch(() => {
+          // Non-fatal: deferred parameter diagnostics must not block slider edits
+        });
     }, PARAM_DIAGNOSTICS_SETTLE_MS);
   };
 
@@ -940,8 +952,11 @@ function App() {
   const applyCatalogModel = useCallback(async (example: CatalogExample, options?: {
     statusMessage?: string;
   }) => {
+    const { loadModelCode, setCachedCode } = await import('./services/modelLoader');
     const nextCode = example.code ?? await loadModelCode(example.id);
     setCachedCode(example.id, nextCode);
+    loadedCatalogIds.add(example.id);
+    loadedModelCodeCache.set(example.id, nextCode);
     setCode(nextCode);
     codeRef.current = nextCode;
     setLoadedModelId(example.id);
@@ -960,8 +975,12 @@ function App() {
 
     const initializeModel = async () => {
       try {
+        const { loadModelCatalog, findCatalogExampleByQuery } = await import('./services/modelCatalog');
         const catalog = await loadModelCatalog();
         if (cancelled) return;
+        for (const example of catalog.examples) {
+          loadedCatalogIds.add(example.id);
+        }
         setDefaultCatalogModelId(catalog.defaultModelId);
 
         const shared = hasSharedModelHash()
@@ -1078,6 +1097,10 @@ function App() {
           setModel(parsedModel);
 
           // Validate
+          const [{ validateBNGLModel, validationWarningsToMarkers }, { lintBNGL, lintDiagnosticsToMarkers }] = await Promise.all([
+            import('./services/modelValidation'),
+            import('./services/bnglLinter'),
+          ]);
           const warnings = validateBNGLModel(parsedModel);
           setValidationWarnings(warnings);
           const lintResult = lintBNGL(parsedModel);
@@ -1144,9 +1167,9 @@ function App() {
     setEditorResetKey((prev) => prev + 1);
 
     if (loadedModelId) {
-      const example = findExampleById(loadedModelId);
-      const knownCode = getCachedCode(loadedModelId);
-      if (!example || (knownCode !== undefined && normalizeCode(knownCode) !== normalizeCode(newCode))) {
+      const hasExample = loadedCatalogIds.has(loadedModelId);
+      const knownCode = loadedModelCodeCache.get(loadedModelId);
+      if (!hasExample || (knownCode !== undefined && normalizeCode(knownCode) !== normalizeCode(newCode))) {
         setLoadedModelId(null);
       }
     }

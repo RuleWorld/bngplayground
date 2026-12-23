@@ -2,14 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { escapeXml } from '../services/historical';
 import { useTheme } from '../hooks/useTheme';
 import cytoscape from 'cytoscape';
-import dagre from 'cytoscape-dagre';
-import fcose from 'cytoscape-fcose';
 import type { InfluenceGraphData } from '../services/visualization/influenceGraph';
+import { ensureCytoscapeLayout } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
-
-cytoscape.use(dagre);
-cytoscape.use(fcose);
 
 interface InfluenceGraphViewerProps {
   graphData: InfluenceGraphData;
@@ -314,17 +310,25 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
     connectedEdges.connectedNodes().removeClass('influence-dimmed');
   }, [selectedNode, graphData]);
 
-  const runLayout = (layoutType: LayoutType = activeLayout) => {
+  const runLayout = async (layoutType: LayoutType = activeLayout) => {
     const cy = cyRef.current;
     if (!cy) return;
     setIsLayoutRunning(true);
     setActiveLayout(layoutType);
-    const layout = cy.layout(LAYOUT_CONFIGS[layoutType]);
-    layout.on('layoutstop', () => {
+    try {
+      const config = LAYOUT_CONFIGS[layoutType];
+      await ensureCytoscapeLayout(config.name);
+      if (cyRef.current !== cy || cy.destroyed()) return;
+      const layout = cy.layout(config);
+      layout.on('layoutstop', () => {
+        setIsLayoutRunning(false);
+        cy.fit(undefined, 30);
+      });
+      layout.run();
+    } catch (err) {
+      console.error('Influence graph layout failed', err);
       setIsLayoutRunning(false);
-      cy.fit(undefined, 30);
-    });
-    layout.run();
+    }
   };
 
   if (graphData.nodes.length === 0) {
@@ -396,7 +400,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
             URL.revokeObjectURL(url);
           }} className="text-xs h-6 px-2" title="Export for yED Graph Editor">yED</Button>
           <div className="w-px h-4 bg-slate-300 dark:bg-slate-600 mx-1" />
-          <div className="flex items-center gap-2 ml-auto text-[10px] text-slate-400 uppercase tracking-tighter">
+          <div className="flex items-center gap-2 ml-auto text-[10px] text-slate-600 dark:text-slate-300 uppercase tracking-tighter">
             <span>{graphData.nodes.length} rules, {graphData.edges.length} edges</span>
             {selectedNode !== null && (
               <button
@@ -421,7 +425,7 @@ export const InfluenceGraphViewer: React.FC<InfluenceGraphViewerProps> = ({ grap
 
       {/* Legend */}
       <div className="flex items-center gap-4 bg-white dark:bg-slate-900 dark:bg-slate-900 p-2 rounded-md border border-slate-200 dark:border-slate-700 dark:border-slate-700">
-        <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Legend</h4>
+        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Legend</div>
         <div className="flex items-center gap-4 text-xs flex-wrap">
           <div className="flex items-center gap-2">
             <div className="w-6 h-0 border-t-2 border-[#22c55e]" />

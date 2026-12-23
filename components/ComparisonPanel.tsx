@@ -202,7 +202,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
   const exportDescriptor = useMemo(() => {
     if (!baseResults || !comparisonResults || !mergedData || mergedData.length === 0) return null;
     const allHeaders = Object.keys(mergedData[0] ?? {});
-    const currentHeaders = allHeaders.filter((header) => header === 'time' || visibleObservables.size === 0 || visibleObservables.has(header));
+    const currentHeaders = allHeaders.filter((header) => header === 'time' || visibleObservables.has(header));
     const currentRows = mergedData.map((row) => Object.fromEntries(currentHeaders.map((header) => [header, row[header]])));
     const differenceRows = baseResults.data.map((point, index) => {
       const modified = comparisonResults.data[index] ?? {};
@@ -245,13 +245,13 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         headers: allHeaders,
       },
       fullAdditionalArtifacts: [differenceArtifact],
-      currentTable: {
+      currentTable: currentHeaders.length > 1 ? {
         path: 'data/current-view.csv',
         label: 'Current comparison view',
         description: 'The currently visible base and modified series.',
         rows: currentRows,
         headers: currentHeaders,
-      },
+      } : undefined,
     });
   }, [baseResults, comparisonModelSource, comparisonResults, displayedFactor, displayedParam, mergedData, observableNames, visibleObservables]);
 
@@ -278,6 +278,11 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ model, baseRes
         <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
           What-If Comparison
         </h3>
+        {exportDescriptor && visibleObservables.size === 0 && (
+          <span role="status" className="text-xs text-slate-600 dark:text-slate-300">
+            Show a series to export the current view, or choose Full result.
+          </span>
+        )}
         {exportDescriptor && <ResultsExportControl descriptor={exportDescriptor} className="px-3 py-1.5 text-xs" />}
       </div>
 

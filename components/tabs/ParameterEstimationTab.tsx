@@ -139,7 +139,7 @@ interface EstimationResult {
 }
 
 // Default data for testing - uses typical BNGL observable names
-const DEFAULT_TEST_DATA = `# Paste experimental data here (CSV format)
+const DEFAULT_TEST_DATA = `# Paste CSV or tab-delimited Playground GDAT here
 # Columns: time, observable1, observable2, ...
 # Or click "Auto-Generate" to auto-populate
 # from the current model's time course with ±2.5% noise.
@@ -182,6 +182,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
 
   // Experimental data - initialize with default test data
   const [dataInput, setDataInput] = useState<string>(DEFAULT_TEST_DATA);
+  const [generatedCsv, setGeneratedCsv] = useState(false);
+  const [generatedPetab, setGeneratedPetab] = useState(false);
   const [importMode, setImportMode] = useState<'csv' | 'petab'>('csv');
   const [petabText, setPetabText] = useState('');
   const [petabFiles, setPetabFiles] = useState<Partial<Record<PetabFileKey, { name: string; content: string }>>>({});
@@ -202,6 +204,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const generationRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => generationRef.current?.abort(), [model, importMode]);
+
   const parameterNames = useMemo(() => (model ? Object.keys(model.parameters) : []), [model]);
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
 
@@ -210,6 +216,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   // Reset selected parameters and priors synchronously when model prop changes
   if (model !== prevModel) {
     setPrevModel(model);
+    if (generatedCsv) {
+      setDataInput(DEFAULT_TEST_DATA);
+      setGeneratedCsv(false);
+    }
+    if (generatedPetab) {
+      setPetabText('');
+      setGeneratedPetab(false);
+    }
     setResult(null);
     setCompletedModelSource(null);
     setError(null);
@@ -384,6 +398,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   ) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    generationRef.current?.abort();
 
     try {
       const content = await file.text();
@@ -397,12 +412,24 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     }
   };
 
+  const editCsv = (text: string) => {
+    generationRef.current?.abort();
+    setGeneratedCsv(false);
+    setDataInput(text);
+  };
+
+  const editPetab = (text: string) => {
+    generationRef.current?.abort();
+    setGeneratedPetab(false);
+    setPetabText(text);
+  };
+
   const clearCurrentInput = () => {
     if (importMode === 'csv') {
-      setDataInput('');
+      editCsv('');
       return;
     }
-    setPetabText('');
+    editPetab('');
     setPetabFiles({});
   };
 
@@ -413,13 +440,17 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     setError(null);
     setVisibleFitSeries(new Set());
     setFitInputData([]);
-    setDataInput(DEFAULT_TEST_DATA);
-    setPetabText('');
+    editCsv(DEFAULT_TEST_DATA);
+    editPetab('');
     setPetabFiles({});
   };
 
   const handleAutoGenerateInput = async () => {
     if (!model) return;
+    generationRef.current?.abort();
+    const controller = new AbortController();
+    generationRef.current = controller;
+    setError(null);
     const simulationOptions = model.simulationOptions ?? {};
 
     try {
@@ -427,7 +458,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         method: 'ode',
         t_end: simulationOptions.t_end || 10,
         n_steps: simulationOptions.n_steps || 100,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
 
       const obsNames = model.observables.map(o => o.name);
       const totalPoints = res.data.length;
@@ -453,6 +485,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           }
           csv += rowVals.join(', ') + '\n';
         }
+        setGeneratedCsv(true);
         setDataInput(csv);
         return;
       }
@@ -478,24 +511,24 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const measurementsTsv = measRows.join('\n');
       const conditionsTsv = condRows.join('\n');
 
-      setPetabFiles({
-        parameters: { name: 'parameters.tsv', content: parametersTsv },
-        measurements: { name: 'measurements.tsv', content: measurementsTsv },
-        conditions: { name: 'conditions.tsv', content: conditionsTsv },
-      });
-
+      // Uploaded files take precedence over combined text in preview and fitting.
+      // Keep generated data in the editable text only.
+      setPetabFiles({});
+      setGeneratedPetab(true);
       setPetabText(
         `[parameters]\n${parametersTsv}\n\n[measurements]\n${measurementsTsv}\n\n[conditions]\n${conditionsTsv}`,
       );
     } catch (e) {
-      console.error('Auto-generate failed', e);
-      const message = e instanceof Error ? e.message : String(e);
-      setError(`Auto-generate failed: ${message}`);
+      if (controller.signal.aborted) return;
+      setError(`Auto-generation failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      if (generationRef.current === controller) generationRef.current = null;
     }
   };
 
   const handleRunEstimation = async () => {
     if (!canRun || !model) return;
+    generationRef.current?.abort();
 
     setError(null);
     setResult(null);
@@ -965,11 +998,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             <div className="flex gap-2 mb-2">
               <button
                 type="button"
-                aria-label="Set import mode to CSV"
+                aria-label="Set import mode to CSV or GDAT"
                 className={`text-xs px-2 py-1 rounded ${importMode === 'csv' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}
                 onClick={() => setImportMode('csv')}
               >
-                CSV
+                CSV / GDAT
               </button>
               <button
                 type="button"
@@ -984,7 +1017,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             {importMode === 'csv' ? (
               <textarea
                 value={dataInput}
-                onChange={e => setDataInput(e.target.value)}
+                onChange={e => editCsv(e.target.value)}
                 className="w-full h-32 p-3 font-mono text-xs bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-md focus:ring-2 focus:ring-teal-500 outline-none resize-none"
                 spellCheck={false}
                 placeholder="# time, Obs1, Obs2..."
@@ -996,7 +1029,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                   className="w-full h-32 text-xs font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 p-2"
                   placeholder={`[parameters]\nparameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterScale\nkf\t1e-5\t1e3\t0.1\t1\tlin\nkr\t1e-5\t1e3\t0.01\t1\tlin\n\n[measurements]\nobservableId\ttime\tmeasurement\nA\t0\t100\nA\t10\t67\nB\t0\t0\nB\t10\t33`}
                   value={petabText}
-                  onChange={e => setPetabText(e.target.value)}
+                  onChange={e => editPetab(e.target.value)}
                   spellCheck={false}
                   aria-label="PEtab combined input"
                 />
