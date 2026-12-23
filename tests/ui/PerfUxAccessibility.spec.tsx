@@ -508,4 +508,41 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(screen.queryByRole('dialog', { name: 'Simulation options' })).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it('supports ARIA menu keyboard navigation and Escape focus restoration in Dropdown', () => {
+    render(
+      <Dropdown trigger={<button type="button">Actions</button>}>
+        <DropdownItem>First item</DropdownItem>
+        <DropdownItem disabled>Disabled item</DropdownItem>
+        <DropdownItem>Last item</DropdownItem>
+      </Dropdown>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Actions' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+    const firstItem = screen.getByRole('menuitem', { name: 'First item' });
+    const lastItem = screen.getByRole('menuitem', { name: 'Last item' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // ArrowDown skips disabled item and moves to Last item
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(lastItem);
+
+    // ArrowDown wraps back to First item
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // End jumps to Last item, Home jumps to First item
+    fireEvent.keyDown(document, { key: 'End' });
+    expect(document.activeElement).toBe(lastItem);
+    fireEvent.keyDown(document, { key: 'Home' });
+    expect(document.activeElement).toBe(firstItem);
+
+    // Escape closes menu and restores focus to trigger
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });
