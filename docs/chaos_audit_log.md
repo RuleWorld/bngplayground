@@ -154,3 +154,36 @@ The full trace had zero uncaught page errors or failed requests. Five other cons
 ### Local verification
 
 Type-check, fast tests (1,051), full safe suite (896), quick build, dist verification, browser WASM smoke (Chromium), dead-code and suppression gates passed. All four fixes passed focused browser replays. Workspace lint exited nonzero with 179 errors outside the diff. ESLint on all six changed TypeScript files reported zero errors and four existing warnings.
+
+## 2026-12-21 · Evening chaos audit
+
+**Seed** `2026-12-21-df73a50429c6c17b76864fdd` combines the New York date and 96 random bits. The first little-endian uint32 of SHA-256(seed) initialized a generator with `s = (1664525*s + 1013904223) mod 2^32`. Each draw picked index `floor(s*n/2^32)`. Drew from blank, gallery, partial, share, narrow, then sampled editor, solvers, analysis, visual, persistence, init without replacement. Chromium started at **1024 × 680** on local Vite preview. Focused replays used 1440 × 900.
+
+**Base** was #1198 at `2bc59275`, the newest mergeable chaos PR. Reviewed #1197–1202 and excluded the WASM updates, fitting/history fixes, accessibility and loading work, worker and override fixes, and the validation, cancellation and empty-ensemble export fixes. No pending ledger. Playwright intercepted remote catalog requests with local fixtures. No gallery sync.
+
+### Journey
+
+Used A(b,p~u~p) and B(a) at 100 and 80. Reversible binding used kf = 0.1 and kr = 0.05. Catalytic release produced phosphorylated A at kcat = 0.2. The action specified ODE to 40 with 80 steps. Observables were FreeA, BoundAB and PhosA.
+
+1. **Analysis.** Ran a 1D parameter scan, steady state, local sensitivity (FIM), fitting data generation, bifurcation continuation, What-If Compare (kf × 2, six curves) and SSA firing log. Reparsed an X/Y model with ObsX and ObsXY between tools. The old scan cleared. Inspected Sobol, profile likelihood, ABC-SMC, flux/CRNT, verification, PK/PD and Jupyter controls. Ran fitting with exported data in step 4.
+2. **Visualizations.** Dragged to zoom, toggled a legend series (three curves to two and back) and log scale. Opened Contact Map, Regulatory, Rules, Influence, reaction network Analysis and Rule Cartoons. Rotated and zoomed Model Explorer in 3D, then switched to 2D (426 local embeddings). Ran an SSA ensemble and selected Run #5 in the three-input trajectory UMAP.
+3. **Tool initialization.** `npm run test:tool-init` passed ODE, SSA and NFsim on the existing preview. No `test:mcp-conformance` script exists.
+4. **Persistence.** Saved labeled versions around a kf change from 0.1 to 0.88, compared the diff and restored 0.1. Shared 0.42 survived opening a new tab and reloading. Exported and reloaded BNGL (612 bytes) and SBML (4,304 bytes), also downloaded NET and ODE. Exported chart GDAT with SVG, unzipped and pasted GDAT in Parameter Estimation. Preview showed “81 TP | 3 Matching Obs”. A 50-evaluation fit rendered three experimental and three fitted series.
+5. **Solvers.** ODE, SSA, NFsim, PLA, PSA and Auto each rendered three curves. Switched to Network after starting a run. With 5,000,000 A and 4,000,000 B, edited kf to 0.98 while SSA was running. Cancel showed “Simulation cancelled.” and enabled Run. Undo and redo returned 0.1 and 0.98. Rapid ODE reruns completed with three curves.
+6. **Editor and layout.** Slider edits changed code and curves. Editing kf to 5 and directly running changed the plot. Renaming PhosA produced the PhosA_NEW legend button. A malformed expression, incomplete molecule and doubled arrow produced markers on lines 4, 4, 7 and 10, cleared curves and disabled Run. Switched Designer/Code, renamed the document, toggled dark mode and checked Time Courses and Network with and without Explorer. Document width stayed 1024 px with no horizontal control overflow.
+
+### Reproductions and verified fixes
+
+| Severity | Steps and evidence before the fix | Replay on rebuilt preview |
+|---|---|---|
+| High | Parameter Scan → 1D → kf, ODE, t_end 12, five default points → Run Scan. Change to kr, SSA and 72 without running again. Export Full result. The CSV still said kf at 0.09–0.11, but both `manifest.json` and `analysis/settings.json` claimed kr at 0.045–0.055, SSA and 72. | `bb4aa729` keeps settings with the scan and flags pending edits. Both files recorded kf, ODE and 12. The CSV was byte-identical. |
+| High | Bifurcation → kf, FreeA, Max Steps 16 → Run Continuation. Change to kr, PhosA and 57. Export Full result. The diagram axes still said kf and FreeA, but both settings files claimed kr, PhosA and 57. | `f3e05638` exports the actual parameter, plotted observable and run limits. Both files recorded kf, FreeA and 16 with identical branch CSV and an inline notice about unapplied edits. |
+| Medium | Run the 1D scan above with FreeA. Select PhosA. The selector read PhosA while legend buttons still read “Hide series FreeA” and “Show series PhosA”. | `0748aebd` switches the curve. The buttons reversed and all five Current view rows contained only PhosA. |
+| Medium | In that scan hide the only visible series. In What-If Compare run kf × 2 and hide all six. Each panel had zero visible curves. Export Current view silently downloaded all three scan observables or all six comparison columns. | `919e0b79` disables empty current downloads and explains how to proceed. Both Full result ZIPs remained available. Showing FreeA again exported only FreeA in the scan and only FreeA (base) alongside time in comparison. |
+
+### Other findings and verification
+
+- **Low.** At 1024 × 680, run ODE and immediately open Parameter Scan. The success alert at bottom right intercepted Run Scan for the 3.5-second click window. Waiting for dismissal let the same click succeed.
+- **Medium, previously logged.** The GDAT fit above showed 51 objective evaluations for a budget of 50 and “Did not converge”. **Low, previously logged.** Valid finite runs still emit `line 1:0 mismatched input '<EOF>'` on stderr. Engine behavior was unchanged.
+- Traces showed zero uncaught page errors or failed requests. Four syntax diagnostics and a worker parse error followed deliberate corruption. An empty default catalog prevented initial tool startup, and an object-shaped mock caused `manifest.forEach is not a function` in Model Explorer. Replays with the appropriate local fixtures passed. An empty Recharts legend query was a probe error confirmed via the accessible series buttons.
+- All five new regression cases failed before their fixes. Focused tests (19), type-check, fast (1,056), full safe (896), quick build, dist guard (80 chunks, seven WASM artifacts), Chromium WASM smoke, tool-init, dead-code and suppression gates passed. Stopped the journey preview before rerunning smoke because Vite's per-project preview lock blocked its second server. Changed-file ESLint had zero errors and three existing warnings. Repository lint reported 178 errors outside this diff (179 on base). Raw Knip still lists unused items within budget.
