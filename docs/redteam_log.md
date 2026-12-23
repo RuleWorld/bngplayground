@@ -105,3 +105,22 @@ This ledger tracks nightly adversarial bug-hunting and bug-fixing passes on `aku
   - `npm run test:fast`: PASS (108/108 files, 1000/1000 tests)
   - `npm run build:quick` + `npm run build:verify`: PASS (58 dist JS chunks, 7 BNG3 WASM artifacts, 0 legacy WASMs)
   - `npm run test:tool-init`: PASS (`ode`, `ssa`, `nf` OK, 0 runtime console errors)
+
+---
+
+## 2026-12-21
+
+Branch `fix/daily-redteam-2026-12-21` targets `main` at `341cc5db`. No preceding open red-team PR. Lane 1 covered WebWorker model selection, cancellation, and recovery.
+
+### Reproductions and fixes
+
+1. An explicit slider solve for model B left its overrides attributed to source A, including after a worker restart. The service now retains the explicit model and source together with its overrides. See `tests/services/BnglServiceCache.spec.ts`.
+2. After simulating a model seeded with 100 and parsing a new one seeded with 37, the real worker returned 100 for both the expanded network and the initial observable. The service now checks the active model and revision through `prepareModel` before using the cached transfer. Native BNG3 gave 37 initially and 30.29303653 at t = 1 with k = 0.2. BNG2 generated A() with A0 = 37. See `tests/services/workerSourcePropagation.spec.ts` and `tests/services/BnglServiceCache.spec.ts`.
+3. Aborting a sweep discarded another pending simulation on the same worker. Replacement now rejects all outstanding requests before dropping the worker, preserving the original failure reason where available.
+4. Both sweeps and ensembles hung when aborted while waiting for `cache_model` or `release_model`. Both operations now propagate cancellation through preparation and cleanup. The blocked-worker tests in `tests/services/workerPoolAbortAndCache.spec.ts` check cancellation, concurrent settlement and successful reuse of the pool.
+
+### Verification
+
+- Type-check, fast suite (1,048 tests), full safe suite (899 tests), quick build, dist verification, Chromium WASM smoke and tool initialization (ODE, SSA, NF) passed.
+- Changed-file ESLint reported zero errors. Full lint reported 179 errors and 541 warnings on both base and candidate. The raw Knip report lists unused items. The dead-code and suppression ratchets passed.
+- [CI run 50766233153](https://github.com/akutuva21/julesplayground/actions/runs/50766233153) stalled before the summary twice after 111 green file results. [An earlier run](https://github.com/akutuva21/julesplayground/actions/runs/50749970626) showed the same fork-pool stall. Switched the fast suite to isolated threads. A verbose Node 22 run matched all 111 filenames and per-file test counts from both attempts and exited cleanly. The full suite retains its separate configuration.
