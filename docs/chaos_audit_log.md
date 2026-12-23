@@ -123,3 +123,34 @@ Dated ledger of randomized end-to-end "Real Biologist" Playwright chaos audits o
 - `npm run build:quick && npm run build:verify`: PASS
 - `npx playwright test tests/playwright/bng3-browser-smoke.spec.ts`: PASS (1/1)
 - Live Playwright E2E verification (`verify_fixes_2026_12_19.mjs`): PASS across BNG3 parse-error Monaco markers (`markerCount: 4` on lines `[4, 4, 7, 16]`, `Error` badge, `Line 4:11:` toast), What-If Comparison applied-multiplier snapshot + model-switch reset, Verification Tab orphaned-constraint pruning + summary reset, and Trajectory Explorer model-switch cleanup, with 0 uncaught `pageerror`s.
+
+## 2026-12-20 · Evening chaos audit
+
+**Seed** `2026-12-20-6ee4daf52dd5534979824ab7` (local date plus 96 random bits). Python `random.Random(seed)` chose from blank, gallery, partial, share and narrow, then shuffled editor, solvers, analysis, visual, persistence and tool-init. **Entry** was a blank Monaco buffer in Chromium at 1440 × 900 on local Vite. Base was `main` at `341cc5db`. The only open PR, #1197, replaced the WASM bundle. No pending ledger existed.
+
+### Journey and evidence
+
+The main model used `A(b,p~u) + B(a) <-> A(b!1,p~u).B(a!1) kf, kr` and catalytic release to `A(b,p~p) + B(a)` at `kcat`. Initial counts were 100 and 80, rates 0.1, 0.05 and 0.2, and the ODE action used 40 time units and 80 steps. Its observables were FreeA, BoundAB and PhosA. The replacement model bound X to Y with observables ObsX and ObsXY. Focused Playwright runs repeated menu, solver, fitting and chart actions using their accessible names.
+
+1. **Tool initialization** passed ODE, SSA and NFsim via `npm run test:tool-init`. No `test:mcp-conformance` script exists in this checkout.
+2. **Persistence** saved SnapOne, edited kf to 0.88, parsed, saved SnapTwo, compared and restored 0.1. A shared kf of 0.42 survived a new tab and full reload. Exported BNGL (612 bytes), SBML (4,304 bytes), NET and ODE. Reloaded BNGL and SBML through the editor. Downloaded current-view GDAT and SVG in the chart ZIP.
+3. **Visualization** dragged to zoom, hid and restored a legend series (3 → 2 → 3 curves), toggled log scale and visited Contact Map, Regulatory, Rules, Influence, reaction network Analysis and Rule Cartoons. Switched Model Explorer between 2D and 3D, dragged and zoomed its 426-model canvas. Ran an SSA ensemble and selected Run #0 in Trajectory Explorer's three-input UMAP.
+4. **Solvers** ran ODE, SSA, NFsim, PLA, PSA and Auto with three curves each. Switched to Network during Run and rapidly re-ran. Increased counts to 5,000,000 and 4,000,000, edited kf to 0.98 during SSA and clicked Cancel. The UI reported “Simulation cancelled.” and enabled Run. Undo/redo returned 0.1 then 0.98. A fresh ODE run completed.
+5. **Analysis** ran a 1D scan, steady state, local sensitivity, bifurcation continuation, parameter estimation, SSA firing log and What-If (kf × 2, six base/modified curves). Switched models during analysis checks. Inspected Sobol, profile likelihood, ABC-SMC, flux/CRNT, verification, PK/PD and Jupyter export controls.
+6. **Editor and layout** changed a slider and edited kf to 5.0, each changing the chart. Direct Run after renaming PhosA produced the PhosA_NEW legend button. An empty Recharts legend selector was a probe error. Corrupt BNGL produced four markers on lines 4, 4, 7 and 10, cleared curves and disabled Run. Switched Designer/Code, renamed the document and toggled dark mode. No horizontal control overflow at 1024 × 680 in Time Courses or Network with/without Explorer.
+
+### Reproduced findings
+
+| Severity | Steps and observed evidence | Resolution and replay |
+|---|---|---|
+| High | Parameter Estimation → PEtab → Auto-Generate. Remove all PhosA measurement rows, then erase the textarea. The preview remained “using uploaded files” with “11 TP \| 3 Obs” and Run Estimation enabled. Generated in-memory files shadowed edits. | `efee508e` keeps generated PEtab in combined text. Replay showed 2 Obs after removal and disabled fitting on erase. Vitest checks an edited value of 42 reaches the worker. |
+| High | Auto-generate CSV and PEtab, then parse X/Y while the fitting tab stays open. CSV still began `time, FreeA, BoundAB, PhosA` alongside “No matching observables!”. PEtab retained 11 time points and enabled fitting. | `220a0f03` clears synthetic inputs and cancels obsolete generation. Replay cleared both generated formats and preserved user edits. Tests also cover pending requests and failed generation. |
+| Medium | Export Time Courses → Current view → GDAT, unzip and paste `current-view.gdat` in fitting. The header `# time` followed by tab-separated observables was discarded. The UI showed “Invalid time value on line 1”. | `f4ce34a7` reads Playground GDAT with strict numeric and time validation. Replay matched all 81 time points and 3 observables and rendered the fit. A 50-evaluation trial reported 51 evaluations and “Did not converge”. The budget overrun remains for upstream investigation. |
+| Medium | Parse a parameter change and save a labeled copy immediately. The five-entry timeline called SnapTwo (HEAD, 0 changes) “Initial version — no changes.” | `b6ac4189` checks ancestry. Replay showed “No semantic changes since the previous version.” and a separate baseline comparison showed 0.1 → 0.88. |
+| Low | Run a valid finite simulation and inspect the console. Repeated `line 1:0 mismatched input '<EOF>'` stderr accompanied successful charts. | Previously observed upstream WASM diagnostic. No engine changes. |
+
+The full trace had zero uncaught page errors or failed requests. Five other console errors corresponded to the deliberate invalid parse. The app automatically fetched the public RuleHub manifest and default AB example via GET. The dedicated 3D replay intercepted external catalog reads and used local embeddings. No RuleHub changes or sync.
+
+### Local verification
+
+Type-check, fast tests (1,051), full safe suite (896), quick build, dist verification, browser WASM smoke (Chromium), dead-code and suppression gates passed. All four fixes passed focused browser replays. Workspace lint exited nonzero with 179 errors outside the diff. ESLint on all six changed TypeScript files reported zero errors and four existing warnings.
