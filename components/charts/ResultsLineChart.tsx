@@ -77,7 +77,7 @@ export interface ResultsLineChartProps {
   onDoubleClick: () => void;
 }
 
-const ResultsLineChart: React.FC<ResultsLineChartProps> = ({
+const ResultsLineChart: React.FC<ResultsLineChartProps> = React.memo(({
   width,
   height,
   plotData,
@@ -201,6 +201,7 @@ const ResultsLineChart: React.FC<ResultsLineChartProps> = ({
       )}
     </LineChart>
   );
-};
+});
+ResultsLineChart.displayName = 'ResultsLineChart';
 
 export default ResultsLineChart;
