@@ -91,3 +91,30 @@ it('includes every reaction in All and its download, and can return to a finite 
   expect(await currentCsv(descriptor())).toHaveLength(6);
   expect(descriptor().settings?.analysis).toMatchObject({ topN: 5 });
 });
+
+it('withdraws the old table and export while a different horizon is computing', async () => {
+  await showFlux([reaction('R')]);
+  analyze.mockResolvedValueOnce({ result: { integratedReactionFlux: [1] } });
+  fireEvent.change(screen.getByLabelText('Time Point'), { target: { value: '1' } });
+  expect(screen.queryByText('Flux Details')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
+  expect(await screen.findByText('1.000e+0')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Export/ })).toBeTruthy();
+});
+
+it('reports a failed recomputation without restoring stale fluxes', async () => {
+  await showFlux([reaction('R')]);
+  analyze.mockRejectedValueOnce(new Error('Solver failed'));
+  fireEvent.change(screen.getByLabelText('Time Point'), { target: { value: '1' } });
+  expect((await screen.findByRole('alert')).textContent).toContain('Solver failed');
+  expect(screen.queryByText('Flux Details')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
+});
+
+it('rejects fluxes that cannot be matched to the expanded reactions', async () => {
+  await showFlux([reaction('A'), reaction('B')]);
+  analyze.mockResolvedValueOnce({ result: { integratedReactionFlux: [1] } });
+  fireEvent.change(screen.getByLabelText('Time Point'), { target: { value: '1' } });
+  expect((await screen.findByRole('alert')).textContent).toContain('Reaction count differs');
+  expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
+});
