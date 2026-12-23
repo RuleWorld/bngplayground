@@ -97,8 +97,9 @@ export default defineConfig({
     testTimeout: 300_000, // 5 minutes
     hookTimeout: 60_000,
 
-    // Disable worker threads to avoid async issues
-    pool: "forks",
+    // Forks can stall after the last file result, before Vitest emits a summary.
+    // Keep per-file isolation and use threads for the fast suite only.
+    pool: "threads",
 
     // Run tests sequentially
     sequence: {

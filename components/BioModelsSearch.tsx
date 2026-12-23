@@ -22,6 +22,7 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
   const [results, setResults] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const cacheRef = useRef(new Map<string, Array<{ id: string; name: string }>>());
 
@@ -36,6 +37,7 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
     if (cached) {
       setError(null);
       setResults(cached);
+      setLastSearchedQuery(q);
       return;
     }
 
@@ -57,21 +59,23 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
       if (!res.ok) throw new Error(`Search failed: ${res.status}`);
       const json = await res.json();
       // The API returns results in different shapes depending on version; normalize
-      const rawHits: Array<any> = json.models || json.results || json.data || [];
+      const rawHits: Array<Record<string, unknown>> = json.models || json.results || json.data || [];
       const hits: Array<{ id: string; name: string }> = rawHits
         .filter((r) => !r.format || String(r.format).toUpperCase() === 'SBML')
-        .map((r: any) => ({
-          id: r.identifier || r.id || r.modelId || r['model.identifier'] || r['identifier'] || '',
-          name: r.name || r.title || r.displayName || r['model.name'] || r['name'] || ''
+        .map((r) => ({
+          id: String(r.identifier || r.id || r.modelId || r['model.identifier'] || ''),
+          name: String(r.name || r.title || r.displayName || r['model.name'] || ''),
         }))
         .filter((h) => !!h.id);
 
       cacheRef.current.set(normalizedQuery, hits);
       setResults(hits);
-    } catch (e: any) {
-      if (e?.name === 'AbortError') return;
+      setLastSearchedQuery(q);
+    } catch (e: unknown) {
+      if (e instanceof Error && e.name === 'AbortError') return;
       console.warn('BioModels search error', e);
-      setError(e?.message || String(e));
+      setError(e instanceof Error ? e.message : String(e));
+      setLastSearchedQuery(q);
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -87,21 +91,31 @@ export const BioModelsSearch: React.FC<BioModelsSearchProps> = ({ onImportById }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !loading) {
+            if (e.key === 'Enter' && !loading && query.trim()) {
               void runSearch();
             }
           }}
           placeholder="Search SBML BioModels (e.g., MAPK)"
           aria-label="Search BioModels repository"
         />
-        <Button onClick={runSearch} disabled={loading}>{loading ? 'Searching...' : 'Search'}</Button>
+        <Button onClick={runSearch} disabled={loading || !query.trim()}>{loading ? 'Searching...' : 'Search'}</Button>
       </div>
 
       <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
         Searches BioModels by your term and restricts results to SBML models only.
       </div>
 
-      {error && <div className="text-sm text-red-600 mt-2">{error}</div>}
+      {error && (
+        <div role="alert" className="text-sm text-red-600 dark:text-red-400 mt-2">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && lastSearchedQuery && results.length === 0 && (
+        <div role="status" className="mt-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-600 dark:text-slate-300">
+          No SBML models found for &ldquo;{lastSearchedQuery}&rdquo;. Try a broader biological term like &ldquo;MAPK&rdquo; or &ldquo;EGFR&rdquo;.
+        </div>
+      )}
 
       <ul className="mt-3 space-y-2 max-h-48 overflow-y-auto">
         {results.map(r => (

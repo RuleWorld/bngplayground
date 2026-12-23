@@ -111,6 +111,20 @@ function getFileBadge(name: string): { label: string; colorClass: string } {
   }
 }
 
+export function validateWorkspaceEntryName(rawName: string, kind: 'file' | 'folder'): string | null {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return kind === 'file' ? 'Enter a file name (e.g. model.bngl).' : 'Enter a folder name.';
+  }
+  if (trimmed === '.' || trimmed === '..' || trimmed.includes('..')) {
+    return 'Name cannot contain "..".';
+  }
+  if (/[\\/]/.test(trimmed)) {
+    return 'Name cannot include "/" or "\\".';
+  }
+  return null;
+}
+
 function filterTree(nodes: WorkspaceNode[], query: string, bnglOnly: boolean): WorkspaceNode[] {
   const q = query.trim().toLowerCase();
   if (!q && !bnglOnly) return nodes;
@@ -174,9 +188,28 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
     parentDir: string;
   } | null>(null);
   const [inlineCreateName, setInlineCreateName] = useState('');
+  const [inlineCreateError, setInlineCreateError] = useState<string | null>(null);
 
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null);
+
+  // Reset search/filter and transient inline edit state whenever the active workspace changes or closes.
+  const currentWorkspaceId = snapshot.workspace?.id ?? null;
+  const [prevWorkspaceId, setPrevWorkspaceId] = useState<string | null>(currentWorkspaceId);
+  if (prevWorkspaceId !== currentWorkspaceId) {
+    setPrevWorkspaceId(currentWorkspaceId);
+    setFilterText('');
+    setBnglOnly(false);
+    setInlineCreate(null);
+    setInlineCreateName('');
+    setInlineCreateError(null);
+    setRenamingPath(null);
+    setRenameValue('');
+    setRenameError(null);
+    setPendingDeletePath(null);
+  }
 
   const zipInputRef = useRef<HTMLInputElement>(null);
 
@@ -232,11 +265,13 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   const handleSubmitInlineCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inlineCreate) return;
-    const raw = inlineCreateName.trim();
-    if (!raw) {
-      setInlineCreate(null);
+    const validationError = validateWorkspaceEntryName(inlineCreateName, inlineCreate.kind);
+    if (validationError) {
+      setInlineCreateError(validationError);
       return;
     }
+    const raw = inlineCreateName.trim();
+    setInlineCreateError(null);
     if (inlineCreate.kind === 'file') {
       const fileName = raw.includes('.') ? raw : `${raw}.bngl`;
       await onCreateFile(inlineCreate.parentDir, fileName);
@@ -250,12 +285,16 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
   const handleSubmitRename = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!renamingPath) return;
+    const validationError = validateWorkspaceEntryName(renameValue, 'file');
+    if (validationError) {
+      setRenameError(validationError);
+      return;
+    }
     const trimmed = renameValue.trim();
     const target = renamingPath;
     setRenamingPath(null);
-    if (trimmed) {
-      await onRenameEntry(target, trimmed);
-    }
+    setRenameError(null);
+    await onRenameEntry(target, trimmed);
   };
 
   const renderNodes = (nodes: WorkspaceNode[], depth = 0): React.ReactNode => {
@@ -310,14 +349,32 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
               <form onSubmit={handleSubmitRename} className="flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
                 <input
                   autoFocus
+                  aria-label={`New name for ${node.name}`}
+                  aria-invalid={Boolean(renameError) || undefined}
                   value={renameValue}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  onBlur={() => setRenamingPath(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setRenamingPath(null);
+                  onChange={(e) => {
+                    setRenameValue(e.target.value);
+                    if (renameError) setRenameError(null);
                   }}
-                  className="w-full rounded border border-teal-500 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-xs focus:outline-none"
+                  onBlur={() => {
+                    setRenamingPath(null);
+                    setRenameError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setRenamingPath(null);
+                      setRenameError(null);
+                    }
+                  }}
+                  className={`w-full rounded border bg-white dark:bg-slate-900 px-1.5 py-0.5 text-xs focus:outline-none ${
+                    renameError ? 'border-red-500' : 'border-teal-500'
+                  }`}
                 />
+                {renameError && (
+                  <p role="alert" className="mt-0.5 text-[10px] text-red-600 dark:text-red-400">
+                    {renameError}
+                  </p>
+                )}
               </form>
             ) : (
               <span className="truncate flex-1" title={node.path}>
@@ -348,6 +405,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                       if (!isExpanded) void onToggleDirectory(node.path);
                       setInlineCreate({ kind: 'file', parentDir: node.path });
                       setInlineCreateName('');
+                      setInlineCreateError(null);
                     }}
                     className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
                   >
@@ -361,6 +419,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   onClick={() => {
                     setRenamingPath(node.path);
                     setRenameValue(node.name);
+                    setRenameError(null);
                   }}
                   className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
                 >
@@ -371,9 +430,11 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   title="Delete"
                   aria-label={`Delete ${node.name}`}
                   onClick={() => {
-                    if (window.confirm(`Delete "${node.path}"? This cannot be undone.`)) {
-                      void onDeleteEntry(node.path);
-                    }
+                    setInlineCreate(null);
+                    setInlineCreateError(null);
+                    setRenamingPath(null);
+                    setRenameError(null);
+                    setPendingDeletePath(node.path);
                   }}
                   className="rounded p-1 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
                 >
@@ -383,23 +444,65 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
             )}
           </div>
 
+          {pendingDeletePath === node.path && (
+            <div
+              role="alert"
+              className="mx-2 my-1 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-2 py-1.5 text-[11px] text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2"
+            >
+              <span className="truncate">Delete &ldquo;{node.name}&rdquo;?</span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDeletePath(null);
+                    void onDeleteEntry(node.path);
+                  }}
+                  className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeletePath(null)}
+                  className="rounded px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-300 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {isDir && inlineCreate && inlineCreate.parentDir === node.path && (
             <form
               onSubmit={handleSubmitInlineCreate}
-              className="px-2 py-1"
+              className="px-2 py-1 space-y-1"
               style={{ paddingLeft: `${22 + depth * 14}px` }}
             >
               <input
                 autoFocus
+                aria-label={inlineCreate.kind === 'file' ? 'New file name' : 'New folder name'}
+                aria-invalid={Boolean(inlineCreateError) || undefined}
                 placeholder={inlineCreate.kind === 'file' ? 'model.bngl' : 'folder-name'}
                 value={inlineCreateName}
-                onChange={(e) => setInlineCreateName(e.target.value)}
-                onBlur={() => setInlineCreate(null)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setInlineCreate(null);
+                onChange={(e) => {
+                  setInlineCreateName(e.target.value);
+                  if (inlineCreateError) setInlineCreateError(null);
                 }}
-                className="w-full rounded border border-teal-500 bg-white dark:bg-slate-900 px-2 py-0.5 text-xs focus:outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setInlineCreate(null);
+                    setInlineCreateError(null);
+                  }
+                }}
+                className={`w-full rounded border bg-white dark:bg-slate-900 px-2 py-0.5 text-xs focus:outline-none ${
+                  inlineCreateError ? 'border-red-500' : 'border-teal-500'
+                }`}
               />
+              {inlineCreateError && (
+                <p role="alert" className="text-[10px] text-red-600 dark:text-red-400">
+                  {inlineCreateError}
+                </p>
+              )}
             </form>
           )}
 
@@ -619,6 +722,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   onClick={() => {
                     setInlineCreate({ kind: 'file', parentDir: '' });
                     setInlineCreateName('');
+                    setInlineCreateError(null);
                   }}
                   className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
                 >
@@ -632,6 +736,7 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   onClick={() => {
                     setInlineCreate({ kind: 'folder', parentDir: '' });
                     setInlineCreateName('');
+                    setInlineCreateError(null);
                   }}
                   className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
                 >
@@ -698,8 +803,20 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   placeholder="Filter files…"
-                  className="w-full rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 pl-7 pr-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+                  aria-label="Filter files"
+                  className="w-full rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 pl-7 pr-6 py-1 text-xs focus:border-teal-500 focus:outline-none"
                 />
+                {filterText && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterText('')}
+                    aria-label="Clear file filter"
+                    title="Clear file filter"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 text-[10px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -787,24 +904,58 @@ export const FileNavigator: React.FC<FileNavigatorProps> = ({
           {/* File Tree */}
           <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-0.5">
             {inlineCreate && inlineCreate.parentDir === '' && (
-              <form onSubmit={handleSubmitInlineCreate} className="px-2 py-1">
+              <form onSubmit={handleSubmitInlineCreate} className="px-2 py-1 space-y-1">
                 <input
                   autoFocus
+                  aria-label={inlineCreate.kind === 'file' ? 'New file name' : 'New folder name'}
+                  aria-invalid={Boolean(inlineCreateError) || undefined}
                   placeholder={inlineCreate.kind === 'file' ? 'model.bngl' : 'folder-name'}
                   value={inlineCreateName}
-                  onChange={(e) => setInlineCreateName(e.target.value)}
-                  onBlur={() => setInlineCreate(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setInlineCreate(null);
+                  onChange={(e) => {
+                    setInlineCreateName(e.target.value);
+                    if (inlineCreateError) setInlineCreateError(null);
                   }}
-                  className="w-full rounded border border-teal-500 bg-white dark:bg-slate-900 px-2 py-0.5 text-xs focus:outline-none"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setInlineCreate(null);
+                      setInlineCreateError(null);
+                    }
+                  }}
+                  className={`w-full rounded border bg-white dark:bg-slate-900 px-2 py-0.5 text-xs focus:outline-none ${
+                    inlineCreateError ? 'border-red-500' : 'border-teal-500'
+                  }`}
                 />
+                {inlineCreateError && (
+                  <p role="alert" className="text-[10px] text-red-600 dark:text-red-400">
+                    {inlineCreateError}
+                  </p>
+                )}
               </form>
             )}
 
             {visibleTree.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-slate-400">
-                {snapshot.isLoadingTree ? 'Loading files…' : filterText ? 'No matching files' : 'Empty folder'}
+              <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+                <p>
+                  {snapshot.isLoadingTree
+                    ? 'Loading files…'
+                    : filterText.trim()
+                      ? 'No matching files'
+                      : bnglOnly
+                        ? 'No .bngl files in this view'
+                        : 'Empty folder'}
+                </p>
+                {!snapshot.isLoadingTree && (filterText.trim() || bnglOnly) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterText('');
+                      setBnglOnly(false);
+                    }}
+                    className="text-[11px] font-medium text-teal-600 hover:underline dark:text-teal-400"
+                  >
+                    Clear filters
+                  </button>
+                )}
               </div>
             ) : (
               renderNodes(visibleTree)

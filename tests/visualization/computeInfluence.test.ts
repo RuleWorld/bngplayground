@@ -123,4 +123,63 @@ describe('computeInfluenceGraph', () => {
         expect(graph.nodes[0].ruleName).toBe('Bind');
         expect(graph.nodes[1].ruleName).toBe('Bind (rev)');
     });
+
+    it('classifies state transitions as definite activation when creating a tested state and definite inhibition when destroying one', () => {
+        const rules: ReactionRule[] = [
+            {
+                reactants: ['A(y~u)'],
+                products: ['A(y~p)'],
+                rate: 'kp',
+                isBidirectional: true,
+                name: 'Phos',
+            },
+            {
+                reactants: ['A(y~u)', 'B(a)'],
+                products: ['A(y~u!1).B(a!1)'],
+                rate: 'kb1',
+                isBidirectional: false,
+                name: 'BindU',
+            },
+            {
+                reactants: ['A(y~p)', 'C(a)'],
+                products: ['A(y~p!1).C(a!1)'],
+                rate: 'kb2',
+                isBidirectional: false,
+                name: 'BindP',
+            },
+        ];
+
+        const overlays = buildRuleOverlays(rules);
+        const graph = computeInfluenceGraph(overlays, rules);
+
+        const idx = (name: string) => graph.nodes.findIndex((n) => n.ruleName === name);
+        const edgeBetween = (from: string, to: string) =>
+            graph.edges.find(
+                (e) => e.sourceRuleIndex === idx(from) && e.targetRuleIndex === idx(to),
+            );
+
+        // Phos (u -> p) destroys A(y~u) needed by BindU -> definite inhibition, no activation
+        const phosToBindU = edgeBetween('Phos', 'BindU');
+        expect(phosToBindU).toBeDefined();
+        expect(phosToBindU!.inhibition).toBe(1);
+        expect(phosToBindU!.activation).toBe(-1);
+
+        // Phos (u -> p) creates A(y~p) needed by BindP -> definite activation, no inhibition
+        const phosToBindP = edgeBetween('Phos', 'BindP');
+        expect(phosToBindP).toBeDefined();
+        expect(phosToBindP!.activation).toBe(1);
+        expect(phosToBindP!.inhibition).toBe(-1);
+
+        // Phos (rev) (p -> u) creates A(y~u) needed by BindU -> definite activation
+        const dephosToBindU = edgeBetween('Phos (rev)', 'BindU');
+        expect(dephosToBindU).toBeDefined();
+        expect(dephosToBindU!.activation).toBe(1);
+        expect(dephosToBindU!.inhibition).toBe(-1);
+
+        // Phos (rev) (p -> u) destroys A(y~p) needed by BindP -> definite inhibition
+        const dephosToBindP = edgeBetween('Phos (rev)', 'BindP');
+        expect(dephosToBindP).toBeDefined();
+        expect(dephosToBindP!.inhibition).toBe(1);
+        expect(dephosToBindP!.activation).toBe(-1);
+    });
 });

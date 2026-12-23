@@ -356,4 +356,52 @@ end model`;
     expect(nfRes.data.length).toBe(11);
     expect(nfRes.data[10].Bonds).toBeGreaterThan(0);
   });
+
+  it('executes network-free simulation via NFnext in bng3_nf WASM (explicit and auto)', async () => {
+    const satModel = `begin model
+begin parameters
+  kcat 2.0
+  Km 25.0
+end parameters
+begin molecule types
+  S()
+  P()
+end molecule types
+begin seed species
+  S() 100
+  P() 0
+end seed species
+begin observables
+  Molecules St S()
+  Molecules Pt P()
+end observables
+begin reaction rules
+  S() -> P() Sat(kcat, Km)
+end reaction rules
+end model`;
+    const nfnextRes = await runNfWithBng3({
+      bngl_source: satModel,
+      engine: 'nfnext',
+      t_end: 2.0,
+      n_steps: 4,
+      seed: 42,
+      equil: 0.2,
+    });
+    expect(nfnextRes.provenance?.network_free).toBe(true);
+    expect(nfnextRes.provenance?.engine_core).toBe('nfnext');
+    expect(nfnextRes.data.length).toBe(5);
+    for (const row of nfnextRes.data) {
+      expect(row.St + row.Pt).toBe(100);
+    }
+
+    const autoRes = await runNfWithBng3({
+      bngl_source: satModel,
+      engine: 'auto',
+      t_end: 1.0,
+      n_steps: 2,
+      seed: 7,
+    });
+    expect(autoRes.provenance?.engine_core).toBe('nfnext');
+    expect(autoRes.data.length).toBe(3);
+  });
 });

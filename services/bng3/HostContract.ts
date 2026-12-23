@@ -253,7 +253,7 @@ export interface ActionYieldCompleted {
 
 export interface ActionYieldNfPhaseOptions {
   method: 'nf' | 'nfsim';
-  engine?: 'nfcore' | 'nfnext';
+  engine?: 'nfcore' | 'nfnext' | 'auto';
   t_start: number;
   t_end: number;
   n_steps: number;
@@ -480,7 +480,7 @@ export interface NfRunRequest {
   op: 'nf_run';
   bngl_source: string;
   source_name?: string;
-  engine?: 'nfcore' | 'nfnext';
+  engine?: 'nfcore' | 'nfnext' | 'auto';
   parameter_overrides?: Record<string, number>;
   species_overrides?: Record<string, number>;
   compartment_overrides?: Record<string, number>;

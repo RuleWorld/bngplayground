@@ -1081,7 +1081,7 @@ export async function runNfWithBng3(
       ...results.provenance,
       network_free: true,
       xml_bypassed: true,
-      fallback_used: false,
+      fallback_used: results.provenance.fallback_used ?? false,
     };
   }
   return results;
@@ -1177,7 +1177,7 @@ export async function runFiniteActionsWithSession(
       const nfCall = nfClient.nfRun({
         bngl_source: nfYield.bngl_source,
         source_name: params.sourceName ?? 'inline.bngl',
-        engine: nfYield.phase_options.engine ?? 'nfcore',
+        engine: nfYield.phase_options.engine ?? 'auto',
         parameter_overrides: nfYield.parameter_overrides,
         species_overrides: nfYield.species_overrides,
         ...(nfYield.compartment_overrides

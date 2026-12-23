@@ -36,6 +36,94 @@ interface ParameterPrior {
   max: number;
 }
 
+interface ParameterPriorDraft {
+  name: string;
+  mean: string;
+  min: string;
+  max: string;
+}
+
+interface ParameterEstimationValidationInput {
+  importMode: 'csv' | 'petab';
+  nIterations: string;
+  priorDrafts: ParameterPriorDraft[];
+  petabError?: string | null;
+}
+
+interface ParameterEstimationValidationResult {
+  isValid: boolean;
+  errors: string[];
+  budgetError?: string;
+  priorErrors: Record<string, { mean?: string; min?: string; max?: string }>;
+}
+
+export function validateParameterEstimationConfig(
+  input: ParameterEstimationValidationInput,
+): ParameterEstimationValidationResult {
+  const errors: string[] = [];
+  const priorErrors: Record<string, { mean?: string; min?: string; max?: string }> = {};
+  let budgetError: string | undefined;
+
+  const budgetTrim = input.nIterations.trim();
+  const maxEval = budgetTrim === '' ? NaN : Number(budgetTrim);
+  if (!Number.isInteger(maxEval) || maxEval < 50 || maxEval > 5000) {
+    budgetError = 'Evaluation budget must be a whole number between 50 and 5000.';
+    errors.push(budgetError);
+  }
+
+  if (input.importMode === 'csv') {
+    for (const draft of input.priorDrafts) {
+      const meanTrim = draft.mean.trim();
+      const minTrim = draft.min.trim();
+      const maxTrim = draft.max.trim();
+      const meanVal = meanTrim === '' ? NaN : Number(meanTrim);
+      const minVal = minTrim === '' ? NaN : Number(minTrim);
+      const maxVal = maxTrim === '' ? NaN : Number(maxTrim);
+      const entry: { mean?: string; min?: string; max?: string } = {};
+
+      if (!Number.isFinite(meanVal)) {
+        entry.mean = `Enter a valid nominal value for ${draft.name}.`;
+        errors.push(entry.mean);
+      }
+      if (!Number.isFinite(minVal)) {
+        entry.min = `Enter a valid min bound for ${draft.name}.`;
+        errors.push(entry.min);
+      }
+      if (!Number.isFinite(maxVal)) {
+        entry.max = `Enter a valid max bound for ${draft.name}.`;
+        errors.push(entry.max);
+      }
+      if (Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal >= maxVal) {
+        const msg = `Min bound must be strictly less than max bound for ${draft.name}.`;
+        entry.min = entry.min ?? msg;
+        entry.max = entry.max ?? msg;
+        errors.push(msg);
+      } else if (
+        Number.isFinite(meanVal) &&
+        Number.isFinite(minVal) &&
+        Number.isFinite(maxVal) &&
+        (meanVal < minVal || meanVal > maxVal)
+      ) {
+        entry.mean = `Nominal value for ${draft.name} must fall between Min (${minVal}) and Max (${maxVal}).`;
+        errors.push(entry.mean);
+      }
+
+      if (entry.mean || entry.min || entry.max) {
+        priorErrors[draft.name] = entry;
+      }
+    }
+  } else if (input.petabError) {
+    errors.push(`PEtab input error: ${input.petabError}`);
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    budgetError,
+    priorErrors,
+  };
+}
+
 interface EstimationResult {
   parameters: string[];
   estimates: number[];
@@ -51,9 +139,9 @@ interface EstimationResult {
 }
 
 // Default data for testing - uses typical BNGL observable names
-const DEFAULT_TEST_DATA = `# Paste experimental data here (CSV format)
+const DEFAULT_TEST_DATA = `# Paste CSV or tab-delimited Playground GDAT here
 # Columns: time, observable1, observable2, ...
-# Or click "Generate from Simulation" to auto-populate
+# Or click "Auto-Generate" to auto-populate
 # from the current model's time course with ±2.5% noise.
 time`;
 
@@ -78,10 +166,24 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       };
     });
   });
+  const [priorDrafts, setPriorDrafts] = useState<Record<string, { mean: string; min: string; max: string }>>(() => {
+    if (!model) return {};
+    const names = Object.keys(model.parameters);
+    const defaultSelected = names.slice(0, Math.min(3, names.length));
+    const drafts: Record<string, { mean: string; min: string; max: string }> = {};
+    for (const name of defaultSelected) {
+      const value = model.parameters[name] ?? 1;
+      const range = parameterRange(value);
+      drafts[name] = { mean: String(value), min: String(range.min), max: String(range.max) };
+    }
+    return drafts;
+  });
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
 
   // Experimental data - initialize with default test data
   const [dataInput, setDataInput] = useState<string>(DEFAULT_TEST_DATA);
+  const [generatedCsv, setGeneratedCsv] = useState(false);
+  const [generatedPetab, setGeneratedPetab] = useState(false);
   const [importMode, setImportMode] = useState<'csv' | 'petab'>('csv');
   const [petabText, setPetabText] = useState('');
   const [petabFiles, setPetabFiles] = useState<Partial<Record<PetabFileKey, { name: string; content: string }>>>({});
@@ -102,6 +204,10 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   const isMountedRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const generationRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => generationRef.current?.abort(), [model, importMode]);
+
   const parameterNames = useMemo(() => (model ? Object.keys(model.parameters) : []), [model]);
   const observableNames = useMemo(() => (model ? model.observables.map(o => o.name) : []), [model]);
 
@@ -110,25 +216,38 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   // Reset selected parameters and priors synchronously when model prop changes
   if (model !== prevModel) {
     setPrevModel(model);
+    if (generatedCsv) {
+      setDataInput(DEFAULT_TEST_DATA);
+      setGeneratedCsv(false);
+    }
+    if (generatedPetab) {
+      setPetabText('');
+      setGeneratedPetab(false);
+    }
     setResult(null);
     setCompletedModelSource(null);
     setError(null);
     if (!model) {
       setSelectedParams([]);
       setPriors([]);
+      setPriorDrafts({});
     } else {
       const defaultSelected = parameterNames.slice(0, Math.min(3, parameterNames.length));
       setSelectedParams(defaultSelected);
-      setPriors(
-        defaultSelected.map(name => {
-          const value = model.parameters[name] ?? 1;
-          return {
-            name,
-            mean: value,
-            ...parameterRange(value),
-          };
-        })
-      );
+      const nextPriors = defaultSelected.map(name => {
+        const value = model.parameters[name] ?? 1;
+        return {
+          name,
+          mean: value,
+          ...parameterRange(value),
+        };
+      });
+      setPriors(nextPriors);
+      const nextDrafts: Record<string, { mean: string; min: string; max: string }> = {};
+      for (const p of nextPriors) {
+        nextDrafts[p.name] = { mean: String(p.mean), min: String(p.min), max: String(p.max) };
+      }
+      setPriorDrafts(nextDrafts);
     }
   }
 
@@ -159,6 +278,19 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         };
       });
     });
+    setPriorDrafts(prev => {
+      const next: Record<string, { mean: string; min: string; max: string }> = {};
+      for (const name of nextSelected) {
+        if (prev[name]) {
+          next[name] = prev[name];
+        } else {
+          const value = model.parameters[name] ?? 1;
+          const range = parameterRange(value);
+          next[name] = { mean: String(value), min: String(range.min), max: String(range.max) };
+        }
+      }
+      return next;
+    });
   }, [model]);
 
   const handleParamToggle = (paramName: string) => {
@@ -169,10 +301,23 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     syncPriorsForParams(nextSelected);
   };
 
-  const updatePrior = (name: string, field: keyof ParameterPrior, value: number) => {
-    setPriors(prev => prev.map(p =>
-      p.name === name ? { ...p, [field]: value } : p
-    ));
+  const updatePriorDraft = (name: string, field: 'mean' | 'min' | 'max', rawValue: string) => {
+    setPriorDrafts(prev => {
+      const existing = prev[name];
+      const basePrior = priors.find(p => p.name === name);
+      const current = existing ?? {
+        mean: String(basePrior?.mean ?? ''),
+        min: String(basePrior?.min ?? ''),
+        max: String(basePrior?.max ?? ''),
+      };
+      return { ...prev, [name]: { ...current, [field]: rawValue } };
+    });
+    const parsed = rawValue.trim() === '' ? NaN : Number(rawValue);
+    if (Number.isFinite(parsed)) {
+      setPriors(prev => prev.map(p =>
+        p.name === name ? { ...p, [field]: parsed } : p
+      ));
+    }
   };
 
 
@@ -218,9 +363,34 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     }
   }, [importMode, hasRequiredPetabFiles, petabText, buildPetabFileMap]);
 
+  const activePriorDrafts = useMemo<ParameterPriorDraft[]>(
+    () =>
+      priors.map((p) => {
+        const draft = priorDrafts[p.name];
+        return {
+          name: p.name,
+          mean: draft?.mean ?? String(p.mean),
+          min: draft?.min ?? String(p.min),
+          max: draft?.max ?? String(p.max),
+        };
+      }),
+    [priors, priorDrafts],
+  );
+
+  const estimationValidation = useMemo(
+    () =>
+      validateParameterEstimationConfig({
+        importMode,
+        nIterations,
+        priorDrafts: activePriorDrafts,
+        petabError: petabPreview?.error ?? null,
+      }),
+    [importMode, nIterations, activePriorDrafts, petabPreview?.error],
+  );
+
   const hasDataInput = importMode === 'csv' ? parsedData.length > 0 : (hasRequiredPetabFiles || petabText.trim().length > 0);
   const hasObservableOverlap = importMode === 'csv' ? sharedObsNames.length > 0 : true;
-  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && !isRunning;
+  const canRun = (importMode === 'petab' || selectedParams.length > 0) && hasDataInput && hasObservableOverlap && estimationValidation.isValid && !isRunning;
 
   const handlePetabFileUpload = async (
     key: PetabFileKey,
@@ -228,6 +398,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
   ) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    generationRef.current?.abort();
 
     try {
       const content = await file.text();
@@ -241,12 +412,24 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     }
   };
 
+  const editCsv = (text: string) => {
+    generationRef.current?.abort();
+    setGeneratedCsv(false);
+    setDataInput(text);
+  };
+
+  const editPetab = (text: string) => {
+    generationRef.current?.abort();
+    setGeneratedPetab(false);
+    setPetabText(text);
+  };
+
   const clearCurrentInput = () => {
     if (importMode === 'csv') {
-      setDataInput('');
+      editCsv('');
       return;
     }
-    setPetabText('');
+    editPetab('');
     setPetabFiles({});
   };
 
@@ -257,13 +440,17 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
     setError(null);
     setVisibleFitSeries(new Set());
     setFitInputData([]);
-    setDataInput(DEFAULT_TEST_DATA);
-    setPetabText('');
+    editCsv(DEFAULT_TEST_DATA);
+    editPetab('');
     setPetabFiles({});
   };
 
   const handleAutoGenerateInput = async () => {
     if (!model) return;
+    generationRef.current?.abort();
+    const controller = new AbortController();
+    generationRef.current = controller;
+    setError(null);
     const simulationOptions = model.simulationOptions ?? {};
 
     try {
@@ -271,7 +458,8 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
         method: 'ode',
         t_end: simulationOptions.t_end || 10,
         n_steps: simulationOptions.n_steps || 100,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
 
       const obsNames = model.observables.map(o => o.name);
       const totalPoints = res.data.length;
@@ -297,6 +485,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           }
           csv += rowVals.join(', ') + '\n';
         }
+        setGeneratedCsv(true);
         setDataInput(csv);
         return;
       }
@@ -322,25 +511,24 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
       const measurementsTsv = measRows.join('\n');
       const conditionsTsv = condRows.join('\n');
 
-      setPetabFiles({
-        parameters: { name: 'parameters.tsv', content: parametersTsv },
-        measurements: { name: 'measurements.tsv', content: measurementsTsv },
-        conditions: { name: 'conditions.tsv', content: conditionsTsv },
-      });
-
+      // Uploaded files take precedence over combined text in preview and fitting.
+      // Keep generated data in the editable text only.
+      setPetabFiles({});
+      setGeneratedPetab(true);
       setPetabText(
         `[parameters]\n${parametersTsv}\n\n[measurements]\n${measurementsTsv}\n\n[conditions]\n${conditionsTsv}`,
       );
     } catch (e) {
-      console.error('Auto-generate failed', e);
-      if (importMode === 'csv') {
-        setDataInput(DEFAULT_TEST_DATA);
-      }
+      if (controller.signal.aborted) return;
+      setError(`Auto-generation failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      if (generationRef.current === controller) generationRef.current = null;
     }
   };
 
   const handleRunEstimation = async () => {
     if (!canRun || !model) return;
+    generationRef.current?.abort();
 
     setError(null);
     setResult(null);
@@ -651,7 +839,14 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               2. Parameter Bounds
             </h3>
             <div className="space-y-4 max-h-64 overflow-y-auto pr-2">
-              {priors.map(prior => (
+              {priors.map(prior => {
+                const draft = priorDrafts[prior.name] ?? {
+                  mean: String(prior.mean),
+                  min: String(prior.min),
+                  max: String(prior.max),
+                };
+                const pErr = estimationValidation.priorErrors[prior.name];
+                return (
                 <div key={prior.name} className="space-y-2 p-2 bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-800 rounded-md border border-slate-100 dark:border-slate-700">
                   <div className="text-xs font-bold font-mono text-teal-700 dark:text-teal-400 truncate" title={prior.name}>
                     {prior.name}
@@ -663,8 +858,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                         id={`pe-mean-${prior.name}`}
                         type="number"
                         step="any"
-                        value={prior.mean}
-                        onChange={e => updatePrior(prior.name, 'mean', parseFloat(e.target.value) || 0)}
+                        value={draft.mean}
+                        aria-invalid={Boolean(pErr?.mean)}
+                        onChange={e => updatePriorDraft(prior.name, 'mean', e.target.value)}
                         className="h-7 text-xs px-1.5"
                       />
                     </div>
@@ -676,8 +872,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                         id={`pe-min-${prior.name}`}
                         type="number"
                         step="any"
-                        value={prior.min}
-                        onChange={e => updatePrior(prior.name, 'min', parseFloat(e.target.value) || 0)}
+                        value={draft.min}
+                        aria-invalid={Boolean(pErr?.min)}
+                        onChange={e => updatePriorDraft(prior.name, 'min', e.target.value)}
                         className="h-7 text-xs px-1.5"
                       />
                     </div>
@@ -687,14 +884,16 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                         id={`pe-max-${prior.name}`}
                         type="number"
                         step="any"
-                        value={prior.max}
-                        onChange={e => updatePrior(prior.name, 'max', Number(e.target.value))}
+                        value={draft.max}
+                        aria-invalid={Boolean(pErr?.max)}
+                        onChange={e => updatePriorDraft(prior.name, 'max', e.target.value)}
                         className="h-7 text-xs px-1.5"
                       />
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </Card>
         )}
@@ -723,7 +922,9 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                 type="number"
                 min={50}
                 max={5000}
+                step={1}
                 value={nIterations}
+                aria-invalid={Boolean(estimationValidation.budgetError)}
                 onChange={e => setNIterations(e.target.value)}
                 className="h-8 text-xs"
               />
@@ -733,7 +934,18 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
               Differential evolution uses full generations of 20 candidates. PEtab files supply their own bounds.
             </p>
           </div>
-          
+
+          {!isRunning && !estimationValidation.isValid && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200 space-y-0.5"
+            >
+              {estimationValidation.errors.map((msg) => (
+                <p key={msg}>{msg}</p>
+              ))}
+            </div>
+          )}
+
           <Button 
             className="w-full mt-4" 
             variant="primary"
@@ -742,8 +954,15 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
           >
             {isRunning ? 'Running Estimation...' : 'Run Estimation'}
           </Button>
+          {!isRunning && !hasDataInput && (
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-2" role="status">
+              {importMode === 'csv'
+                ? 'Click Auto-Generate or paste CSV measurements above to enable estimation.'
+                : 'Paste or upload PEtab parameter and measurement files above to enable estimation.'}
+            </p>
+          )}
           {!isRunning && importMode === 'csv' && parsedData.length > 0 && sharedObsNames.length === 0 && (
-            <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium">
+            <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium" role="alert">
               ⚠️ Cannot run: The experimental data has no observables that match the current model. Check the column names!
             </p>
           )}
@@ -779,11 +998,11 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             <div className="flex gap-2 mb-2">
               <button
                 type="button"
-                aria-label="Set import mode to CSV"
+                aria-label="Set import mode to CSV or GDAT"
                 className={`text-xs px-2 py-1 rounded ${importMode === 'csv' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}
                 onClick={() => setImportMode('csv')}
               >
-                CSV
+                CSV / GDAT
               </button>
               <button
                 type="button"
@@ -798,7 +1017,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
             {importMode === 'csv' ? (
               <textarea
                 value={dataInput}
-                onChange={e => setDataInput(e.target.value)}
+                onChange={e => editCsv(e.target.value)}
                 className="w-full h-32 p-3 font-mono text-xs bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-md focus:ring-2 focus:ring-teal-500 outline-none resize-none"
                 spellCheck={false}
                 placeholder="# time, Obs1, Obs2..."
@@ -810,7 +1029,7 @@ export const ParameterEstimationTab: React.FC<ParameterEstimationTabProps> = ({ 
                   className="w-full h-32 text-xs font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 p-2"
                   placeholder={`[parameters]\nparameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterScale\nkf\t1e-5\t1e3\t0.1\t1\tlin\nkr\t1e-5\t1e3\t0.01\t1\tlin\n\n[measurements]\nobservableId\ttime\tmeasurement\nA\t0\t100\nA\t10\t67\nB\t0\t0\nB\t10\t33`}
                   value={petabText}
-                  onChange={e => setPetabText(e.target.value)}
+                  onChange={e => editPetab(e.target.value)}
                   spellCheck={false}
                   aria-label="PEtab combined input"
                 />

@@ -1,19 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
-import dagre from 'cytoscape-dagre';
-import fcose from 'cytoscape-fcose';
 import { escapeXml } from '../services/historical';
 import type { ContactMap } from '../types/visualization';
 import type { RuleOverlay } from '../services/visualization/ruleOverlay';
 import { applyCytoscapeRuleOverlay, ruleOverlayStyles } from '../services/visualization/applyCytoscapeRuleOverlay';
 import type { ContactMapSnapshot } from '../services/visualization/dynamicContactMap';
 import { applyCytoscapeDynamicOverlay, dynamicOverlayStyles } from '../services/visualization/applyCytoscapeDynamicOverlay';
+import { ensureCytoscapeLayout } from '../services/visualization/cytoscapeLayouts';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
-
-// Register layouts
-cytoscape.use(dagre);
-cytoscape.use(fcose);
 
 interface ContactMapViewerProps {
   contactMap: ContactMap;
@@ -541,27 +536,40 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
       layout: { name: 'preset' },
     });
 
+    let cancelled = false;
     cy.ready(() => {
       // Execute true layout algorithm once Cytoscape is natively attached.
       const layoutSequence = ++layoutSequenceRef.current;
-      const initialLayout = cy.layout({ ...BASE_LAYOUT, animate: false, fit: false });
-      initialLayout.on('layoutstop', () => {
-        const packedPositions = getPackedChildPositions(cy);
-        applyPackedLayout(cy, packedPositions, {
-          padding: 30,
-          animate: false,
-          shouldApply: () => layoutSequenceRef.current === layoutSequence,
-          onDone: () => {
-            forcePostLayoutRedraw(cy);
-            setTimeout(() => {
-              if (layoutSequenceRef.current !== layoutSequence) return;
-              setLayoutDone(true);
-              setIsLayoutRunning(false);
-            }, 50);
-          },
+      void ensureCytoscapeLayout(BASE_LAYOUT.name)
+        .then(() => {
+          if (cancelled || cy.destroyed() || layoutSequenceRef.current !== layoutSequence) return;
+          const initialLayout = cy.layout({ ...BASE_LAYOUT, animate: false, fit: false });
+          initialLayout.on('layoutstop', () => {
+            if (cancelled || cy.destroyed()) return;
+            const packedPositions = getPackedChildPositions(cy);
+            applyPackedLayout(cy, packedPositions, {
+              padding: 30,
+              animate: false,
+              shouldApply: () => !cancelled && layoutSequenceRef.current === layoutSequence,
+              onDone: () => {
+                forcePostLayoutRedraw(cy);
+                setTimeout(() => {
+                  if (cancelled || layoutSequenceRef.current !== layoutSequence) return;
+                  setLayoutDone(true);
+                  setIsLayoutRunning(false);
+                }, 50);
+              },
+            });
+          });
+          initialLayout.run();
+        })
+        .catch((err) => {
+          console.error('Initial contact map layout failed', err);
+          if (!cancelled) {
+            setLayoutDone(true);
+            setIsLayoutRunning(false);
+          }
         });
-      });
-      initialLayout.run();
     });
 
     cy.on('tap', 'edge', (event) => {
@@ -598,6 +606,7 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
     ro.observe(containerRef.current);
 
     return () => {
+      cancelled = true;
       ro.disconnect();
       cy.off('tap');
       if (typeof window !== 'undefined' && (window as any).__contactMapCy === cy) {
@@ -618,18 +627,22 @@ export const ContactMapViewer: React.FC<ContactMapViewerProps> = ({
     applyCytoscapeDynamicOverlay(cyRef.current, dynamicSnapshot || null);
   }, [dynamicSnapshot, contactMap]);
 
-  const runLayout = (layoutType: LayoutType = activeLayout) => {
+  const runLayout = async (layoutType: LayoutType = activeLayout) => {
     const cy = cyRef.current;
     if (!cy) return;
     setIsLayoutRunning(true);
     setActiveLayout(layoutType);
     try {
       const layoutSequence = ++layoutSequenceRef.current;
+      const config = LAYOUT_CONFIGS[layoutType];
+      await ensureCytoscapeLayout(config.name);
+      if (cyRef.current !== cy || cy.destroyed() || layoutSequenceRef.current !== layoutSequence) return;
       const layout = cy.layout({
-        ...LAYOUT_CONFIGS[layoutType],
+        ...config,
         fit: false,
       });
       layout.on('layoutstop', () => {
+        if (cy.destroyed() || layoutSequenceRef.current !== layoutSequence) return;
         const packedPositions = getPackedChildPositions(cy);
         applyPackedLayout(cy, packedPositions, {
           padding: 40,

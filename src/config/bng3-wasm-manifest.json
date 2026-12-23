@@ -1,26 +1,26 @@
 {
   "schema_version": "1.0.0",
   "bng3_version": "3.0.0a1",
-  "bng3_commit": "010523840955a9f77a1e02fe8d09f512b664a33d",
+  "bng3_commit": "b7f15db62e4a76ab2685366e871ea80256fc9b3c",
   "abi_version": 65536,
   "emsdk_version": "6.0.10",
   "ci_emsdk_pin": "6.0.10",
   "sundials_tag": "v7.6.0",
   "antlr4_version": "4.13.2",
-  "built_at": "2026-12-20T05:58:56.143Z",
+  "built_at": "2026-12-21T20:45:09.312Z",
   "modules": {
     "bng3_finite": {
       "js": {
         "path": "bng3_finite.mjs",
-        "sha256": "6141261f2fa21633b963fda3467ecc3cc6f9d4bc9eaaa6c95b7f602ead937cc4",
-        "bytes": 6401,
-        "gzip_bytes": 3061
+        "sha256": "3384508fd8c75f41dbaa4251934af92522011d4019cbd96fa622503b20074cf5",
+        "bytes": 13819,
+        "gzip_bytes": 4798
       },
       "wasm": {
         "path": "bng3_finite.wasm",
-        "sha256": "a24f94e19c691bcbecd0a7cbcaca833761ff98863002a3e02c789b9a8beccd2f",
-        "bytes": 2272104,
-        "gzip_bytes": 849089
+        "sha256": "33d24ba3bcd009d4b6ed52662e7865967a5ef20ac7d512729c14089ed9edbc45",
+        "bytes": 2328167,
+        "gzip_bytes": 883794
       },
       "capabilities": [
         "hello",
@@ -34,41 +34,42 @@
         "session_eval_observable",
         "session_export_text"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 268435456
     },
     "bng3_nf": {
       "js": {
         "path": "bng3_nf.mjs",
-        "sha256": "8e347cffc32ccb0a07e8fa3e28286486da4a63a78179f1c0887828cdb3e1683f",
-        "bytes": 6361,
-        "gzip_bytes": 3053
+        "sha256": "a4cb1f3410518afbf608110dc8c4aa7ea149b527f51d2b12df72e5f05bc671b0",
+        "bytes": 13698,
+        "gzip_bytes": 4776
       },
       "wasm": {
         "path": "bng3_nf.wasm",
-        "sha256": "59a2d30f3b49c8fcbf99d04c4f7ed554516b270bc0c7292361bafcc7821675d3",
-        "bytes": 2067581,
-        "gzip_bytes": 780552
+        "sha256": "9fc4a2ecb1bcd46721660b11b61faaaa6ac6b928c3eca60f521f082279a863a6",
+        "bytes": 2526639,
+        "gzip_bytes": 971991
       },
       "capabilities": [
         "hello",
-        "nf_run"
+        "nf_run",
+        "nfnext"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 536870912
     },
     "bng3_interchange": {
       "js": {
         "path": "bng3_interchange.mjs",
-        "sha256": "604b1411d766a9e37568fd42b5896d55b78cc0745cc874213d78cef3fb7ec978",
-        "bytes": 6371,
-        "gzip_bytes": 3051
+        "sha256": "2818fff69b4d9f6156390009152c95612b25cc09671ce7c3bd63e7d9b5a049f3",
+        "bytes": 13500,
+        "gzip_bytes": 4719
       },
       "wasm": {
         "path": "bng3_interchange.wasm",
-        "sha256": "21e0cf47517a8a680885753c9db3353b4ebaa587e2786d6b4a7e13a3a49cfa7d",
-        "bytes": 4673748,
-        "gzip_bytes": 1764562
+        "sha256": "1463ab5cde8efe26615e2f6806a9735f034d8d83f7a16a6f277b448be7d01c82",
+        "bytes": 4889638,
+        "gzip_bytes": 1856164
       },
       "capabilities": [
         "hello",
@@ -76,7 +77,7 @@
         "bngl_to_export",
         "analyze"
       ],
-      "initial_memory": 8388608,
+      "initial_memory": 4194304,
       "maximum_memory": 268435456
     }
   }

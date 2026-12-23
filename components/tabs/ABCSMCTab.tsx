@@ -1,5 +1,5 @@
 import { secureRandom } from "../../src/utils/secureRandom";
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { bnglService } from '../../services/bnglService';
 import { getRegisteredModelSource } from '../../services/modelSourceRegistry';
 import type { ABCSMCProgress } from '../../services/analysis/inference/ABCSMC';
@@ -144,6 +144,16 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [error, setError] = useState<string | null>(null);
   const [completedModelSource, setCompletedModelSource] = useState<string | null>(null);
   const [completedExperimentalData, setCompletedExperimentalData] = useState<Array<{ time: number; values: Record<string, number> }>>([]);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model]);
 
   // Configuration
   const [nParticlesInput, setNParticlesInput] = useState('200');
@@ -155,6 +165,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
   if (model !== prevModel) {
     setPrevModel(model);
+    setIsRunning(false);
+    setProgress(null);
     setResult(null);
     setError(null);
     setCompletedModelSource(null);
@@ -217,8 +229,21 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     return undefined;
   }, [activePriors.length, configValidation, dataError, isRunning, parsedData.length, sharedObsNames.length]);
 
+  const handleCancel = () => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsRunning(false);
+    setProgress(null);
+  };
+
   const handleRun = async () => {
     if (!model || !canRun) return;
+
+    abortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+    const runId = ++runGenerationRef.current;
 
     setIsRunning(true);
     setError(null);
@@ -228,7 +253,6 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
     setProgress(null);
 
     try {
-      const abortController = new AbortController();
       const source = bnglText || getRegisteredModelSource(model);
       if (!source || typeof Worker === 'undefined' || typeof bnglService?.analyze !== 'function') {
         throw new Error('ABC-SMC inference requires the loaded BNGL source and BNG3 WASM worker.');
@@ -260,6 +284,10 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
         },
       }, { signal: abortController.signal });
 
+      if (runGenerationRef.current !== runId || abortController.signal.aborted) {
+        return;
+      }
+
       if (!Number.isInteger(bng3Abc.numParticles) || bng3Abc.numParticles < 1 ||
           !Number.isInteger(bng3Abc.totalEvaluations) || bng3Abc.totalEvaluations < bng3Abc.numParticles ||
           bng3Abc.posteriorMean?.length !== activePriors.length || !bng3Abc.posteriorMean.every(Number.isFinite)) {
@@ -276,11 +304,16 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
       setCompletedModelSource(bnglText || source);
       setCompletedExperimentalData(parsedData);
     } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        setError(err.message || "Bayesian inference failed");
+      if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
+        setError(err?.message || "Bayesian inference failed");
       }
     } finally {
-      setIsRunning(false);
+      if (abortControllerRef.current === abortController) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsRunning(false);
+      }
     }
   };
 
@@ -423,6 +456,16 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
               )}
             </Button>
 
+            {isRunning && (
+              <Button
+                variant="danger"
+                onClick={handleCancel}
+                className="w-full h-9 text-xs font-semibold"
+              >
+                Cancel
+              </Button>
+            )}
+
             {!isRunning && !canRun && disabledReason && (
               <p role="status" className="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-medium">
                 ⚠️ {disabledReason}
@@ -480,8 +523,8 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                   className={`group flex flex-col gap-2 p-3 rounded-lg border transition-all ${
                     spec.active
                       ? priorError
-                        ? 'border-red-300 bg-red-50/30 dark:border-red-800/60'
-                        : 'border-indigo-200 bg-indigo-50/20 dark:border-indigo-800/30'
+                        ? 'border-red-300 bg-red-50/30 dark:bg-red-950/30 dark:border-red-800/60'
+                        : 'border-indigo-200 bg-indigo-50/20 dark:bg-indigo-950/30 dark:border-indigo-800/40'
                       : 'border-transparent opacity-60 grayscale hover:grayscale-0 hover:bg-slate-50 dark:bg-slate-900/50'
                   }`}
                 >
@@ -496,7 +539,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                       />
                       <span className="text-xs font-mono font-bold truncate max-w-[120px]">{name}</span>
                     </label>
-                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">cur: {formatValue(value)}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300">cur: {formatValue(value)}</span>
                   </div>
 
                   {spec.active && (
@@ -516,7 +559,7 @@ export const ABCSMCTab: React.FC<ABCSMCTabProps> = ({ model, bnglText }) => {
                             aria-label={`${name} min`}
                           />
                         </div>
-                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">to</span>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">to</span>
                         <div className="flex-1">
                           <input
                             type="number"

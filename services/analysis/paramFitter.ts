@@ -112,20 +112,30 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
   const n = paramBounds.length;
   const paramNames = paramBounds.map(b => b.name);
 
-  const dataObsNames = Object.keys(experimentalData[0]?.values ?? {});
+  const sortedData = [...experimentalData].sort((a, b) => a.time - b.time);
+  const dataObsNames = Array.from(
+    new Set(sortedData.flatMap((d) => Object.keys(d.values ?? {}))),
+  );
   const modelObsNames = model.observables.map(o => o.name);
   const sharedObs = dataObsNames.filter(n => modelObsNames.includes(n));
 
-  const timePoints = experimentalData.map(d => d.time);
-  const tEnd = timePoints[timePoints.length - 1];
-  const nSteps = timePoints.length - 1;
+  const timePoints = sortedData.map(d => d.time);
+  const tEnd = timePoints[timePoints.length - 1] ?? 0;
+  const nSteps = Math.max(1, timePoints.length - 1);
 
-  const observed: Record<string, number[]> = {};
+  const observed: Record<string, Array<number | undefined>> = {};
+  let totalPoints = 0;
   for (const obs of sharedObs) {
-    observed[obs] = experimentalData.map(d => d.values[obs] ?? 0);
+    observed[obs] = sortedData.map((d) => {
+      const v = d.values[obs];
+      if (v !== undefined && Number.isFinite(v)) {
+        totalPoints++;
+        return v;
+      }
+      return undefined;
+    });
   }
 
-  const totalPoints = sharedObs.length * timePoints.length;
   const sseHistory: number[] = [];
 
 
@@ -137,7 +147,10 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
       .map((v, i) => (useLog[i] ? Math.exp(v) : v))
       .map((v, i) => Math.max(paramBounds[i].min, Math.min(paramBounds[i].max, v)));
 
-  const x0encoded = encode(paramBounds.map(b => b.initial));
+  const clampedInitial = paramBounds.map((b) =>
+    Math.max(b.min, Math.min(b.max, b.initial)),
+  );
+  const x0encoded = encode(clampedInitial);
 
   async function objective(xenc: number[]): Promise<number> {
     if (signal?.aborted) return Infinity;
@@ -196,6 +209,8 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
       for (const obs of sharedObs) {
         const obsData = observed[obs];
         for (let i = 0; i < timePoints.length; i++) {
+          const targetVal = obsData[i];
+          if (targetVal === undefined) continue;
           const b = timeBrackets[i];
           let simVal: number;
           if (b.exact) {
@@ -205,7 +220,7 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
             const v1 = dataRows[b.high][obs] ?? 0;
             simVal = v0 + b.alpha * (v1 - v0);
           }
-          const diff = simVal - obsData[i];
+          const diff = simVal - targetVal;
           sse += diff * diff;
         }
       }
@@ -336,7 +351,9 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
               const simVals = interpRows.map(row => row?.[obs] ?? 0);
               const obsData = observed[obs];
               for (let i = 0; i < simVals.length; i++) {
-                const diff = simVals[i] - obsData[i];
+                const targetVal = obsData[i];
+                if (targetVal === undefined) continue;
+                const diff = simVals[i] - targetVal;
                 sse += diff * diff;
               }
             }
@@ -465,7 +482,9 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
         const pred = bestPredictions.get(obs)!;
         const obsData = observed[obs];
         for (let i = 0; i < pred.length; i++) {
-          const diff = pred[i] - obsData[i];
+          const targetVal = obsData[i];
+          if (targetVal === undefined) continue;
+          const diff = pred[i] - targetVal;
           sse += diff * diff;
         }
       }
@@ -510,7 +529,8 @@ export async function fitParameters(cfg: FitConfig): Promise<FitResult> {
   const rmse = totalPoints > 0 ? Math.sqrt(finalSse / totalPoints) : 0;
   let ssTot = 0;
   for (const obs of sharedObs) {
-    const obsData = observed[obs];
+    const obsData = observed[obs].filter((v): v is number => v !== undefined);
+    if (obsData.length === 0) continue;
     const mean = obsData.reduce((a, b) => a + b, 0) / obsData.length;
     for (const v of obsData) ssTot += (v - mean) ** 2;
   }

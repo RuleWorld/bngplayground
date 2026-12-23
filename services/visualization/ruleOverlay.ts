@@ -8,6 +8,14 @@
  * Keys use "Mol.Comp" format to match contact map node identifiers.
  */
 
+/** Directed state transition for a single molecule component */
+export interface StateTransition {
+  /** "Mol.Comp" key */
+  key: string;
+  fromState: string;
+  toState: string;
+}
+
 /** Which contact map elements a single rule touches */
 export interface RuleOverlay {
   ruleIndex: number;
@@ -21,6 +29,8 @@ export interface RuleOverlay {
   center: {
     /** "Mol.Comp" keys for components whose state changes */
     stateChanges: Set<string>;
+    /** Directed state transitions (fromState -> toState) for each changed component */
+    stateTransitions?: StateTransition[];
     /** [Mol1.Comp1, Mol2.Comp2] pairs for bonds created */
     bondsAdded: Array<[string, string]>;
     /** [Mol1.Comp1, Mol2.Comp2] pairs for bonds broken */

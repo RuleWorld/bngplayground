@@ -81,9 +81,9 @@ export async function nelderMead(
 
   // Evaluate all initial simplex vertices.
   let nEval = 0;
-  const fVal = new Float64Array(n + 1);
+  const fVal = new Float64Array(n + 1).fill(Infinity);
   for (let i = 0; i <= n; i++) {
-    if (signal?.aborted) return aborted(simplex, fVal, nEval);
+    if (signal?.aborted) return aborted(simplex, fVal, nEval, 0);
     fVal[i] = await f(simplex[i]);
     nEval++;
   }
@@ -97,7 +97,7 @@ export async function nelderMead(
   const xc  = new Array<number>(n);
 
   while (nEval < maxEval) {
-    if (signal?.aborted) return aborted(simplex, fVal, nEval);
+    if (signal?.aborted) return aborted(simplex, fVal, nEval, iter);
 
     // Sort vertices: index 0 = best, index n = worst.
     const order = Array.from({ length: n + 1 }, (_, i) => i).sort((a, b) => fVal[a] - fVal[b]);
@@ -160,7 +160,8 @@ export async function nelderMead(
         if (fc <= fr) {
           simplex[n] = [...xc]; fVal[n] = fc;
         } else {
-          await shrink(simplex, fVal, f, n); nEval += n;
+          nEval += await shrink(simplex, fVal, f, n, signal);
+          if (signal?.aborted) return aborted(simplex, fVal, nEval, iter);
         }
       } else {
         // Inside contraction.
@@ -169,7 +170,8 @@ export async function nelderMead(
         if (fc < fVal[n]) {
           simplex[n] = [...xc]; fVal[n] = fc;
         } else {
-          await shrink(simplex, fVal, f, n); nEval += n;
+          nEval += await shrink(simplex, fVal, f, n, signal);
+          if (signal?.aborted) return aborted(simplex, fVal, nEval, iter);
         }
       }
     }
@@ -208,14 +210,19 @@ function reorder(simplex: number[][], fVal: Float64Array, order: number[]) {
 
 async function shrink(
   simplex: number[][], fVal: Float64Array,
-  f: (x: number[]) => Promise<number>, n: number
-) {
+  f: (x: number[]) => Promise<number>, n: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  let evals = 0;
   for (let i = 1; i <= n; i++) {
+    if (signal?.aborted) break;
     for (let j = 0; j < n; j++) {
       simplex[i][j] = simplex[0][j] + SIGMA * (simplex[i][j] - simplex[0][j]);
     }
     fVal[i] = await f(simplex[i]);
+    evals++;
   }
+  return evals;
 }
 
 function maxParamChange(simplex: number[][], n: number): number {
@@ -229,11 +236,12 @@ function maxParamChange(simplex: number[][], n: number): number {
 }
 
 function aborted(
-  simplex: number[][], fVal: Float64Array, nEval: number
+  simplex: number[][], fVal: Float64Array, nEval: number, iterations = 0
 ): NelderMeadResult {
   const best = Array.from(fVal).indexOf(Math.min(...fVal));
+  const bestIdx = best >= 0 ? best : 0;
   return {
-    x: [...simplex[best]], value: fVal[best], nEval,
-    iterations: 0, converged: false, stopReason: 'aborted'
+    x: [...simplex[bestIdx]], value: fVal[bestIdx], nEval,
+    iterations, converged: false, stopReason: 'aborted'
   };
 }

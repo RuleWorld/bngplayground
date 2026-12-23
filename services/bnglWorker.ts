@@ -890,10 +890,12 @@ if (typeof ctx.addEventListener === 'function') {
                 .some((obs) => String(obs.type ?? '').toLowerCase() === 'species');
 
               const partitioned = partitionModelOverrides(cachedSourceModel ?? model, parameterOverrides);
+              const nfEngine =
+                (options as { nfEngine?: 'auto' | 'nfnext' | 'nfcore' }).nfEngine ?? 'auto';
               const nfResults = await runNfWithBng3({
                 bngl_source: bnglSource,
                 source_name: model.name ?? 'inline.bngl',
-                engine: 'nfcore',
+                engine: nfEngine,
                 ...(partitioned.parameterOverrides ? { parameter_overrides: partitioned.parameterOverrides } : {}),
                 ...(partitioned.speciesOverrides ? { species_overrides: partitioned.speciesOverrides } : {}),
                 ...(partitioned.compartmentOverrides ? { compartment_overrides: partitioned.compartmentOverrides } : {}),
