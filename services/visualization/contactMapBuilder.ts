@@ -74,7 +74,7 @@ export const buildContactMap = (
             // Skip '?' wildcard — it means "any state" in BNGL rule patterns
             // and must not be materialised as a concrete state node.
             if (c.state && c.state !== '?') {
-              const compKey = `${molecule.name}_${c.name}`;
+              const compKey = `${molName}_${c.name}`;
               if (!componentStateMap.has(compKey)) {
                 componentStateMap.set(compKey, new Set());
               }
@@ -100,16 +100,18 @@ export const buildContactMap = (
     productBonds.forEach((v, k) => allBondsInRule.set(k, v));
 
     allBondsInRule.forEach((bondInfo, _key) => {
-      // Edge now connects component-level nodes (compound nodes)
-      const sourceId = `${bondInfo.mol1}_${bondInfo.comp1}`;
-      const targetId = `${bondInfo.mol2}_${bondInfo.comp2}`;
-      const edgeKey = `${sourceId}->>${targetId}`;
+      // Canonicalize undirected bond endpoints so rules writing A(b!1).B(a!1)
+      // and B(a!1).A(b!1) merge onto the same edge without dropping ruleIds.
+      const left = { id: `${bondInfo.mol1}::${bondInfo.comp1}`, comp: bondInfo.comp1 };
+      const right = { id: `${bondInfo.mol2}::${bondInfo.comp2}`, comp: bondInfo.comp2 };
+      const [first, second] = left.id <= right.id ? [left, right] : [right, left];
+      const edgeKey = `${first.id}--${second.id}`;
       if (!edgeMap.has(edgeKey)) {
         edgeMap.set(edgeKey, {
-          from: sourceId,
-          to: targetId,
+          from: first.id,
+          to: second.id,
           interactionType: 'binding',
-          componentPair: [bondInfo.comp1, bondInfo.comp2],
+          componentPair: [first.comp, second.comp],
           ruleIds: [],
           ruleLabels: [],
         });
@@ -214,7 +216,7 @@ export const buildContactMap = (
     const components = moleculeMap.get(molName)!;
     const sortedComps = Array.from(components).sort();
     sortedComps.forEach((compName, compIndex) => {
-      const oldId = `${molName}_${compName}`;
+      const oldId = `${molName}::${compName}`;
       const newId = `${molIndex}.${compIndex}`;
       idMap.set(oldId, newId);
     });
