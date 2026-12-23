@@ -9,6 +9,7 @@ import { SimulationOptions } from '../types';
 import { getSimulationOptionsFromParsedModel } from '../services/bngl/simulationOptions';
 import { assertSupportedSolver } from '../services/legacySolverGuard';
 import type { SavedSimulationControls } from '../services/workspace/types';
+import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
 interface SimulationControlsProps {
   onRun: (options: SimulationOptions) => void;
@@ -242,7 +243,21 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   const optionsRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const restoreFocusOnCloseRef = useRef(true);
   const [coords, setCoords] = useState({ top: 0, left: 0 });
+
+  const closeOptions = useCallback(() => {
+    restoreFocusOnCloseRef.current = true;
+    setShowOptions(false);
+  }, []);
+
+  useModalFocusTrap({
+    isOpen: showOptions,
+    containerRef: popoverRef,
+    onClose: closeOptions,
+    preferInputFocus: false,
+    shouldRestoreFocusRef: restoreFocusOnCloseRef,
+  });
 
   const updatePosition = useCallback(() => {
     if (showOptions && optionsRef.current && popoverRef.current) {
@@ -290,24 +305,19 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   useEffect(() => {
     if (!showOptions) return;
+    restoreFocusOnCloseRef.current = true;
     const handleClickOutside = (event: MouseEvent) => {
       const isOutsideTrigger = optionsRef.current && !optionsRef.current.contains(event.target as Node);
       const isOutsidePopover = popoverRef.current && !popoverRef.current.contains(event.target as Node);
       
       if (isOutsideTrigger && isOutsidePopover) {
-        setShowOptions(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+        restoreFocusOnCloseRef.current = false;
         setShowOptions(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [showOptions]);
 
@@ -436,14 +446,15 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             aria-label="Simulation options"
             id="simulation-options-popover"
             ref={popoverRef}
+            tabIndex={-1}
             style={{
               position: 'absolute',
               top: coords.top,
               left: coords.left,
               zIndex: 9999,
             }}
-            className="w-[22rem] sm:w-96 max-h-[85vh] overflow-y-auto p-4 bg-white dark:bg-slate-900 dark:bg-slate-800 
-                          border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 shadow-2xl ring-1 ring-black ring-opacity-5 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 animate-in fade-in zoom-in-95 duration-100"
+            className="w-[22rem] sm:w-96 max-h-[85vh] overflow-y-auto p-4 bg-white dark:bg-slate-800 
+                          border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 shadow-2xl ring-1 ring-black ring-opacity-5 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 animate-in fade-in zoom-in-95 duration-100 focus:outline-none"
           >
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">

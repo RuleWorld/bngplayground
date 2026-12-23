@@ -480,4 +480,32 @@ describe('UI accessibility regressions (WCAG 2.1 AA)', () => {
     expect(screen.queryByRole('dialog', { name: 'INDRA Guide' })).toBeNull();
     expect(document.activeElement).toBe(guideTrigger);
   });
+
+  it('moves focus into SimulationControls options dialog, traps Tab, and restores trigger focus on Escape', () => {
+    render(
+      <SimulationControls
+        onRun={vi.fn()}
+        isSimulating={false}
+        modelExists={true}
+        model={sampleModel}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Configure simulation options' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: 'Simulation options' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const resetBtn = within(dialog).getByRole('button', { name: 'Reset' });
+    const firstMethodBtn = within(dialog).getByRole('button', { name: 'Select Auto method' });
+    resetBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(firstMethodBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Simulation options' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });
