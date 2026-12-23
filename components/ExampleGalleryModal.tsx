@@ -100,6 +100,20 @@ interface ExampleGalleryModalProps {
 // Empirically separates real biological/BNGL queries (>=0.47 top1) from gibberish (<=0.31 top1).
 export const MIN_SEMANTIC_SIMILARITY_SCORE = 0.35;
 
+export function formatExampleVariantLabel(example: Pick<CatalogExample, 'id' | 'name' | 'path'>): string | null {
+  const fromPath = example.path?.split('/').pop()?.replace(/\.bngl$/i, '');
+  const raw = (fromPath || example.id || '').trim();
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.toLowerCase() === example.name.trim().toLowerCase()) {
+    return null;
+  }
+  return cleaned;
+}
+
 const matchesKeywordQuery = (example: CatalogExample, term: string): boolean => {
   const lower = term.toLowerCase();
   return (
@@ -181,6 +195,38 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
   }, [searchTerm, semanticResults, semanticQuery, currentCategory, allModels]);
 
   const displayedExamples = filteredExamples;
+
+  const duplicateTitleCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ex of displayedExamples) {
+      const title = toTitleCase(ex.name);
+      counts.set(title, (counts.get(title) ?? 0) + 1);
+    }
+    return counts;
+  }, [displayedExamples]);
+
+  const handleLoadExample = React.useCallback(async (example: CatalogExample) => {
+    if (loadingId) return; // prevent double-click
+    setModelLoadError(null);
+    setLoadingId(example.id);
+    try {
+      // Use embedded code if present (fastest), otherwise fetch
+      const code = example.code ?? await loadModelCode(example.id);
+      console.log('[ExampleGalleryModal] Load Model clicked:', {
+        id: example.id,
+        name: example.name,
+        codeLength: code.length,
+        codePreview: code.substring(0, 200),
+      });
+      onSelect(code, toTitleCase(example.name), example.id);
+    } catch (err) {
+      console.error('[ExampleGalleryModal] Failed to load model:', example.id, err);
+      const detail = err instanceof Error ? err.message : String(err);
+      setModelLoadError(`Failed to load ${toTitleCase(example.name)}. ${detail}`);
+    } finally {
+      setLoadingId(null);
+    }
+  }, [loadingId, onSelect]);
 
   // Total number of models across ALL categories (sum of category counts).
   const totalModelsCount = useMemo(() => {
@@ -335,9 +381,20 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                       placeholder="Or filter by keyword..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="pl-10"
+                      className="pl-10 pr-9"
                       aria-label="Filter by keyword"
                     />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Clear keyword filter"
+                        title="Clear keyword filter"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -372,10 +429,27 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                 {isCatalogLoading && (
                   <p className="text-slate-500 dark:text-slate-400 col-span-full text-center">Loading RuleHub models...</p>
                 )}
-                {displayedExamples.length > 0 ? displayedExamples.map(example => (
-                  <Card key={example.id} className="flex flex-col min-w-0 overflow-hidden">
-                    <div className="flex items-center justify-between">
-                      {focusedExample === example.id ? (
+                {displayedExamples.length > 0 ? displayedExamples.map(example => {
+                  const displayTitle = toTitleCase(example.name);
+                  const variantLabel =
+                    (duplicateTitleCounts.get(displayTitle) ?? 0) > 1
+                      ? formatExampleVariantLabel(example)
+                      : null;
+                  return (
+                  <Card
+                    key={example.id}
+                    onClick={() => void handleLoadExample(example)}
+                    className="flex flex-col min-w-0 overflow-hidden cursor-pointer hover:border-primary/50"
+                  >
+                    <div className="flex items-center justify-between gap-2 min-h-[1.25rem]">
+                      {variantLabel ? (
+                        <span
+                          className="truncate rounded bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300"
+                          title={variantLabel}
+                        >
+                          {variantLabel}
+                        </span>
+                      ) : focusedExample === example.id ? (
                         <div className="text-xs text-primary">Focused</div>
                       ) : (
                         <div className="text-xs text-slate-500 dark:text-slate-400">&nbsp;</div>
@@ -384,9 +458,9 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                     <div className="flex-grow min-w-0">
                       <h3
                         className="font-semibold text-slate-800 dark:text-slate-100 break-words [overflow-wrap:anywhere]"
-                        title={toTitleCase(example.name)}
+                        title={displayTitle}
                       >
-                        {toTitleCase(example.name)}
+                        {displayTitle}
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 break-words [overflow-wrap:anywhere]">
                         {example.description}
@@ -400,36 +474,36 @@ export const ExampleGalleryModal: React.FC<ExampleGalleryModalProps> = ({ isOpen
                       </div>
                     </div>
                     <button
-                      onClick={async () => {
-                        if (loadingId) return; // prevent double-click
-                        setModelLoadError(null);
-                        setLoadingId(example.id);
-                        try {
-                          // Use embedded code if present (fastest), otherwise fetch
-                          const code = example.code ?? await loadModelCode(example.id);
-                          console.log('[ExampleGalleryModal] Load Model clicked:', {
-                            id: example.id,
-                            name: example.name,
-                            codeLength: code.length,
-                            codePreview: code.substring(0, 200)
-                          });
-                          onSelect(code, toTitleCase(example.name), example.id);
-                        } catch (err) {
-                          console.error('[ExampleGalleryModal] Failed to load model:', example.id, err);
-                          const detail = err instanceof Error ? err.message : String(err);
-                          setModelLoadError(`Failed to load ${toTitleCase(example.name)}. ${detail}`);
-                        } finally {
-                          setLoadingId(null);
-                        }
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleLoadExample(example);
                       }}
                       disabled={loadingId === example.id}
+                      aria-label={variantLabel ? `Load ${displayTitle} (${variantLabel})` : `Load ${displayTitle}`}
                       className="mt-3 w-full text-center px-4 py-2 text-sm font-semibold bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-md transition-colors text-slate-800 dark:text-slate-100 disabled:opacity-50 disabled:cursor-wait"
                     >
                       {loadingId === example.id ? 'Loading...' : 'Load Model'}
                     </button>
                   </Card>
-                )) : (
-                  <p className="text-slate-500 dark:text-slate-400 col-span-full text-center">No models match your search.</p>
+                  );
+                }) : (
+                  <div className="col-span-full py-6 text-center space-y-2">
+                    <p className="text-slate-500 dark:text-slate-400">
+                      {searchTerm.trim()
+                        ? `No models match "${searchTerm.trim()}".`
+                        : 'No models match your search.'}
+                    </p>
+                    {searchTerm.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        className="text-xs font-medium text-primary hover:underline"
+                      >
+                        Clear filter &amp; browse categories
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </TabPanel>

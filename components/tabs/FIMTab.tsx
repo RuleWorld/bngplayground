@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { BNGLModel } from '../../types';
@@ -71,7 +71,8 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
   const [isComputing, setIsComputing] = useState(false);
   const [result, setResult] = useState<Bng3FimResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [controller, setController] = useState<AbortController | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
   const [useLogParams, setUseLogParams] = useState(true);
   const [showCorrelationHeatmap, setShowCorrelationHeatmap] = useState(true);
   const [showFIMHeatmap, setShowFIMHeatmap] = useState(false);
@@ -102,11 +103,20 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
     return mapping;
   }, [model]);
 
+  useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model]);
+
   const [prevModel, setPrevModel] = useState<BNGLModel | null>(null);
   if (model !== prevModel) {
     setPrevModel(model);
     setResult(null);
     setError(null);
+    setIsComputing(false);
     setCompletedModelSource(null);
     if (!model) {
       setSelected([]);
@@ -139,12 +149,14 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const runId = ++runGenerationRef.current;
     setError(null);
     setResult(null);
     setCompletedModelSource(null);
     setIsComputing(true);
     const c = new AbortController();
-    setController(c);
+    abortControllerRef.current = c;
 
     const config = overrideConfig
       ? {
@@ -202,6 +214,8 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       const independent = rank === paramNamesOut.length - unidentifiableSet.size && (bng3Fim.nullspaceDim ?? 0) <= unidentifiableSet.size;
       const identifiableParams = independent ? paramNamesOut.filter(p => !unidentifiableSet.has(p)) : [];
 
+      if (runGenerationRef.current !== runId || c.signal.aborted) return;
+
       setResult({
         paramNames: paramNamesOut,
         settings: { logarithmicParameters: useLogParams, simulation: config },
@@ -225,20 +239,25 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
       });
       setCompletedModelSource(bnglText || source);
     } catch (err) {
+      if (runGenerationRef.current !== runId) return;
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('Computation cancelled');
       } else {
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setIsComputing(false);
-      setController(null);
+      if (abortControllerRef.current === c) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsComputing(false);
+      }
     }
   }, [analysisConfig, bnglText, model, selected, useLogParams]);
 
   const handleCancel = useCallback(() => {
-    if (controller) controller.abort();
-  }, [controller]);
+    abortControllerRef.current?.abort();
+  }, []);
 
   const selectionSummary = useMemo(() => {
     const coverage = new Set<string>();
@@ -333,9 +352,25 @@ export const FIMTab: React.FC<FIMTabProps> = ({ model, bnglText }) => {
             )}
           </div>
           <div className="flex w-full max-w-xs flex-col gap-2">
-            <Button onClick={() => void handleCompute()} disabled={isComputing} className="w-full">
-              🎯 Run Local Sensitivity Analysis
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => void handleCompute()}
+                disabled={isComputing || !model || selected.length === 0}
+                className="w-full"
+              >
+                {isComputing ? 'Computing...' : '🎯 Run Local Sensitivity Analysis'}
+              </Button>
+              {isComputing && (
+                <Button variant="danger" onClick={handleCancel}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+            {model && selected.length === 0 && (
+              <p className="text-xs text-amber-200" role="status">
+                Select at least one parameter below to run Local Sensitivity Analysis.
+              </p>
+            )}
             <div className="rounded-lg border border-indigo-500/30 bg-indigo-900/30 p-3 text-xs text-indigo-200/80">
               Method: {analysisConfig.method.toUpperCase()} | t_end = {analysisConfig.t_end} | steps = {analysisConfig.n_steps}
             </div>

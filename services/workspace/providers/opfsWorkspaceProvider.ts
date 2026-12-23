@@ -11,16 +11,9 @@ import {
   normalizePath,
   sortWorkspaceNodes,
 } from '../types';
+import { isOPFSSupported } from '../capabilities';
 
 const OPFS_ROOT_DIR = 'bng-playground-projects';
-
-export function isOPFSSupported(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    typeof navigator.storage !== 'undefined' &&
-    typeof navigator.storage.getDirectory === 'function'
-  );
-}
 
 async function getProjectsRoot(): Promise<FileSystemDirectoryHandle> {
   if (!isOPFSSupported()) {

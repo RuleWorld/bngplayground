@@ -144,15 +144,43 @@ function determineInfluence(
         }
     }
 
-    // State activation: source changes state that matches target's tested state
-    for (const key of sourceCenter.stateChanges) {
-        if (context.testedComponents.has(key)) {
-            upgradeActivation(edge, false, `changes state of ${key}`);
+    // State activation & inhibition: compare produced (toState) and consumed (fromState)
+    // states against the target's tested states.
+    if (sourceCenter.stateTransitions && sourceCenter.stateTransitions.length > 0) {
+        for (const { key, fromState, toState } of sourceCenter.stateTransitions) {
+            let matchedTestedState = false;
+            if (toState !== 'unspecified' && toState !== '?') {
+                const producedState = `${key}~${toState}`;
+                if (context.testedStates.has(producedState)) {
+                    upgradeActivation(edge, true, `creates tested state ${producedState}`);
+                    matchedTestedState = true;
+                }
+            }
+            if (fromState !== 'unspecified' && fromState !== '?') {
+                const consumedState = `${key}~${fromState}`;
+                if (context.testedStates.has(consumedState)) {
+                    upgradeInhibition(edge, true, `destroys tested state ${consumedState}`);
+                    matchedTestedState = true;
+                }
+            }
+            if (!matchedTestedState && context.testedComponents.has(key)) {
+                const hasSpecificStateRequirement = Array.from(context.testedStates).some(
+                    (testedState) => testedState.startsWith(`${key}~`),
+                );
+                if (!hasSpecificStateRequirement) {
+                    upgradeActivation(edge, false, `changes state of ${key}`);
+                }
+            }
         }
-        // Check if the new state value matches what target tests
-        for (const testedState of context.testedStates) {
-            if (testedState.startsWith(`${key}~`)) {
-                upgradeActivation(edge, false, `modifies tested state ${testedState}`);
+    } else {
+        for (const key of sourceCenter.stateChanges) {
+            if (context.testedComponents.has(key)) {
+                upgradeActivation(edge, false, `changes state of ${key}`);
+            }
+            for (const testedState of context.testedStates) {
+                if (testedState.startsWith(`${key}~`)) {
+                    upgradeActivation(edge, false, `modifies tested state ${testedState}`);
+                }
             }
         }
     }
@@ -185,6 +213,15 @@ function determineInfluence(
 function reverseCenter(center: RuleOverlay['center']): RuleOverlay['center'] {
     return {
         stateChanges: center.stateChanges, // states still change, just in opposite direction
+        ...(center.stateTransitions
+            ? {
+                  stateTransitions: center.stateTransitions.map((t) => ({
+                      key: t.key,
+                      fromState: t.toState,
+                      toState: t.fromState,
+                  })),
+              }
+            : {}),
         bondsAdded: center.bondsRemoved,
         bondsRemoved: center.bondsAdded,
         moleculesAdded: center.moleculesRemoved,

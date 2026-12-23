@@ -208,8 +208,7 @@ async function runBatch<T>(
 
 function perturbParticle(
   particle: number[],
-  covMatrix: number[][],
-  scale: number,
+  L: number[][],
   rng: SeededRandom,
 ): number[] {
   const d = particle.length;
@@ -222,26 +221,7 @@ function perturbParticle(
     z.push(Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2));
   }
 
-  // Cholesky of scaled covariance
-  const scaledCov = covMatrix.map((row) => row.map((v) => v * scale));
-
-  // Simple Cholesky (L L^T = scaledCov)
-  const L: number[][] = Array.from({ length: d }, () => new Array(d).fill(0));
-  for (let i = 0; i < d; i++) {
-    for (let j = 0; j <= i; j++) {
-      let sum = scaledCov[i][j];
-      for (let k = 0; k < j; k++) {
-        sum -= L[i][k] * L[j][k];
-      }
-      if (i === j) {
-        L[i][j] = sum > 0 ? Math.sqrt(sum) : 1e-10;
-      } else {
-        L[i][j] = sum / L[j][j];
-      }
-    }
-  }
-
-  // perturbation = L * z
+  // perturbation = L * z using the exact (regularized) Cholesky factor used for weighting
   const result = [...particle];
   for (let i = 0; i < d; i++) {
     let delta = 0;
@@ -357,7 +337,7 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
   const populationDiagnostics: ABCSMCResult['populations'] = [];
 
   // Current population
-  let currentParticles: Array<{ theta: number[]; distance: number; weight: number }> = [];
+  let currentParticles: Array<{ theta: number[]; distance: number; weight: number }>;
 
   // ── Population 0: Sample from prior ──
   const safetyFactor = 10;
@@ -457,7 +437,7 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
     const { L, logDet } = decomp;
 
     // Accept-reject loop
-    const newParticles: typeof currentParticles = [];
+    const newParticles: Array<{ theta: number[]; distance: number; weight: number; logWeight: number }> = [];
     let nTrials = 0;
     const maxTrials = Math.min(maxSimulations - totalSimulations, nParticles * 1000);
 
@@ -468,8 +448,8 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
       const parentIdx = sampleWeighted(particleWeights, rng);
       const parent = currentParticles[parentIdx];
 
-      // 2. Perturb
-      const proposed = perturbParticle(parent.theta, cov, kernelScale, rng);
+      // 2. Perturb using the exact Cholesky factor L used in the importance-weight kernel
+      const proposed = perturbParticle(parent.theta, L, rng);
 
       // 3. Check prior support
       let inSupport = true;
@@ -491,10 +471,10 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
         nTrials++;
         const dist = computeDistance(result.data, experimentalData, observables, distanceMetric, errors);
 
-        // 5. Accept/reject
-        if (!isFinite(dist) || dist >= epsilon) continue;
+        // 5. Accept/reject (Toni et al. 2009: accept when dist <= epsilon so exact dist === 0 is accepted)
+        if (!isFinite(dist) || dist > epsilon) continue;
 
-        // 6. Compute weight
+        // 6. Compute log importance weight (normalized in log-space after loop to prevent underflow/overflow)
         let logPrior = 0;
         for (let j = 0; j < d; j++) {
           logPrior += priors[j].logPdf(proposed[j]);
@@ -517,7 +497,8 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
         newParticles.push({
           theta: proposed,
           distance: dist,
-          weight: Math.exp(logWeight),
+          weight: 0,
+          logWeight,
         });
       } catch {
         nTrials++;
@@ -529,9 +510,31 @@ export async function abcSMC(config: ABCSMCConfig): Promise<ABCSMCResult> {
       break;
     }
 
-    // Normalize weights
-    const wSum = newParticles.reduce((a, p) => a + p.weight, 0);
-    newParticles.forEach((p) => { p.weight /= wSum; });
+    // Normalize weights in log-space (log-sum-exp) to prevent exp() underflow/overflow NaNs
+    let maxLogWeight = -Infinity;
+    for (const p of newParticles) {
+      if (Number.isFinite(p.logWeight) && p.logWeight > maxLogWeight) {
+        maxLogWeight = p.logWeight;
+      }
+    }
+    if (Number.isFinite(maxLogWeight)) {
+      let wSum = 0;
+      for (const p of newParticles) {
+        p.weight = Number.isFinite(p.logWeight) ? Math.exp(p.logWeight - maxLogWeight) : 0;
+        wSum += p.weight;
+      }
+      if (wSum > 0 && Number.isFinite(wSum)) {
+        for (const p of newParticles) {
+          p.weight /= wSum;
+        }
+      } else {
+        const uniform = 1 / newParticles.length;
+        for (const p of newParticles) p.weight = uniform;
+      }
+    } else {
+      const uniform = 1 / newParticles.length;
+      for (const p of newParticles) p.weight = uniform;
+    }
 
     const ess = effectiveSampleSize(newParticles.map((p) => p.weight));
     const acceptanceRate = newParticles.length / Math.max(nTrials, 1);
@@ -633,21 +636,24 @@ function buildResult(
     const ci025 = weightedPercentile(values, weights, 0.025);
     const ci975 = weightedPercentile(values, weights, 0.975);
 
-    // Approximate mode: bin with highest weighted count
-    const nBins = Math.min(20, Math.ceil(Math.sqrt(values.length)));
+    // Approximate mode: bin with highest weighted count (return minVal directly if constant)
     const minVal = Math.min(...values);
     const maxVal = Math.max(...values);
-    const binWidth = (maxVal - minVal) / nBins || 1;
-    const bins = new Array(nBins).fill(0);
-    for (let i = 0; i < values.length; i++) {
-      const bin = Math.min(nBins - 1, Math.floor((values[i] - minVal) / binWidth));
-      bins[bin] += weights[i];
+    let mode = minVal;
+    if (maxVal > minVal) {
+      const nBins = Math.min(20, Math.ceil(Math.sqrt(values.length)));
+      const binWidth = (maxVal - minVal) / nBins;
+      const bins = new Array(nBins).fill(0);
+      for (let i = 0; i < values.length; i++) {
+        const bin = Math.min(nBins - 1, Math.floor((values[i] - minVal) / binWidth));
+        bins[bin] += weights[i];
+      }
+      let maxBin = 0;
+      for (let b = 1; b < nBins; b++) {
+        if (bins[b] > bins[maxBin]) maxBin = b;
+      }
+      mode = minVal + (maxBin + 0.5) * binWidth;
     }
-    let maxBin = 0;
-    for (let b = 1; b < nBins; b++) {
-      if (bins[b] > bins[maxBin]) maxBin = b;
-    }
-    const mode = minVal + (maxBin + 0.5) * binWidth;
 
     posteriorSummary[paramNames[j]] = { mean, median, std, ci95: [ci025, ci975], mode };
     marginals[paramNames[j]] = values;

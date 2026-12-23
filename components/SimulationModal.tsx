@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { BNGLModel } from '../types';
 import { ParticleAnimation } from './ParticleAnimation';
+import { useModalFocusTrap } from '../src/hooks/useModalFocusTrap';
 
 interface SimulationModalProps {
   isGenerating: boolean;
@@ -31,7 +32,7 @@ export function SimulationModal({
   hideNetworkStats = false,
   model
 }: SimulationModalProps) {
-  if (!isGenerating) return null;
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Determine if we're in simulation phase (have simulation progress) or generation phase
   const isSimulating = phase === 'simulating' || (simulationProgress !== undefined && simulationProgress > 0);
@@ -56,29 +57,47 @@ export function SimulationModal({
     // Check if multiphase (more than one phase)
     if (model.simulationPhases.length > 1) return 'multiphase';
     
-    const phase = model.simulationPhases[0];
-    if (phase.method === 'nf' || phase.method === 'nfsim') return 'nfsim';
-    if (phase.method === 'pla') return 'ssa';
-    if (phase.method === 'ssa') return 'ssa';
+    const firstPhase = model.simulationPhases[0];
+    if (firstPhase.method === 'nf' || firstPhase.method === 'nfsim') return 'nfsim';
+    if (firstPhase.method === 'pla') return 'ssa';
+    if (firstPhase.method === 'ssa') return 'ssa';
     return 'ode';
   }, [model]);
 
   const simulationLabel = useMemo(() => {
     if (!model || !model.simulationPhases || model.simulationPhases.length === 0) return null;
     if (model.simulationPhases.length !== 1) return null;
-    const phase = model.simulationPhases[0];
-    return phase.method === 'pla' ? 'PLA (Partitioned Leaping)' : null;
+    const firstPhase = model.simulationPhases[0];
+    return firstPhase.method === 'pla' ? 'PLA (Partitioned Leaping)' : null;
   }, [model]);
 
+  useModalFocusTrap({
+    isOpen: isGenerating,
+    containerRef: dialogRef,
+    onClose: onCancel,
+    preferInputFocus: false,
+  });
+
+  if (!isGenerating) return null;
+
   return (
-    <div className="fixed inset-0 bg-white dark:bg-slate-900/30 backdrop-blur-sm flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-label="Simulation progress">
-      <div className="bg-white dark:bg-slate-900 dark:bg-slate-800 rounded-lg p-6 max-w-md w-full mx-4 shadow-xl relative overflow-hidden">
+    <div
+      className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm flex items-center justify-center z-50"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Simulation progress"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-white dark:bg-slate-800 rounded-lg p-6 max-w-md w-full mx-4 shadow-xl relative overflow-hidden focus:outline-none"
+      >
 
         {/* Particle Animation Background */}
         {isSimulating && model && (
-          <div className="h-64 w-full mb-4 border border-slate-200 dark:border-slate-700 dark:border-slate-700 rounded overflow-hidden relative bg-slate-50 dark:bg-slate-900/50 dark:bg-slate-900">
+          <div className="h-64 w-full mb-4 border border-slate-200 dark:border-slate-700 rounded overflow-hidden relative bg-slate-50 dark:bg-slate-900">
             <ParticleAnimation type={simulationMethod as 'nfsim' | 'ode' | 'ssa' | 'multiphase'} />
-            <div className="absolute bottom-2 right-2 text-xs text-slate-400 dark:text-slate-300 bg-white dark:bg-slate-900/80 dark:bg-slate-800/80 px-2 py-1 rounded">
+            <div className="absolute bottom-2 right-2 text-xs text-slate-700 dark:text-slate-200 bg-white/90 dark:bg-slate-800/90 px-2 py-1 rounded">
               {simulationLabel ?? (simulationMethod === 'nfsim' 
                 ? 'Network-Free Stochastic' 
                 : simulationMethod === 'ssa' 
@@ -91,9 +110,9 @@ export function SimulationModal({
         )}
 
         <div className="flex items-center justify-between mb-4 relative z-10">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+          <h2 id="simulation-modal-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {isSimulating ? 'Simulating...' : 'Generating Network...'}
-          </h3>
+          </h2>
           <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-teal-600" aria-hidden="true" />
         </div>
 
@@ -108,24 +127,24 @@ export function SimulationModal({
         {/* Progress Stats */}
         {!hideNetworkStats && (
           <div className="grid grid-cols-3 gap-2 mb-3 text-center">
-            <div className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 rounded p-2">
-              <div className="text-lg font-bold text-teal-600 dark:text-teal-400">{speciesCount.toLocaleString()}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">Species</div>
+            <div className="bg-slate-100 dark:bg-slate-700 rounded p-2">
+              <div className="text-lg font-bold text-teal-700 dark:text-teal-300">{speciesCount.toLocaleString()}</div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">Species</div>
             </div>
-            <div className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 rounded p-2">
-              <div className="text-lg font-bold text-blue-600 dark:text-blue-400">{reactionCount.toLocaleString()}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">Reactions</div>
+            <div className="bg-slate-100 dark:bg-slate-700 rounded p-2">
+              <div className="text-lg font-bold text-blue-700 dark:text-blue-300">{reactionCount.toLocaleString()}</div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">Reactions</div>
             </div>
-            <div className="bg-slate-100 dark:bg-slate-800/50 dark:bg-slate-700 rounded p-2">
-              <div className="text-lg font-bold text-purple-600 dark:text-purple-400">{iteration}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">{isSimulating ? 'Step' : 'Iteration'}</div>
+            <div className="bg-slate-100 dark:bg-slate-700 rounded p-2">
+              <div className="text-lg font-bold text-purple-700 dark:text-purple-300">{iteration}</div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">{isSimulating ? 'Step' : 'Iteration'}</div>
             </div>
           </div>
         )}
 
         {/* Progress Bar */}
         <div className="mb-2">
-          <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mb-1">
+          <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300 mb-1">
             <span>{isSimulating ? 'Simulation Progress' : 'Network Generation'}</span>
             <span>
               {isSimulating 
@@ -156,7 +175,7 @@ export function SimulationModal({
         </div>
 
         {/* Info Message */}
-        <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 text-center">
+        <p className="text-xs text-slate-600 dark:text-slate-300 mb-3 text-center">
           {isSimulating
             ? 'Running simulation...'
             : 'Network size depends on model complexity'}
@@ -164,8 +183,9 @@ export function SimulationModal({
 
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={onCancel}
-            className="flex-1 px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition-colors font-medium"
+            className="flex-1 px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition-colors font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-800"
             aria-label="Cancel simulation"
             title="Cancel simulation"
           >
@@ -173,7 +193,7 @@ export function SimulationModal({
           </button>
         </div>
 
-        <p className="text-xs text-gray-500 dark:text-gray-400 mt-3 text-center">Large models may take up to 60 seconds</p>
+        <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 text-center">Large models may take up to 60 seconds</p>
       </div>
     </div>
   );

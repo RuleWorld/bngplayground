@@ -41,13 +41,28 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
   const [zoom, setZoom] = useState<{ min: number; max: number } | null>(null);
   const [showAllChannels, setShowAllChannels] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runGenerationRef = useRef(0);
 
   const firingLog = results?.firingLog;
-
-  React.useEffect(() => {
+  const [prevModel, setPrevModel] = useState<BNGLModel | null>(model);
+  const [prevResults, setPrevResults] = useState<SimulationResults | null>(results);
+  if (model !== prevModel || results !== prevResults) {
+    setPrevModel(model);
+    setPrevResults(results);
     setTemporalResult(null);
     setZoom(null);
-  }, [results]);
+    setError(null);
+    setIsAnalyzing(false);
+  }
+
+  React.useEffect(() => {
+    return () => {
+      runGenerationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [model, results]);
 
   const handleRunSSA = useCallback(() => {
     if (!model) return;
@@ -60,8 +75,21 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
     } as SimulationOptions);
   }, [model, onSimulate]);
 
+  const handleCancelAnalyze = useCallback(() => {
+    runGenerationRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsAnalyzing(false);
+  }, []);
+
   const handleAnalyze = useCallback(async () => {
     if (!firingLog || firingLog.length === 0) return;
+
+    abortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+    const runId = ++runGenerationRef.current;
+
     setIsAnalyzing(true);
     setError(null);
 
@@ -88,7 +116,11 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
           channel_names: channelNames,
           num_time_bins: 20,
         },
-      });
+      }, { signal: abortController.signal });
+
+      if (runGenerationRef.current !== runId || abortController.signal.aborted) {
+        return;
+      }
 
       const timesByRxn = new Map<number, number[]>();
       for (const ev of firingLog) {
@@ -121,9 +153,16 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
         channelStats,
       });
     } catch (err: any) {
-      setError(err?.message || 'Temporal analysis failed');
+      if (runGenerationRef.current === runId && !abortController.signal.aborted && err?.name !== 'AbortError') {
+        setError(err?.message || 'Temporal analysis failed');
+      }
     } finally {
-      setIsAnalyzing(false);
+      if (abortControllerRef.current === abortController) {
+        abortControllerRef.current = null;
+      }
+      if (runGenerationRef.current === runId) {
+        setIsAnalyzing(false);
+      }
     }
   }, [firingLog, model, modelSource, results]);
 
@@ -219,6 +258,9 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
           </Button>
           {isSimulating && (
             <Button variant="danger" onClick={onCancelSimulation}>Cancel</Button>
+          )}
+          {isAnalyzing && (
+            <Button variant="danger" onClick={handleCancelAnalyze}>Cancel Analysis</Button>
           )}
           {firingLog && (
             <span className="text-xs text-slate-500 dark:text-slate-300">
@@ -416,7 +458,7 @@ export const TemporalAnalysisTab: React.FC<TemporalAnalysisTabProps> = ({
       )}
 
       {!firingLog && !isSimulating && (
-        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-300 text-sm">
+        <div className="flex-1 flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm">
           Run an SSA simulation with firing log to begin temporal analysis.
         </div>
       )}

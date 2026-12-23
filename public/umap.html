@@ -65,25 +65,25 @@
 </head>
 <body>
     <div id="app">
-        <div class="header">
+        <header class="header">
             <div>
-                <div class="title">🌎 Model Explorer</div>
+                <h1 class="title">🌎 Model Explorer</h1>
                 <div class="subtitle"><span id="count">...</span> models • Drag to pan • Scroll to zoom</div>
             </div>
             <div class="controls">
-                <input id="search" type="text" placeholder="Search models..." class="search" />
-                <button id="btn-2d" class="btn active">2D</button>
-                <button id="btn-3d" class="btn">3D</button>
+                <input id="search" type="text" placeholder="Search models..." aria-label="Search models" class="search" />
+                <button id="btn-2d" type="button" class="btn active" aria-pressed="true">2D</button>
+                <button id="btn-3d" type="button" class="btn" aria-pressed="false">3D</button>
                 <label style="display:flex;align-items:center;gap:8px;">
                   <span style="font-size:12px;color:var(--text-secondary)">Node size</span>
                   <input id="nodeSize" type="range" min="0.5" max="3" step="0.1" value="1" style="width:120px" />
                   <span id="nodeSizeVal" style="font-size:12px;color:var(--text-secondary);min-width:30px;text-align:center">1.0x</span>
                 </label>
-                <button id="btn-theme" class="btn theme-btn" title="Toggle light/dark mode">🌙</button>
+                <button id="btn-theme" type="button" class="btn theme-btn" title="Toggle light/dark mode" aria-label="Switch to light mode">🌙</button>
             </div>
-        </div>
-        <div class="viz">
-            <canvas id="canvas"></canvas>
+        </header>
+        <main class="viz">
+            <canvas id="canvas" role="img" aria-label="Interactive UMAP model similarity scatter plot"></canvas>
             <div id="tooltip" class="tooltip" style="display: none;"></div>
             <div id="legend" class="legend" style="display: none;" tabindex="0" role="region" aria-label="Model category legend"></div>
             <div id="loading" class="loading">
@@ -94,7 +94,7 @@
             <div class="help">
                 <strong>Click</strong> to lock neighbors • <strong>Double-click</strong> to load model • <strong>Arrow keys</strong> to navigate
             </div>
-        </div>
+        </main>
     </div>
 
     <script type="module">
@@ -128,9 +128,10 @@
         // Find top N similar models
         function findSimilar(model, topN = 5) {
             if (!model.embedding) return [];
+            const targetIdx = models.indexOf(model);
             const sims = models.map((m, idx) => ({
                 idx,
-                sim: idx === models.indexOf(model) ? -1 : cosineSim(model.embedding, m.embedding)
+                sim: idx === targetIdx ? -1 : cosineSim(model.embedding, m.embedding)
             }));
             return sims.sort((a, b) => b.sim - a.sim).slice(0, topN).map(s => s.idx);
         }
@@ -696,7 +697,11 @@
 
         // Keyboard navigation
         document.addEventListener('keydown', e => {
-            if (e.target.tagName === 'INPUT') return;
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+            if (models.length === 0) return;
+            const isArrow = e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+            if (!isArrow && e.key !== 'Enter') return;
             if (selectedIdx < 0) selectedIdx = 0;
             
             const current = models[selectedIdx];
@@ -736,14 +741,30 @@
             }
         });
 
-        document.getElementById('btn-2d').onclick = () => { mode = '2d'; document.getElementById('btn-2d').classList.add('active'); document.getElementById('btn-3d').classList.remove('active'); };
-        document.getElementById('btn-3d').onclick = () => { mode = '3d'; document.getElementById('btn-3d').classList.add('active'); document.getElementById('btn-2d').classList.remove('active'); };
+        const btn2d = document.getElementById('btn-2d');
+        const btn3d = document.getElementById('btn-3d');
+        btn2d.onclick = () => {
+            mode = '2d';
+            btn2d.classList.add('active');
+            btn2d.setAttribute('aria-pressed', 'true');
+            btn3d.classList.remove('active');
+            btn3d.setAttribute('aria-pressed', 'false');
+        };
+        btn3d.onclick = () => {
+            mode = '3d';
+            btn3d.classList.add('active');
+            btn3d.setAttribute('aria-pressed', 'true');
+            btn2d.classList.remove('active');
+            btn2d.setAttribute('aria-pressed', 'false');
+        };
         
         // Theme toggle
         let isLight = localStorage.getItem('umap-theme') === 'light';
         function applyTheme() {
             document.documentElement.classList.toggle('light', isLight);
-            document.getElementById('btn-theme').textContent = isLight ? '☀️' : '🌙';
+            const themeBtn = document.getElementById('btn-theme');
+            themeBtn.textContent = isLight ? '☀️' : '🌙';
+            themeBtn.setAttribute('aria-label', isLight ? 'Switch to dark mode' : 'Switch to light mode');
         }
         applyTheme();
         document.getElementById('btn-theme').onclick = () => { isLight = !isLight; localStorage.setItem('umap-theme', isLight ? 'light' : 'dark'); applyTheme(); };

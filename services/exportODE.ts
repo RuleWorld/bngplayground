@@ -7,6 +7,7 @@ import {
 import type { SymbolicODESystem } from './bngl/symbolic/SymbolicODE';
 import type { BNGLModel } from '../types';
 import { getRegisteredModelSource } from './modelSourceRegistry';
+import { bnglService } from './bnglService';
 
 function fmtNum(v: number): string {
   if (!Number.isFinite(v)) return '0';
@@ -71,7 +72,6 @@ export async function exportModelToODEWithBng3(
   modelName = 'model',
   parameterOverrides?: Record<string, number>,
 ): Promise<string> {
-  const { bnglService } = await import('./bnglService');
   const res = await bnglService.interchangeExport('ode', {
     bnglSource,
     parameterOverrides,

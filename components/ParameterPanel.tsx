@@ -159,8 +159,8 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
         {localParams.map((param, i) => (
           <div key={`${param.name}-${i}`} className="flex flex-col gap-1">
             <div className="flex justify-between text-xs">
-              <span className="font-medium text-slate-600 dark:text-slate-400">{param.name}</span>
-              <span className="font-mono text-slate-500 dark:text-slate-400">{param.value}</span>
+              <span className="font-medium text-slate-700 dark:text-slate-200">{param.name}</span>
+              <span className="font-mono text-slate-600 dark:text-slate-300">{param.value}</span>
             </div>
             <input
               type="range"
@@ -174,7 +174,7 @@ export const ParameterPanel: React.FC<ParameterPanelProps> = ({ code, onCodeChan
               className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer dark:bg-slate-700 accent-primary-500"
               aria-label={param.name}
             />
-            <div className="flex justify-between text-[10px] text-slate-400 px-1">
+            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-300 px-1">
               <span>{param.initialValue === 0 ? '-1' : (param.initialValue / 10).toPrecision(2)}</span>
               <span>{param.initialValue} (Initial)</span>
               <span>{param.initialValue === 0 ? '1' : (param.initialValue * 10).toPrecision(2)}</span>
