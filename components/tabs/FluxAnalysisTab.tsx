@@ -150,10 +150,11 @@ export const FluxAnalysisTab: React.FC<FluxAnalysisTabProps> = ({ model, results
         const products = rxn?.products ?? [];
         let direction: 'production' | 'consumption' | 'neutral' = 'neutral';
         if (selectedSpecies) {
-          const isReactant = reactants.some((r) => r.includes(selectedSpecies));
-          const isProduct = products.some((p) => p.includes(selectedSpecies));
-          if (isReactant && !isProduct) direction = 'consumption';
-          else if (isProduct && !isReactant) direction = 'production';
+          // Expanded reactions repeat a species for each stoichiometric copy.
+          const net = products.filter(name => name === selectedSpecies).length
+            - reactants.filter(name => name === selectedSpecies).length;
+          if (net < 0) direction = 'consumption';
+          else if (net > 0) direction = 'production';
         }
         return {
           reactionName: rxn?.name ?? `R${index + 1}`,
