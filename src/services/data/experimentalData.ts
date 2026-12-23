@@ -10,11 +10,15 @@ export function measurementNumber(text: string | undefined): number {
   return Number.isFinite(value) ? value : NaN;
 }
 
-/** Read a rectangular time series, optionally with a time/t header and # comments. */
+/** Read CSV or Playground GDAT, keeping the same strict measurement checks for both. */
 export function parseExperimentalData(input: string): ExperimentalDataPoint[] {
-  const lines = input.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
+  // A GDAT export starts with a commented, tab-separated column header.
+  const gdat = input.trimStart().startsWith('# time\t');
+  const delimiter = gdat ? '\t' : ',';
+  const table = gdat ? input.trimStart().slice(2) : input;
+  const lines = table.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
   if (!lines.length) return [];
-  const first = lines[0].split(',').map(s => s.trim());
+  const first = lines[0].split(delimiter).map(s => s.trim());
   const hasHeader = /^(time|t)$/i.test(first[0]);
   const names = first.slice(1).map((name, i) => hasHeader ? name : `Observable${i + 1}`);
   if (names.some(name => !name || name === 'time') || new Set(names).size !== names.length) {
@@ -23,7 +27,7 @@ export function parseExperimentalData(input: string): ExperimentalDataPoint[] {
 
   const data: ExperimentalDataPoint[] = [];
   for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
-    const parts = lines[i].split(',').map(s => s.trim());
+    const parts = lines[i].split(delimiter).map(s => s.trim());
     const time = measurementNumber(parts[0]);
     if (!Number.isFinite(time)) throw new Error(`Invalid time value on line ${i + 1}`);
     if (data.length && time <= data[data.length - 1].time) {

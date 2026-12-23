@@ -88,22 +88,23 @@ export function kde(
   const min = Math.min(...samples);
   const max = Math.max(...samples);
 
-  // Silverman's rule of thumb
+  // Silverman's rule of thumb (with positive floor for degenerate/constant samples)
   const n = samples.length;
   const h = bandwidth ?? 1.06 * stdDev * Math.pow(n, -1 / 5);
-  const actualH = Math.max(h, (max - min) * 1e-6);
+  const actualH = Math.max(h, (max - min) * 1e-6, Math.abs(min) * 1e-6, 1e-6);
 
   const padding = 3 * actualH;
   const xMin = min - padding;
   const xMax = max + padding;
-  const step = (xMax - xMin) / (nPoints - 1);
+  const count = Math.max(1, Math.floor(nPoints));
+  const step = count > 1 ? (xMax - xMin) / (count - 1) : 0;
 
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   const x: number[] = [];
   const density: number[] = [];
 
-  for (let i = 0; i < nPoints; i++) {
-    const xi = xMin + i * step;
+  for (let i = 0; i < count; i++) {
+    const xi = count > 1 ? xMin + i * step : 0.5 * (min + max);
     x.push(xi);
 
     let d = 0;

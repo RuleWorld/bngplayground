@@ -50,4 +50,31 @@ describe('jupyterExport', () => {
     expect(notebookText).not.toContain('Embedded Session Results');
     expect(notebookText).not.toContain('session_rows = json.loads');
   });
+
+  it('produces valid Python string literals when BNGL ends with a quote and modelName contains quotes, braces, or backslashes', () => {
+    const bnglCode = 'begin model\nend model\n# trailing "quote"';
+    const modelName = 'Kholodenko\'s {MAPK} "v1" \\ test';
+    const notebook = JSON.parse(
+      generateJupyterNotebookContent(bnglCode, modelName, {
+        simulationResults: {
+          data: [{ time: 0, A: 1 }],
+          headers: ['time', 'A'],
+        },
+      }),
+    );
+
+    const codeCells = notebook.cells
+      .filter((cell: { cell_type: string }) => cell.cell_type === 'code')
+      .map((cell: { source: string[] }) => cell.source.join(''));
+
+    const saveCell = codeCells[1];
+    expect(saveCell).toContain('model_name = "Kholodenko\'s {MAPK} \\"v1\\" \\\\ test"');
+    expect(saveCell).toContain('# trailing "quote\\""""');
+    expect(saveCell).not.toContain('quote""""');
+
+    const embeddedCell = codeCells[2];
+    expect(embeddedCell).toContain(
+      "plt.title(f'Session Results: Kholodenko\\'s {{MAPK}} \"v1\" \\\\ test')",
+    );
+  });
 });
